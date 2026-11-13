@@ -94,7 +94,7 @@ end
 
 -- Canvas position of a recorded point { map, mx, my, kind }, or nil when it is on another map.
 local function place(point)
-    if not point or point[1] ~= state.zone or not point[2] then return nil end
+    if not point or point[1] ~= state.map or not point[2] then return nil end
     return point[2] / 100 * W, point[3] / 100 * H
 end
 
@@ -106,6 +106,7 @@ local function caption(f, i, n)
             took, took == 1 and "" or "s", f.took or "?", KIND_HEX[f.kind] or "", KIND_WORD[f.kind] or f.kind)
     else
         top = "|cffffd100" .. (KIND_WORD[f.kind] or f.kind) .. "|r"
+        if #state.frames <= 2 then top = top .. "  |cff808080·|r  dungeon plans are not searched" end
     end
     local stops, off = 0, 0
     for _, p in ipairs(f.points) do
@@ -124,7 +125,7 @@ function Debug.Show(i)
     local n = #frames
     if n == 0 then
         root.top:SetText("No search recorded yet")
-        root.bottom:SetText(Engine.view.busy and "Planning..." or "Dungeon plans and kept routes are not searched. Re-plan from the options menu.")
+        root.bottom:SetText(Engine.view.busy and "Planning..." or "Nothing to show for this plan. Re-plan from the options menu.")
         root.count:SetText("")
         hideFrom(pool.lines, 1); hideFrom(pool.dots, 1); hideFrom(pool.rings, 1); hideFrom(pool.chart, 1)
         root.marker:Hide()
@@ -236,7 +237,18 @@ function Debug.Refresh()
         state.index = #frames -- the final route first; drag back to see how it came about
         root.title:SetText("Search view" .. (state.zone and (": " .. (Zones.Name(state.zone) or Game.MapName(state.zone) or state.zone)) or ""))
         root.slider:SetMinMaxValues(1, math.max(1, #frames))
-        root.mapShown = state.zone and drawMap(state.zone) or false
+        -- the map to draw on: the one most of the final route's stops are on (for a dungeon
+        -- that is the zone of its entrance and quest givers, not the dungeon itself)
+        local count, most = {}, 0
+        state.map = nil
+        for _, p in ipairs(frames[#frames] and frames[#frames].points or {}) do
+            if p[1] and p[2] then
+                count[p[1]] = (count[p[1]] or 0) + 1
+                if count[p[1]] > most or (count[p[1]] == most and p[1] < state.map) then state.map, most = p[1], count[p[1]] end
+            end
+        end
+        state.map = state.map or state.zone
+        root.mapShown = state.map and drawMap(state.map) or false
     end
     root.play.label:SetText(state.playing and "Pause" or "Play")
     Debug.Show(state.index)

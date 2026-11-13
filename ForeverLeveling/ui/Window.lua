@@ -900,6 +900,8 @@ local function build()
     root.status:SetPoint("LEFT", PAD, 0)
     root.logText = text(footer, "GameFontHighlightSmall", C.faint, "RIGHT")
     root.logText:SetPoint("RIGHT", -PAD - 12, 0) -- leaves the corner to the resize grip
+    -- the status on the left ends where the figures on the right begin (it is cut short, not drawn over them)
+    root.status:SetPoint("RIGHT", root.logText, "LEFT", -8, 0)
     root.footer = footer
 
     -- progress while planning: a thin bar along the footer's top edge (the window's bottom

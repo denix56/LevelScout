@@ -1205,7 +1205,8 @@ function Planner.Plan(zoneMap, ctx, opts)
 
     -- Debug view: with ctx.trace set to this zone, every round of the search is recorded as a
     -- frame (the route's stops as map points, what was taken out, what the route is worth).
-    local trace = (ctx.trace ~= nil and ctx.trace == zoneMap and not opts.seed and not ctx.dungeon) and {} or nil
+    -- (A dungeon plan is not searched: its frames are the route as built and the final one.)
+    local trace = (ctx.trace ~= nil and (ctx.trace == zoneMap or ctx.dungeon ~= nil) and not opts.seed) and {} or nil
     local function frame(kind, info)
         if not trace then return end
         local points, quests = {}, 0
