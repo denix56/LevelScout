@@ -393,6 +393,11 @@ H.suite("Engine and window (real data)", function()
             if m.rightSub and not m.itinerary then firstZone = m; break end
         end
         ok(firstZone and firstZone.current, "the zone in hand is always the first zone listed")
+        for _, m in ipairs(UI.state.models) do
+            if m.rightSub and not m.itinerary then
+                eq(m.title:find("|TInterface\\Minimap\\Dungeon", 1, true) ~= nil, m.dungeon == true, "a dungeon, and only a dungeon, carries the dungeon icon")
+            end
+        end
         -- the next hours across zones, when that is more than staying here
         local it = ns.Engine.view.itinerary
         ok(it and #it.segments >= 1 and it.xp > 0 and it.horizon == ns.Zones.HORIZON, "an itinerary is worked out with the ranking")

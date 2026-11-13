@@ -42,6 +42,7 @@ local ICON = {
     tip = "Interface\\GossipFrame\\DailyQuestIcon", shown = "Interface\\Buttons\\UI-CheckBox-Check",
 }
 local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
+local DUNGEON_ICON = "|TInterface\\Minimap\\Dungeon:16:16:0:0|t " -- drawn inside the text, before a dungeon's name
 local BAR = "Interface\\TargetingFrame\\UI-StatusBar"
 
 local root, rows, state = nil, {}, { tab = "route", scroll = 0, models = {} }
@@ -439,7 +440,9 @@ local function zoneRows(view)
         out[#out + 1] = {
             h = ROW_H, current = shown, pill = shown and "SHOWN" or tostring(i), icon = shown and ICON.shown or nil,
             rank = not shown and tostring(i) or nil,
-            title = name .. (z.lo and string.format("  %s%d-%d|r", hex(C.faint), z.lo, z.hi) or ""),
+            -- a dungeon carries the game's dungeon-entrance icon in front of its name
+            title = (z.dungeon and DUNGEON_ICON or "") .. name .. (z.lo and string.format("  %s%d-%d|r", hex(C.faint), z.lo, z.hi) or ""),
+            dungeon = z.dungeon and true or nil,
             detail = detail, right = Format.Number(p.score), rightSub = "XP/h",
             bar = best > 0 and p.score / best or 0,
             tip = function()
