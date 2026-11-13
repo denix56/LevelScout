@@ -1244,22 +1244,28 @@ H.suite("Engine and window (real data)", function()
         ns.Guide.Tick(); ns.Guide.Tick(); ns.Guide.Tick()
         eq(#shown, n, "the same target: the waypoint is not set again")
         ok(ns.Guide.Trip().seconds < trip.seconds)
-        -- in the air nothing is worked out
+        -- the flight begins: the flight master is behind us, the waypoint goes to the step itself
         M.set("UnitOnTaxi", function() return true end)
-        stand(1436, 0.50, 0.40)
-        for _ = 1, 5 do ns.Guide.Tick() end
-        eq(#shown, n)
-        eq(ns.Guide.Trip().first.kind, "fly")
-        M.set("UnitOnTaxi", function() return false end)
-        -- landed at Sentinel Hill: the way is a walk now. One look is not enough to move the waypoint...
-        stand(1436, 0.566, 0.527)
         ns.Guide.Tick()
-        eq(#shown, n, "a different way has to come out twice in a row")
-        ns.Guide.Tick()
-        eq(#shown, n + 1)
+        eq(#shown, n + 1, "moved as soon as we are in the air")
         at = shown[#shown]
         eq({ at.map, at.title }, { 1436, "Turn in: Test" })
         near(at.x, 0.56, 1e-9)
+        -- in the air nothing is worked out, and the waypoint stays on the step
+        stand(1436, 0.50, 0.40)
+        for _ = 1, 5 do ns.Guide.Tick() end
+        eq(#shown, n + 1)
+        eq(ns.Guide.Trip().first.kind, "fly")
+        -- a new plan for the same step, published in mid-air, does not send us back to a flight master
+        ns.Guide.Follow(step, "Turn in: Test", travel)
+        eq(shown[#shown].title, "Turn in: Test")
+        M.set("UnitOnTaxi", function() return false end)
+        -- landed at Sentinel Hill: the way from here is taken at once, and it is a walk
+        stand(1436, 0.566, 0.527)
+        ns.Guide.Tick()
+        eq(shown[#shown].title, "Turn in: Test")
+        eq(ns.Guide.Trip().first, nil, "no flight left")
+        n = #shown - 1
         eq(ns.Format.TripText(ns.Guide.Trip()), nil, "in the step's zone, on foot: nothing to say")
         ns.UI.Tick()
         row = current()

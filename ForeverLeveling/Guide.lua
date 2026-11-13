@@ -3,7 +3,8 @@
 --
 -- The way to the current step is worked out from where the player stands (ns.Travel:Route):
 -- when it starts at a flight master or a harbour, the waypoint points there first, and at the
--- step itself once the flight or the crossing is behind us.
+-- step itself as soon as the flight has begun (the flight master is behind us then), and the
+-- way is worked out afresh on landing.
 --   Guide.Follow(step, title, travel)  the Engine: this is the current step (nil: none)
 --   Guide.Tick()                       about once a second: the player has moved
 --   Guide.Trip()                       the way as it stands, for the window (see `evaluate`)
@@ -22,6 +23,9 @@ local followed      -- { step, title, travel }: the plan's current step, as the 
 local trip          -- the way to it as last worked out (see `evaluate`)
 local manual        -- the player pointed the arrow somewhere by hand: leave it until the next plan
 local pending       -- { key, count, trip }: a different way that has not settled yet
+local riding        -- on a flight path right now
+local lastSeen      -- { loc, t }: where the player was at the last look (to notice a flight)
+Guide.FLIGHT_SPEED = 20 -- yards per second no mount reaches: moving faster than this is a flight
 
 local function clear()
     TomTom.Clear()
@@ -92,9 +96,23 @@ local function evaluate(step, travel)
     return out
 end
 
+-- Is the player on a flight path? The game says so where it can; where it cannot, moving
+-- faster than any mount between two looks is taken for one.
+local function inFlight()
+    local map, x, y = Game.GetPosition(Geo.HasMap)
+    local now, fast = Game.Now(), false
+    local here = map and Geo.Loc(map, x * 100, y * 100) or nil
+    if here and lastSeen then
+        local d, dt = Geo.Dist(lastSeen.loc, here), now - lastSeen.t
+        fast = d ~= nil and dt > 0 and dt < 5 and d / dt > Guide.FLIGHT_SPEED
+    end
+    if here then lastSeen = { loc = here, t = now } end
+    return Game.OnTaxi() or fast
+end
+
 local function point()
     if not followed then return show(nil) end
-    if trip and trip.target then
+    if trip and trip.target and not riding then
         return show({ loc = trip.target.loc }, ns.Format and ns.Format.TripTitle(trip) or followed.title)
     end
     return show(followed.step, followed.title)
@@ -122,9 +140,21 @@ end
 --- The player has moved: work out the way again. The waypoint and Guide.Trip() change only
 --- when a different way (other flight points, another harbour, no flight any more) has come
 --- out Guide.SETTLE times in a row; the times of the same way are refreshed at once.
---- Nothing is worked out during a flight.
+--- Once a flight has begun the waypoint goes to the step itself: the flight master is behind
+--- us. Nothing is worked out in the air; on landing the way from there is taken at once.
 function Guide.Tick()
-    if not followed or Game.OnTaxi() then return Guide.mode end
+    if not followed then return Guide.mode end
+    if inFlight() then
+        riding, pending = true, nil
+        if manual then return Guide.mode end
+        return point()
+    end
+    if riding then
+        riding, pending = false, nil
+        trip = evaluate(followed.step, followed.travel) or trip
+        if manual then return Guide.mode end
+        return point()
+    end
     local now = evaluate(followed.step, followed.travel)
     if not now or not trip or now.key == trip.key then
         if now then trip = now end -- (no position: the last way stays)
@@ -142,7 +172,7 @@ end
 function Guide.Trip() return trip end
 
 function Guide.Clear()
-    followed, trip, pending, manual = nil, nil, nil, nil
+    followed, trip, pending, manual, riding = nil, nil, nil, nil, nil
     clear()
 end
 
