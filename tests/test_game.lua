@@ -229,6 +229,11 @@ H.suite("Engine and window (real data)", function()
         if opts and opts.noTomTom then M.set("TomTom", nil) end
         M.set("ForeverLevelingDB", nil)
         M.set("ForeverLevelingCharDB", nil)
+        -- These tests are about the engine and the window, not about how good the route is.
+        -- Nine tenths of their time was the route search (every zone, several times a test), so
+        -- it is off here unless a test asks for it (opts.search). The search has its own tests
+        -- ("Planner search") and tests/bench.lua.
+        if not (opts and opts.search) then ns.Planner.SEARCH_ITERATIONS = 0 end
         M.login()
         ok(M.settle(), "planning finishes")
         return ns
@@ -242,7 +247,7 @@ H.suite("Engine and window (real data)", function()
     end
 
     test("login plans in the background and shows the route with a waypoint", function()
-        local ns = start()
+        local ns = start(nil, { search = true }) -- the whole thing once, as in the game
         local view = ns.Engine.view
         eq(view.status, "ready")
         eq(view.zone, 1429, "the zone we stand in")
@@ -779,7 +784,7 @@ H.suite("Engine and window (real data)", function()
     end)
 
     test("search view: the search is recorded while it is open, and the slider steps through it", function()
-        local ns = start()
+        local ns = start(nil, { search = true })
         ok(not ns.Engine.view.trace, "nothing is recorded while the view is closed")
         slash("debug")
         ok(ns.Debug.IsShown())
@@ -970,7 +975,26 @@ H.suite("Engine and window (real data)", function()
         SlashCmdList.FOREVERLEVELING("learn")
         contains(output(), "time per kill:")
         contains(output(), "(2 samples)")
+        contains(output(), "plan accuracy: no finished steps timed yet")
+        -- the step log: accepting the quest of the first step writes a line
+        eq(ForeverLevelingCharDB.steps, {})
+        local id = tonumber(ns.Engine.view.plan.order[1]:match("^P:(%d+)$"))
+        ok(id, "the route starts by accepting a quest")
+        local count, info = C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo
+        C_QuestLog.GetNumQuestLogEntries = function() return count() + 1 end
+        C_QuestLog.GetInfo = function(i) return info(i) or { title = "Accepted", questID = id, level = 5 } end
+        M.clock = M.clock + 30000
+        M.fire("QUEST_ACCEPTED", id)
+        ok(M.settle())
+        eq(#ForeverLevelingCharDB.steps, 1)
+        local line = ForeverLevelingCharDB.steps[1]
+        eq({ line.k, line.lv, line.g }, { "accept", 12, 1 })
+        ok(line.a >= 66 and line.a < 70 and line.p > 0, "66 seconds since it became the first step (36 of kobolds, 30 more), next to the planned time")
+        M.printed = {}
+        SlashCmdList.FOREVERLEVELING("learn")
+        contains(output(), "plan accuracy: 1 steps took")
         SlashCmdList.FOREVERLEVELING("learn reset")
         eq(ForeverLevelingCharDB.pace, {})
+        eq(ForeverLevelingCharDB.steps, {})
     end)
 end)

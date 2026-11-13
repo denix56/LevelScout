@@ -21,7 +21,7 @@ local _, ns = ...
 local Planner = {}
 ns.Planner = Planner
 
-local Cost, Model, Geo = ns.Cost, ns.Model, ns.Geo
+local Cost, Model, Geo, Learn = ns.Cost, ns.Model, ns.Geo, ns.Learn
 local max, min, floor, huge = math.max, math.min, math.floor, math.huge
 local insert, remove = table.insert, table.remove
 
@@ -68,6 +68,16 @@ local function newRoute(ctx)
     self.level = ctx.level
     self.ups = ctx.levelUps or {}           -- route XP at which each next level is reached
     self.gated = false                      -- is any quest in play that needs a later level?
+    -- What finished steps have taught about planned times (ns.Learn's step-time model): one
+    -- factor for travel, one for accepting and turning in, one per kind of work (in `fix`).
+    -- Every time the search looks at comes from tt, value, service or taskTotals, so the
+    -- corrected times decide the order of stops and which quests are worth doing.
+    self.travelFactor, self.talk = 1, 1
+    local model = ctx.stepModel
+    if type(model) == "table" and (tonumber(model.n) or 0) > 0 then
+        self.travelFactor, self.talk = Learn.TravelFactor(model), Learn.TalkFactor(model)
+        self.fix = { model = model, group = ctx.group or 1, level = ctx.level, memo = {} }
+    end
     return self
 end
 
@@ -80,7 +90,7 @@ function R:tt(a, b)
     local k = a.n * 4096 + b.n
     local v = self.memo[k]
     if v == nil then
-        v = self.travel:Seconds(a.loc, b.loc)
+        v = self.travel:Seconds(a.loc, b.loc) * self.travelFactor
         self.memo[k] = v
     end
     return v
@@ -91,11 +101,39 @@ function R:reindex(from)
     for i = from or 1, #route do pos[route[i]] = i end
 end
 
+local ACTION = { kill = "kill", item = "collect", object = "use", buy = "buy", event = "do", other = "do", reputation = "do",
+    dungeon = "run" }
+
+-- The learned correction for the work at a stop (ns.Learn's step-time model), remembered per
+-- kind of stop: `fix` = { model, group, level, memo } from newRoute.
+local ACTION_CODE = { kill = 1, collect = 2, use = 3 }
+-- A stop shared by several quests is corrected as its most telling kind of work, whichever
+-- quest was added to it first: killing, else collecting, else using.
+local KIND_RANK = { kill = 3, item = 2, object = 1 }
+local function leading(first, t)
+    if not first or (KIND_RANK[t.kind] or 0) > (KIND_RANK[first.kind] or 0) then return t end
+    return first
+end
+local function workFactor(fix, action, elite, mobLevel, lv, kills)
+    local d = mobLevel and max(-4, min(4, floor(mobLevel - (lv or fix.level) + 0.5))) or 0
+    local n = min(kills or 0, 4095)
+    local key = ((n * 16 + d + 4) * 2 + (elite and 1 or 0)) * 4 + (ACTION_CODE[action] or 0)
+    local f = fix.memo[key]
+    if not f then
+        f = Learn.WorkFactor(fix.model, { w = action, e = elite, g = fix.group, d = d, n = n })
+        fix.memo[key] = f
+    end
+    return f
+end
+
 -- Work seconds and kill XP of a W node, for all quests sharing it. Kills of one mob count
 -- for every quest at once, so a shared camp costs the largest requirement, not the sum.
 -- With `lv`, as fought at that player level (the route may have levelled us up by then).
-local function taskTotals(node, skip, lv)
+-- With `fix` (the route's, see workFactor), the seconds are corrected by what was learned.
+-- The fourth result is the kind of work the stop counts as for that.
+local function taskTotals(node, skip, lv, fix)
     local reqs = node.reqs
+    local first, elite
     if node.mob then
         local kills, cycle, wait, xp = 0, 0, 0, 0
         for i = 1, #reqs do
@@ -104,15 +142,25 @@ local function taskTotals(node, skip, lv)
                 local c, x = t.cycle, t.xpPerKill or 0
                 if lv and t.lv and lv ~= t.lv then c, x = Model.KillAt(t, lv) end
                 kills, cycle, wait, xp = max(kills, t.kills), max(cycle, c), max(wait, t.wait or 0), max(xp, x)
+                first, elite = leading(first, t), elite or t.elite
             end
         end
-        return kills * cycle + wait, kills * xp, kills
+        local seconds = kills * cycle + wait
+        if fix and first then
+            seconds = seconds * workFactor(fix, ACTION[first.kind], elite, first.mobLevel, lv, kills)
+        end
+        return seconds, kills * xp, kills, first and ACTION[first.kind]
     end
     local seconds = 0
     for i = 1, #reqs do
-        if reqs[i].quest ~= skip then seconds = seconds + (reqs[i].task.seconds or 0) end
+        if reqs[i].quest ~= skip then
+            local t = reqs[i].task
+            seconds = seconds + (t.seconds or 0)
+            first, elite = leading(first, t), elite or t.elite
+        end
     end
-    return seconds, 0, 0
+    if fix and first then seconds = seconds * workFactor(fix, ACTION[first.kind], elite, nil, lv, nil) end
+    return seconds, 0, 0, first and ACTION[first.kind]
 end
 Planner.TaskTotals = taskTotals
 
@@ -141,11 +189,11 @@ end
 -- Seconds at a stop and the XP it pays, `d` level-ups into the route.
 function R:value(node, skip, d)
     local lv = d > 0 and (self.level + d) or nil
-    if node.kind == "W" then return taskTotals(node, skip, lv) end
+    if node.kind == "W" then return taskTotals(node, skip, lv, self.fix) end
     if node.kind == "T" then
-        return Cost.INTERACT_SECONDS, lv and Model.QuestXPAt(node.quest, lv) or (node.quest.xp or 0), 0
+        return Cost.INTERACT_SECONDS * self.talk, lv and Model.QuestXPAt(node.quest, lv) or (node.quest.xp or 0), 0
     end
-    return Cost.INTERACT_SECONDS, 0, 0
+    return Cost.INTERACT_SECONDS * self.talk, 0, 0
 end
 
 -- Level-ups reached after each stop: after[i] for route index i.
@@ -192,9 +240,9 @@ function R:brokenGate()
 end
 
 function R:service(node)
-    if node.kind == "W" then return (taskTotals(node)) end
+    if node.kind == "W" then return (taskTotals(node, nil, nil, self.fix)) end
     if node.kind == "S" then return 0 end
-    return Cost.INTERACT_SECONDS
+    return Cost.INTERACT_SECONDS * self.talk
 end
 
 -- Allowed insertion range for a node: it may go after route index lo..hi.
@@ -286,7 +334,7 @@ function R:add(m, private, undo)
         local p, d, g = self:best(m.P, lo, hi)
         self:place(m.P, p)
         undo[#undo + 1] = { "node", m.P }
-        added, regret = added + d + Cost.INTERACT_SECONDS, regret + g
+        added, regret = added + d + Cost.INTERACT_SECONDS * self.talk, regret + g
     end
     for _, j in ipairs(joins) do
         local task = j[2]
@@ -297,9 +345,9 @@ function R:add(m, private, undo)
             if not at or self.pos[node] <= at then return nil end
         end
         if node and self.pos[node] then
-            local s0, x0 = taskTotals(node)
+            local s0, x0 = taskTotals(node, nil, nil, self.fix)
             node.reqs[#node.reqs + 1] = { quest = m, task = task }
-            local s1, x1 = taskTotals(node)
+            local s1, x1 = taskTotals(node, nil, nil, self.fix)
             added, gain = added + s1 - s0, gain + x1 - x0
             undo[#undo + 1] = { "req", node }
             -- a T of this quest must come after this node: checked when T is placed
@@ -315,7 +363,7 @@ function R:add(m, private, undo)
             local p, d, g = self:best(node, lo, hi)
             self:place(node, p)
             undo[#undo + 1] = { "node", node, j[1] }
-            local s, x = taskTotals(node)
+            local s, x = taskTotals(node, nil, nil, self.fix)
             added, gain, regret = added + d + s, gain + x, regret + g
         end
         m.W[#m.W + 1] = node
@@ -328,7 +376,7 @@ function R:add(m, private, undo)
     local p, d, g = self:best(m.T, lo, hi)
     self:place(m.T, p)
     undo[#undo + 1] = { "node", m.T }
-    return added + d + Cost.INTERACT_SECONDS, gain, regret + g
+    return added + d + Cost.INTERACT_SECONDS * self.talk, gain, regret + g
 end
 
 function R:rollback(m, undo)
@@ -1034,8 +1082,6 @@ local function exclusiveWith(m, routedIds)
     return false
 end
 
-local ACTION = { kill = "kill", item = "collect", object = "use", buy = "buy", event = "do", other = "do", reputation = "do",
-    dungeon = "run" }
 
 local function describe(r, plan)
     local route = r.route
@@ -1049,7 +1095,8 @@ local function describe(r, plan)
         local step = { loc = node.loc, travel = travel }
         local lv = d > 0 and (r.level + d) or nil
         if node.kind == "W" then
-            local seconds, killXP, kills = taskTotals(node, nil, lv)
+            local seconds, killXP, kills, workAs = taskTotals(node, nil, lv, r.fix)
+            step.workAs = workAs -- the kind of work the step-time model takes it for (see ns.Tracker)
             local first = node.reqs[1].task
             local rested = min(killXP, pool)
             pool = pool - rested
@@ -1057,6 +1104,7 @@ local function describe(r, plan)
             step.restedXP = rested > 0 and rested or nil
             step.group = needsGroup(node) or nil
             step.target, step.from, step.kills = first.label, first.from, kills > 0 and kills or nil
+            step.mobLevel = first.mobLevel    -- for the step log only
             step.quests, step.parts = {}, {}
             local listed = {}
             for _, req in ipairs(node.reqs) do
@@ -1072,7 +1120,7 @@ local function describe(r, plan)
         else
             local m = node.quest
             step.kind = node.kind == "P" and "accept" or "turnin"
-            step.action, step.seconds = step.kind, Cost.INTERACT_SECONDS
+            step.action, step.seconds = step.kind, Cost.INTERACT_SECONDS * r.talk
             step.xp = node.kind == "T" and (lv and Model.QuestXPAt(m, lv) or (m.xp or 0)) or 0
             step.needLevel = m.gate and (r.level + m.gate) or nil
             step.target = node.kind == "P" and m.pickupName or m.turninName
@@ -1081,6 +1129,16 @@ local function describe(r, plan)
             step.group = m.elite or nil
             step.xpSource, step.xpLow, step.xpHigh = m.xpSource, m.xpLow, m.xpHigh
             order[#order + 1] = (node.kind == "P" and "P:" or "T:") .. m.id
+        end
+        -- The times above are corrected by what finished steps have taught (see newRoute). The
+        -- times as first planned stay on the step: the step-time model is fitted against those.
+        if r.fix then
+            local rawTravel = travel / r.travelFactor
+            local rawSeconds = node.kind == "W" and (taskTotals(node, nil, lv)) or Cost.INTERACT_SECONDS
+            if rawTravel + rawSeconds > 0 then
+                step.rawTravel, step.rawSeconds = rawTravel, rawSeconds
+                step.factor = (travel + step.seconds) / (rawTravel + rawSeconds)
+            end
         end
         t, xp = t + travel + step.seconds, xp + step.xp
         step.t, step.cumXP = t, xp
@@ -1116,7 +1174,7 @@ local function describe(r, plan)
 end
 
 --- Plan a zone.
---- ctx = { level, restedBonus, xpBonus, pace, start (location), startMap, travel (ns.Travel object),
+--- ctx = { level, restedBonus, xpBonus, pace, stepModel (ns.Learn's step-time model; optional), start (location), startMap, travel (ns.Travel object),
 ---         log = { [questId] = entry }, logCount, capacity, avail (context for Data.IsAvailable),
 ---         ignored = { [questId] = true }, tagOf, checkpoint, near }
 --- opts = { seed = order of a previous plan (kept as is; new quests are added to it),

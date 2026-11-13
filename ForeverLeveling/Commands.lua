@@ -148,7 +148,7 @@ SlashCmdList.FOREVERLEVELING = function(msg)
         if arg == "reset" then
             ns.Tracker.Reset()
             ns.Engine.Replan(true)
-            ns.Print("forgot the learned pace and drop rates")
+            ns.Print("forgot the learned pace, drop rates, step log and step-time model")
         else
             ns.Print("learned from your play (solo only; /fl learn reset to forget):")
             for _, line in ipairs(ns.Tracker.Describe()) do ns.Print("  %s", line) end

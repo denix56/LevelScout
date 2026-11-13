@@ -7,9 +7,13 @@
 --   Tracker.OnKill  a mob died (PARTY_KILL). While an item is still wanted by a quest in the log,
 --                   every kill of a mob that drops it is one try, and a tick of the item right
 --                   after such a kill is one drop.
+--   Tracker.OnPlan  a new plan is shown. When the step that was first is finished, the time it
+--                   really took is written to the step log next to the time the plan gave it.
+--                   The step-time model (ns.Learn.AddStep) learns from each line; the log
+--                   itself shows how far off the plans are, by kind of step.
 --
--- Only solo play is counted: in a group, kills are quicker and drops are shared out. Nothing is
--- learned for elites. If the client does not report kills (or hides which mob died), no drop
+-- Pace and drops count solo play only: in a group, kills are quicker and drops are shared out.
+-- Nothing is learned for elites. If the client does not report kills (or hides which mob died), no drop
 -- rates are learned and the database rates stay in use.
 
 local _, ns = ...
@@ -22,16 +26,19 @@ Tracker.PROGRESS_GAP = 240  -- seconds: a longer wait between two ticks is not o
 Tracker.AREA_YARDS = 250    -- both ticks must be this close together
 Tracker.KILL_WINDOW = 120   -- seconds: an item counts as dropped by a kill at most this long ago
 Tracker.KEEP_KILLS = 20     -- recent kills remembered
+Tracker.KEEP_STEPS = 300    -- finished steps kept in the step log (the oldest go first)
+Tracker.STEP_MAX = 7200     -- seconds: a step that took longer was not played in one go
 
-local paceStore, dropStore
+local paceStore, dropStore, stepStore, modelStore
+local current        -- the step being timed: { key, t0, kind, action, p, pt, elite, quest, parts, n, d }
 local seen = {}      -- ["questId:objective"] = { have, t = time of the last tick, loc = where }
 local wantedBy = {}  -- [npcId] = { itemId, ... }: items of open objectives that this mob drops
 local kills = {}     -- recent kills, oldest first: { npc = id or false (unknown mob), t = time }
 
 --- Start collecting into the saved tables (pace: per character; drops: per account).
-function Tracker.Start(pace, drops)
-    paceStore, dropStore = pace, drops
-    seen, wantedBy, kills = {}, {}, {}
+function Tracker.Start(pace, drops, steps, model)
+    paceStore, dropStore, stepStore, modelStore = pace, drops, steps, model
+    seen, wantedBy, kills, current = {}, {}, {}, nil
 end
 
 local function sameStretch(prev, now, loc)
@@ -138,11 +145,99 @@ function Tracker.OnKill(npcId, info)
     end
 end
 
---- Forget everything learned (this character's pace and the account's drop counts).
+-- Is the timed step done? An accept: the quest is in the log. A turn-in: the quest is completed.
+-- Work: every objective it was for is finished. Anything else (the route changed, the quest was
+-- skipped or dropped) is not a finished step and is not logged.
+local function stepFinished(step, info)
+    local log = {}
+    for _, entry in ipairs(info.log or {}) do log[entry.id] = entry end
+    local completed = info.completed or {}
+    if step.kind == "accept" then return log[step.quest] ~= nil or completed[step.quest] == true end
+    if step.kind == "turnin" then return completed[step.quest] == true end
+    for _, part in ipairs(step.parts) do
+        local entry = log[part.quest]
+        if not entry then
+            if not completed[part.quest] then return false end
+        elseif not entry.isComplete then
+            local o = entry.objectives and entry.objectives[part.index]
+            if not (o and o.finished) then return false end
+        end
+    end
+    return #step.parts > 0
+end
+
+--- A plan is shown (nil: none). When its first step is no longer the one being timed and that
+--- one is finished, a line goes into the step log:
+---   { k = kind ("work"|"accept"|"turnin"), w = action ("kill"|"collect"|"use"|...),
+---     p = planned seconds (travel + the step), pt = the travel part, a = seconds it took,
+---     lv = level, g = group size, e = true for a group (elite) step,
+---     n = planned kills, d = mob level minus own level when the step started (both may be nil) }
+--- info = { now, level, group, log = ns.Game.GetQuestLog(), completed = { [questId] = true } }.
+function Tracker.OnPlan(plan, info)
+    if not stepStore or not info or not info.now then return end
+    local key = plan and plan.order and plan.order[1] or nil
+    if current and current.key ~= key then
+        local took = info.now - current.t0
+        if took > 0 and took <= Tracker.STEP_MAX and stepFinished(current, info) then
+            stepStore[#stepStore + 1] = { k = current.kind, w = current.action, p = current.p, pt = current.pt,
+                a = math.floor(took + 0.5), lv = info.level, g = info.group or 1, e = current.elite,
+                n = current.n, d = current.d }
+            local line = stepStore[#stepStore]
+            Learn.AddStep(modelStore, Learn.StepFeatures(line), line.p, line.a) -- the step-time model learns from it
+            while #stepStore > Tracker.KEEP_STEPS do table.remove(stepStore, 1) end
+        end
+        current = nil
+    end
+    local step = key and plan.steps and plan.steps[1]
+    if step and not current then
+        local parts = {}
+        for _, part in ipairs(step.parts or {}) do parts[#parts + 1] = { quest = part.quest, index = part.index } end
+        -- the times as planned, before the step-time model's correction: it is fitted against those
+        local travel, seconds = step.rawTravel or step.travel or 0, step.rawSeconds or step.seconds or 0
+        -- a stop shared by several quests is learned as the kind of work the planner corrected it as
+        current = { key = key, t0 = info.now, kind = step.kind, action = step.workAs or step.action,
+            p = math.floor(travel + seconds + 0.5), pt = math.floor(travel + 0.5),
+            elite = step.group and true or nil, quest = step.quests and step.quests[1] and step.quests[1].id, parts = parts,
+            n = step.kills, d = step.mobLevel and info.level and math.floor(step.mobLevel - info.level + 0.5) or nil }
+    end
+end
+
+local function median(list)
+    table.sort(list)
+    local n = #list
+    if n == 0 then return nil end
+    return n % 2 == 1 and list[(n + 1) / 2] or (list[n / 2] + list[n / 2 + 1]) / 2
+end
+
+--- The step log in numbers: { all = { n, ratio }, byKind = { { name, n, ratio }, ... } }, where
+--- ratio is the median of (seconds taken / seconds planned). Kinds: the work actions, and "talk"
+--- for accepting and turning in.
+function Tracker.StepStats()
+    local all, groups, names = {}, {}, {}
+    for _, s in ipairs(stepStore or {}) do
+        if type(s) == "table" and (tonumber(s.p) or 0) > 0 and tonumber(s.a) then
+            local ratio = s.a / s.p
+            local name = s.k == "work" and tostring(s.w or "do") or "talk"
+            all[#all + 1] = ratio
+            if not groups[name] then groups[name] = {}; names[#names + 1] = name end
+            table.insert(groups[name], ratio)
+        end
+    end
+    table.sort(names)
+    local out = { all = { n = #all, ratio = median(all) }, byKind = {} }
+    for _, name in ipairs(names) do
+        out.byKind[#out.byKind + 1] = { name = name, n = #groups[name], ratio = median(groups[name]) }
+    end
+    return out
+end
+
+--- Forget everything learned (this character's pace and step log, the account's drop counts).
 function Tracker.Reset()
     for k in pairs(paceStore or {}) do paceStore[k] = nil end
     for k in pairs(dropStore or {}) do dropStore[k] = nil end
-    seen, kills = {}, {}
+    for k in pairs(stepStore or {}) do stepStore[k] = nil end
+    for k in pairs(modelStore or {}) do modelStore[k] = nil end
+    seen, kills, current = {}, {}, nil
 end
 
 --- What has been learned, as lines of text for /fl learn.
@@ -175,5 +270,31 @@ function Tracker.Describe()
     table.sort(drops)
     if #drops == 0 then lines[#lines + 1] = "drop rates: no kills counted yet" end
     for _, line in ipairs(drops) do lines[#lines + 1] = line end
+    local bias, sources = Learn.SourceBias(dropStore, Data.GetDropRate), {}
+    for source in pairs(bias) do sources[#sources + 1] = source end
+    table.sort(sources)
+    for _, source in ipairs(sources) do
+        lines[#lines + 1] = string.format("%s drop rates: %d drops where %.1f were expected; its rates are planned at %.0f%%",
+            source, bias[source].d, bias[source].x, Learn.SourceFactor(bias, source) * 100)
+    end
+    local stats = Tracker.StepStats()
+    if stats.all.n == 0 then
+        lines[#lines + 1] = "plan accuracy: no finished steps timed yet"
+    else
+        lines[#lines + 1] = string.format("plan accuracy: %d steps took %.0f%% of the planned time (median)",
+            stats.all.n, stats.all.ratio * 100)
+        for _, g in ipairs(stats.byKind) do
+            lines[#lines + 1] = string.format("  %s steps: %.0f%% (%d)", g.name, g.ratio * 100, g.n)
+        end
+    end
+    -- the step-time model: what each feature does to the planned time, at a telling value
+    local m = modelStore
+    if type(m) == "table" and (tonumber(m.n) or 0) > 0 and type(m.w) == "table" and #m.w == #Learn.STEP_FEATURES then
+        local at = { 1, 1, 1, 1, 1, 1, math.log(2), 1, 1 }
+        local label = { "any step", "kill", "collect", "use", "all travel", "elite", "group of 2", "mob 4 levels above", "10 kills" }
+        local parts = {}
+        for i, name in ipairs(label) do parts[#parts + 1] = string.format("%s x%.2f", name, math.exp(m.w[i] * at[i])) end
+        lines[#lines + 1] = string.format("step-time model (%d steps): %s", m.n, table.concat(parts, ", "))
+    end
     return lines
 end

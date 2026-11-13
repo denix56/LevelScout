@@ -24,7 +24,7 @@ Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% b
 ---           groupSize (members including you; 1 or nil = solo),
 ---           routeElite (false: elite quests are listed, not routed),
 ---           partyOn = function(questId) -> how many other members are on the quest, or nil,
----           pace, drops (what ns.Learn has saved for this character and account; optional),
+---           pace, drops, stepModel (what ns.Learn has saved for this character and account; optional),
 ---           speed (yards per second, optional), tagOf (optional), checkpoint (optional) }
 function Zones.Context(state)
     local world = ns.Data.World() or {}
@@ -40,6 +40,9 @@ function Zones.Context(state)
     local start = state.map and state.x and Geo.Loc(state.map, state.x * 100, state.y * 100) or nil
     return {
         level = state.level, pace = pace, side = side, drops = state.drops,
+        -- one correction per data source of drop rates, from all our kills and drops
+        dropBias = state.drops and ns.Learn.SourceBias(state.drops, ns.Data.GetDropRate) or nil,
+        stepModel = state.stepModel,
         -- Rested: the pool is the XP still to be earned at double rate, so half of it is bonus.
         -- It is spent on kills in route order (quest rewards do not use it).
         restedBonus = state.rested == true and math.huge or (state.restedPool or 0) / 2,

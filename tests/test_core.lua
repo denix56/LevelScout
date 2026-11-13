@@ -869,4 +869,215 @@ H.suite("Learning", function()
         ns.Tracker.Reset()
         eq(drops, {})
     end)
+
+    test("step log: a finished first step is written down with its planned and real time", function()
+        local ns = load()
+        local steps = {}
+        ns.Tracker.Start({}, {}, steps)
+        local T = ns.Tracker
+        local function plan(key, step) return { order = { key, "T:9" }, steps = { step, {} } } end
+        local accept = plan("P:1", { kind = "accept", action = "accept", travel = 52, seconds = 8, quests = { { id = 1 } } })
+        local work = plan("W:m200", { kind = "work", action = "kill", travel = 100.4, seconds = 300, group = true,
+            kills = 12, mobLevel = 9.5, parts = { { quest = 1, index = 1 }, { quest = 8, index = 1 } } })
+        local turnin = plan("T:1", { kind = "turnin", action = "turnin", travel = 90, seconds = 8, quests = { { id = 1 } } })
+        local function log(boars, far) return {
+            { id = 1, objectives = { { have = boars, need = 10, finished = boars >= 10 } } },
+            { id = 8, isComplete = far, objectives = { { have = 0, need = 5, finished = false } } } } end
+
+        T.OnPlan(accept, { now = 100, level = 8, log = {} })
+        T.OnPlan(accept, { now = 130, level = 8, log = {} })
+        eq(#steps, 0, "still the same step")
+        T.OnPlan(work, { now = 175, level = 8, group = 2, log = log(0) })
+        eq(steps[1], { k = "accept", w = "accept", p = 60, pt = 52, a = 75, lv = 8, g = 2 })
+        T.OnPlan(work, { now = 300, level = 8, log = log(6) })
+        T.OnPlan(turnin, { now = 400, level = 8, log = log(10) })
+        eq(#steps, 1, "one of the two quests it was for is not done: the route changed, the step did not finish")
+        T.OnPlan(work, { now = 500, level = 8, log = log(6) })
+        T.OnPlan(turnin, { now = 800, level = 9, log = log(10, true) })
+        eq(steps[2], { k = "work", w = "kill", p = 400, pt = 100, a = 300, lv = 9, g = 1, e = true, n = 12, d = 2 })
+        T.OnPlan(nil, { now = 900, level = 9, log = log(10, true), completed = { [1] = true } })
+        eq(steps[3].k, "turnin")
+        eq(steps[3].a, 100)
+        -- a step left for hours, and a turn-in that did not happen
+        T.OnPlan(accept, { now = 1000, log = {} })
+        T.OnPlan(nil, { now = 1000 + T.STEP_MAX + 1, log = { { id = 1, objectives = {} } } })
+        T.OnPlan(turnin, { now = 20000, log = {} })
+        T.OnPlan(nil, { now = 20050, log = {}, completed = {} })
+        eq(#steps, 3)
+
+        local stats = T.StepStats()
+        eq(stats.all.n, 3)
+        near(stats.all.ratio, 100 / 98, 1e-9, "the median of 75/60, 300/400 and 100/98")
+        eq(stats.byKind[1].name, "kill")
+        near(stats.byKind[1].ratio, 0.75, 1e-9)
+        eq({ stats.byKind[2].name, stats.byKind[2].n }, { "talk", 2 })
+        local text = table.concat(T.Describe(), "\n")
+        H.contains(text, "plan accuracy: 3 steps took 102% of the planned time (median)")
+        H.contains(text, "kill steps: 75% (1)")
+        -- only the newest are kept
+        T.KEEP_STEPS = 2
+        T.OnPlan(accept, { now = 30000, log = {} })
+        T.OnPlan(nil, { now = 30010, log = { { id = 1, objectives = {} } } })
+        eq(#steps, 2)
+        eq(steps[2].a, 10)
+        T.KEEP_STEPS = 300
+        T.Reset()
+        eq(steps, {})
+    end)
+
+    test("drop rates: one correction per data source, from all its items but the one in hand", function()
+        local L = load().Learn
+        local store = { ["300:200"] = { k = 40, d = 8 }, ["301:205"] = { k = 10, d = 1 }, ["bad"] = { k = 5, d = 5 } }
+        local function lookup(itemId)
+            if itemId == 300 then return 0.5, "ForeverDB" end
+            if itemId == 301 then return 0.2, "Wowhead" end
+        end
+        local bias = L.SourceBias(store, lookup)
+        eq(bias, { ForeverDB = { x = 20, d = 8 }, Wowhead = { x = 2, d = 1 } })
+        near(L.SourceFactor(bias, "ForeverDB"), 18 / 30, 1e-9, "8 drops where 20 were promised, against a prior worth 10")
+        eq(L.SourceFactor(bias, "CMaNGOS"), 1, "a source we have no kills for")
+        -- another ForeverDB item, never farmed: its rate is corrected
+        local rate, learned = L.DropRate(0.5, store, 999, 1, "ForeverDB", bias)
+        near(rate, 0.3, 1e-9)
+        eq(learned, true)
+        -- the item the evidence came from: its own counts are not used twice
+        near(L.DropRate(0.5, store, 300, 200, "ForeverDB", bias), (0.5 * 20 + 8) / 60, 1e-9)
+        eq({ L.DropRate(0.4, store, 999, 1, "CMaNGOS", bias) }, { 0.4, false })
+        eq({ L.DropRate(nil, store, 999, 1, nil, bias) }, { nil, false }, "no rate, nothing to correct")
+        -- at most a factor of two either way, and never over 100%
+        local low = L.SourceBias({ ["300:200"] = { k = 1000, d = 0 } }, lookup)
+        eq(L.SourceFactor(low, "ForeverDB"), 0.5)
+        local high = L.SourceBias({ ["301:205"] = { k = 1000, d = 1000 } }, lookup)
+        eq(L.SourceFactor(high, "Wowhead"), 2)
+        eq(L.DropRate(0.8, {}, 999, 1, "Wowhead", high), 1)
+    end)
+
+    test("step-time model: learns what kinds of step run long, starts at no correction, shrugs off one wild step", function()
+        local L = load().Learn
+        local talk = L.StepFeatures({ k = "accept", w = "accept", p = 60, pt = 0 })
+        local kill = L.StepFeatures({ k = "work", w = "kill", p = 300, pt = 0, g = 1, n = 1, d = 0 })
+        local elite = L.StepFeatures({ k = "work", w = "kill", p = 300, pt = 0, g = 1, n = 1, d = 0, e = true })
+        eq(talk, { 1, 0, 0, 0, 0, 0, 0, 0, 0 })
+        eq(L.StepFeatures({ k = "work", w = "collect", p = 200, pt = 50, g = 2, n = 10, d = 9, e = true }),
+            { 0.75, 0, 0.75, 0, 0.25, 0.75, 0.75 * math.log(2), 0.75, 0.75 }, "a quarter travel, three quarters at the stop")
+        eq(L.StepFeatures({ k = "accept", w = "accept", p = 100, pt = 100, e = true, g = 3 }), { 0, 0, 0, 0, 1, 0, 0, 0, 0 },
+            "all travel; elite and group size describe work only")
+        local m = {}
+        eq(L.StepFactor(m, elite), 1, "nothing learned: the plan is left alone")
+        -- every step takes 10% longer than planned; elite ones another 50% on top
+        for _ = 1, 150 do
+            L.AddStep(m, talk, 60, 60 * 1.1)
+            L.AddStep(m, kill, 300, 300 * 1.1)
+            L.AddStep(m, elite, 300, 300 * 1.1 * 1.5)
+        end
+        eq(m.n, 450)
+        near(L.StepFactor(m, talk), 1.1, 0.03)
+        near(L.StepFactor(m, kill), 1.1, 0.03)
+        near(L.StepFactor(m, elite), 1.65, 0.05)
+        local before = L.StepFactor(m, kill)
+        L.AddStep(m, kill, 300, 300000)
+        ok(L.StepFactor(m, kill) < before * 1.05, "one step left for days hardly moves it")
+        -- long stretches without elites do not make the model unsure of everything
+        for _ = 1, 3000 do L.AddStep(m, kill, 300, 330) end
+        for i = 1, 9 do
+            ok(m.R[(i - 1) * 9 + i] >= 1 / L.STEP_DOUBT - 1e-9, "what is known about a weight never fades below the floor")
+        end
+        near(L.StepFactor(m, elite), 1.65, 0.1, "and what was learned about elites is still there")
+        -- a lasting change (new gear) replaces what was learned before
+        for _ = 1, 400 do L.AddStep(m, kill, 300, 300 * 0.8) end
+        near(L.StepFactor(m, kill), 0.8, 0.03)
+        -- the correction is at most a factor of two
+        local wild = {}
+        for _ = 1, 200 do L.AddStep(wild, kill, 100, 400) end
+        eq(L.StepFactor(wild, kill), 2)
+        eq({ L.AddStep(m, kill, 0, 10), L.AddStep(m, kill, 10, 0), L.AddStep(m, { 1 }, 10, 10), L.AddStep(nil, kill, 10, 10) },
+            { false, false, false, false })
+        -- saved by a version with other features: it starts again
+        local old = { w = { 1, 2 }, P = { 1 }, n = 7 }
+        L.AddStep(old, talk, 60, 60)
+        eq({ #old.w, #old.R, old.P, old.n, old.v }, { 9, 81, nil, 1, L.STEP_VERSION })
+        local stale = { w = { 1, 1, 1, 1, 1, 1, 1, 1, 1 }, R = m.R, n = 50, v = 1 }
+        eq(L.StepFactor(stale, kill), 1, "and is not used until it has")
+        -- the three factors the planner uses
+        local parts = { w = { math.log(1.2), math.log(1.5), 0, 0, math.log(0.8), math.log(1.25), 0, 0, 0 }, R = m.R, n = 9, v = L.STEP_VERSION }
+        near(L.TravelFactor(parts), 0.8, 1e-9)
+        near(L.TalkFactor(parts), 1.2, 1e-9)
+        near(L.WorkFactor(parts, { w = "kill", g = 1, n = 1 }), 1.2 * 1.5, 1e-9)
+        near(L.WorkFactor(parts, { w = "kill", e = true, g = 1, n = 1 }), 2, 1e-9, "1.2 x 1.5 x 1.25, held at 2")
+        near(L.WorkFactor(parts, { w = "use" }), 1.2, 1e-9)
+    end)
+
+    test("step-time model: the search plans with the corrected times; the tracker fits it against the uncorrected ones", function()
+        local ns = load()
+        local function model(w)
+            local m = { w = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, R = {}, n = 1, v = ns.Learn.STEP_VERSION }
+            for i, v in pairs(w) do m.w[i] = math.log(v) end
+            for i = 1, 81 do m.R[i] = 0 end
+            return m
+        end
+        local function plan(m, extra)
+            local s = state(extra)
+            s.stepModel = m
+            return ns.Zones.PlanZone(1, ns.Zones.Context(s))
+        end
+        local base = plan(nil)
+        -- everything half as slow again: the same route, 1.5 times as long
+        local slow = plan(model({ [1] = 1.5, [5] = 1.5 }))
+        eq(keys(slow), keys(base), "the same route")
+        near(slow.seconds, base.seconds * 1.5, 1e-6)
+        ok(slow.rate < base.rate)
+        local a, b = base.steps[1], slow.steps[1]
+        eq({ a.rawSeconds, a.factor }, {}, "no model: nothing added to the step")
+        near(b.factor, 1.5, 1e-9)
+        near(b.seconds, a.seconds * 1.5, 1e-9)
+        near(b.rawTravel + b.rawSeconds, a.travel + a.seconds, 1e-9)
+        -- only travel is slower: work and talking keep their times
+        local far = plan(model({ [5] = 2 }))
+        for i, step in ipairs(far.steps) do
+            if keys(far) == keys(base) then
+                near(step.travel, base.steps[i].travel * 2, 1e-6)
+                near(step.seconds, base.steps[i].seconds, 1e-6)
+            end
+        end
+        -- kills twice as slow: the boar camp (shared by a kill quest and a collect quest) and the
+        -- ogre double, whichever quest was put on the camp first; nothing else changes
+        local kills = plan(model({ [2] = 2 }))
+        local function work(p, key)
+            for i, step in ipairs(p.steps) do if p.order[i] == key then return step end end
+        end
+        near(work(kills, "W:m200").seconds, work(base, "W:m200").seconds * 2, 1e-6)
+        eq(work(kills, "W:m200").workAs, "kill")
+        eq(work(base, "W:m200").workAs, "kill", "also recorded before anything is learned")
+        near(work(kills, "W:m202").seconds, work(base, "W:m202").seconds * 2, 1e-6)
+        near(work(kills, "W:o400").seconds, work(base, "W:o400").seconds, 1e-6)
+        near(work(kills, "W:m200").rawSeconds, work(base, "W:m200").seconds, 1e-6)
+        -- the search itself works with the corrected times: what it finds is worth at least as
+        -- much, by those times, as the order it would have chosen without them
+        for _, w in ipairs({ { [2] = 2 }, { [3] = 2 }, { [4] = 2 }, { [5] = 2 }, { [5] = 0.5 }, { [1] = 2, [9] = 2 } }) do
+            local m = model(w)
+            local found = plan(m)
+            local s = state()
+            s.stepModel = m
+            local kept = ns.Zones.PlanZone(1, ns.Zones.Context(s), base.order)
+            eq(keys(kept), keys(base))
+            ok(found.score >= kept.score * (1 - ns.Planner.SCORE_GIVE) - 1e-6, "not worse than the uncorrected order")
+        end
+        -- a model that has seen nothing is not used at all
+        local unused = model({ [2] = 2 })
+        unused.n = 0
+        near(plan(unused).seconds, base.seconds, 1e-9)
+        -- the tracker logs the uncorrected time and teaches the model
+        local steps, fresh = {}, {}
+        ns.Tracker.Start({}, {}, steps, fresh)
+        local id = tonumber(slow.order[1]:match("^P:(%d+)$"))
+        ok(id, "the route starts with an accept")
+        ns.Tracker.OnPlan(slow, { now = 0, level = 8, log = {} })
+        ns.Tracker.OnPlan(nil, { now = 90, level = 8, log = { { id = id, objectives = {} } } })
+        eq(steps[1].p, math.floor(a.travel + a.seconds + 0.5))
+        eq(fresh.n, 1)
+        ok(ns.Learn.StepFactor(fresh, ns.Learn.StepFeatures(steps[1])) ~= 1)
+        H.contains(table.concat(ns.Tracker.Describe(), "\n"), "step-time model (1 steps): any step x")
+        ns.Tracker.Reset()
+        eq(fresh, {})
+    end)
 end)

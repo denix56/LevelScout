@@ -162,7 +162,7 @@ local function gather()
         routeElite = chardb.routeElite ~= false,
         partyOn = function(id) return Game.PartyOnQuest(id) end,
         knownNodes = chardb.knownNodes, ignored = chardb.ignored,
-        pace = chardb.pace, drops = db.drops, -- learned from play (ns.Learn, ns.Tracker)
+        pace = chardb.pace, drops = db.drops, stepModel = chardb.stepModel, -- learned from play (ns.Learn, ns.Tracker)
         -- The game's own tag, but only for quests in the log: their data is loaded already.
         tagOf = function(id)
             if inLog[id] then
@@ -263,6 +263,9 @@ local function run()
             view.moveOn.name = Zones.Name(view.moveOn.map) or Game.MapName(view.moveOn.map) or ("Map " .. view.moveOn.map)
         end
         view.updated = Game.Now()
+        -- the step log: how long the step that was first really took (see ns.Tracker)
+        Tracker.OnPlan(result.plan, { now = view.updated, level = result.state.level, group = result.state.groupSize,
+            log = result.state.log, completed = completed })
         view.flightsKnown = next(chardb.knownNodes) ~= nil
         setStatus("ready", nil)
         publish()
@@ -445,7 +448,9 @@ function Engine.Start()
     chardb.mutedBuffs = type(chardb.mutedBuffs) == "table" and chardb.mutedBuffs or {}
     chardb.pace = type(chardb.pace) == "table" and chardb.pace or {}  -- this character's pace
     db.drops = type(db.drops) == "table" and db.drops or {}           -- drop counts: the same for every character
-    Tracker.Start(chardb.pace, db.drops)
+    chardb.steps = type(chardb.steps) == "table" and chardb.steps or {} -- planned against real time per step
+    chardb.stepModel = type(chardb.stepModel) == "table" and chardb.stepModel or {} -- fitted on the step log
+    Tracker.Start(chardb.pace, db.drops, chardb.steps, chardb.stepModel)
     Engine.db, Engine.chardb = db, chardb
     completed = Game.GetCompletedQuests()
     if not Data.usable then

@@ -100,8 +100,8 @@ Limits:
 
 ## Not built (by decision or deferred)
 
-- **Learning the detour factor** and other travel times: not built. Own pace and drop rates are
-  learned (see "Learning from play").
+- **Learning travel times per zone or per flight**: not built. Own pace, drop rates and a
+  correction of step times (with one factor for all travel) are learned (see "Learning from play").
 - **Party handling**: built as a simple model, re-planned whenever the group's size changes.
   - XP from kills is shared by the classic rule (half each for two; a bonus from three members).
   - Time per kill is the solo time x (0.3 + 0.7 / members): an assumption, not a measurement.
@@ -129,8 +129,8 @@ Limits:
 
 ## Learning from play (`core/Learn.lua`, `Tracker.lua`)
 
-The planner starts from database figures and moves them towards what this player sees. Two small
-online estimators, updated one sample at a time; no samples are stored. Solo play only: in a group
+The planner starts from database figures and moves them towards what this player sees. Small
+online estimators, updated one sample at a time. Solo play only: in a group
 kills are quicker and drops are shared out. `/fl learn` shows what has been learned; `/fl learn reset`
 forgets it.
 
@@ -156,6 +156,77 @@ object, as a ratio to ForeverDB's median for the level band (`Cost.Pace`).
 - If a kill arrives without a readable mob (the GUID is secret), the next drop is not counted, so
   a hidden kill loses the try and its result together.
 - Only drops from mobs are learned, not from objects.
+
+- **One correction per data source.** Before an item's own counts are used, its database rate is
+  multiplied by (drops seen + 10) / (drops promised + 10) for its source (ForeverDB, CMaNGOS,
+  Wowhead, QuestieDB correction), over all items and mobs of that source we have kills for; within
+  1/2 to 2. "Promised" is kills x database rate. An item's own counts are left out of its own
+  source correction, so they are not used twice. This is what reaches items never farmed before.
+
+**Step log** (per character, `ForeverLevelingCharDB.steps`): planned against real time, per
+finished step. It measures how far off the plans are, and the step-time model below is fitted on
+each line as it is written.
+
+- Timing starts when a step becomes the first step of the shown plan and ends at the first plan
+  in which it is no longer first. The planned time is the one from the plan that first showed it
+  (travel plus the step).
+- A line is written only if the step is finished: an accept when the quest is in the log, a
+  turn-in when the quest is completed, work when every objective it was for is finished. A step
+  that left the top for another reason (new route, skipped quest, zone change) is dropped, as is
+  one that took over two hours.
+- A line: `k` kind, `w` action, `p` planned seconds, `pt` its travel part, `a` seconds taken,
+  `lv` level, `g` group size, `e` elite step, `n` planned kills, `d` mob level minus own level
+  (when the step started). The newest 300 are kept.
+- `/fl learn` shows the median of taken / planned, overall and by kind of step.
+- Both ends are read when a plan is published, up to about 3 seconds after the fact. Time spent
+  on something other than the first step counts towards it. Once pace is learned, the planned
+  times already include it, so the log then shows what is left over.
+
+**Step-time model** (per character, `ForeverLevelingCharDB.stepModel`): a correction of planned
+times by kind of step, used by the search.
+
+- A step is travel, then what is done at the stop. The model predicts
+  log(seconds taken / seconds planned) as a weighted sum of nine features (`Learn.StepFeatures`):
+  travel's share of the planned time, and, each weighted by the stop's share: the stop itself;
+  kill, collect or use work; elite; log of the group size; mob level minus own level (within 4
+  either way); log10 of the planned kills. Elite, group, level and kills describe work only.
+- So the model is three kinds of factor, each within 1/2 to 2:
+  - `Learn.TravelFactor`: one factor for all travel (what `Travel.DETOUR` would be if fitted);
+  - `Learn.TalkFactor`: one for accepting and turning in (`INTERACT_SECONDS`);
+  - `Learn.WorkFactor`: one per kind of work (what `ELITE_KILL_FACTOR`, the group speed-up and
+    the level-difference scaling would be if fitted).
+- Fitted by recursive least squares (`Learn.AddStep`), one finished step at a time:
+  - weights start at 0 (no correction) with a prior variance of 0.05 each, so the first steps move
+    them only a little;
+  - older steps fade by 1% with each new one (about 100 remembered);
+  - a single step counts as at most 3 times off, and as taking at most 4 times the planned time;
+  - what is known about a weight fades only down to a floor (variance 0.2, `STEP_DOUBT`), so a
+    feature that goes unseen for a long time (no elites for ten levels) moves by at most about a
+    fifth of the error on the first step when it returns. The floor also pulls every weight
+    slightly towards "no correction" (worth about 5 steps against the 100 remembered).
+- **Used inside the search** (`core/Planner.lua`, `newRoute`): travel between stops (`R:tt`) is
+  multiplied by the travel factor, accepting and turning in by the talk factor, and the work at a
+  stop (`taskTotals`) by its work factor. Every time the search looks at comes from those, so the
+  corrected times decide the order of stops, which quests are dropped as slow, the route's XP per
+  hour and the zone ranking. A model that has seen no step is not used.
+- A stop shared by several quests counts as its most telling kind of work (killing, else
+  collecting, else using), whichever quest was put on it first; the step log records the same
+  kind (`workAs`).
+- The step log and the model are fitted against the uncorrected planned time (`rawTravel`,
+  `rawSeconds` on the step), so the model does not chase its own correction.
+- `/fl learn` prints the model as factors: "elite x1.40" means the work at an elite stop takes
+  1.4 times the planned time, other things equal.
+- Limits:
+  - For a step that is part travel and part work, the planner adds the two corrected parts; the
+    model was fitted on the product form. The two agree when the step is all travel or all work,
+    and differ by a few percent in between unless the travel and work factors are far apart.
+  - Not corrected: the trip to another zone and the zone-switch overhead (`Zones`), and the choice
+    between drop sources of an item (`Model`).
+  - Features that occur together (elite and group size) cannot be told apart from few steps; the
+    prior splits the effect between them. The prediction is still right for steps like those seen.
+  - With a correction in force the search can settle on a different order than without, as with
+    any change of its inputs; `Zones.PreferFresh` still keeps the shown order unless a new one is
+    5% better.
 
 Limits and unknowns:
 
@@ -252,13 +323,13 @@ Zones tab). This reverses the original design, which left dungeons out.
 |---|---|
 | `ForeverLeveling/core/Geo.lua` | Map points to world yards, distance, spawn clustering |
 | `ForeverLeveling/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
-| `ForeverLeveling/core/Learn.lua` | Online estimates of own pace and drop rates |
+| `ForeverLeveling/core/Learn.lua` | Online estimates: own pace, drop rates (with a correction per data source), step-time model |
 | `ForeverLeveling/core/Travel.lua` | Walking, known flight paths, boats and zeppelins |
 | `ForeverLeveling/core/Model.lua` | One quest as stops and tasks |
 | `ForeverLeveling/core/Planner.lua` | The route for one zone |
 | `ForeverLeveling/core/Zones.lua` | Planning context, shortlist, ranking, move-on, order stability |
 | `ForeverLeveling/Engine.lua` | Reads game state, runs the planner in the background, publishes the view |
-| `ForeverLeveling/Tracker.lua` | Turns quest-log progress and kills into samples for `Learn` |
+| `ForeverLeveling/Tracker.lua` | Turns quest-log progress, kills and finished steps into samples for `Learn`; keeps the step log |
 | `ForeverLeveling/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) |
 | `ForeverLeveling/ui/Format.lua` | Step titles, durations, numbers |
 | `ForeverLeveling/ui/Window.lua` | The window |
@@ -341,5 +412,7 @@ calls, which proves the code paths run, not that the client behaves as mocked.
    drops from mobs, kill and loot a few, then `/fl learn`: expect a line such as "Boar Hide from
    Boar: 1 in 4 kills". If no such line appears, `PARTY_KILL` is not usable here (see findings.md
    section 6) and drop rates are not being learned.
+   After a few finished steps, `/fl learn` should also show "plan accuracy: N steps took X% of
+   the planned time (median)"; paste it.
 10. The earlier `/dump` list in findings.md section 6 is still open, in particular
    `GetQuestLogRewardXP`.

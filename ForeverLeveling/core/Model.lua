@@ -66,7 +66,7 @@ function Model.Unconfirmed(q)
 end
 
 --- Build the model of one quest for this character.
---- ctx = { level, xpBonus (0.05 = +5% from buffs), pace, drops (own drop counts, see ns.Learn; optional), near (location), log = { [questId] = log entry },
+--- ctx = { level, xpBonus (0.05 = +5% from buffs), pace, drops, dropBias (own drop counts and what they say about each data source, see ns.Learn; optional), near (location), log = { [questId] = log entry },
 ---         tagOf = function(questId) -> "dungeon"|"raid"|"elite"|nil (optional) }
 --- Returns nil for an unknown quest. `status` is "ok", or why the quest is not routed:
 ---   "dungeon"   dungeon or raid quest (never planned)
@@ -312,7 +312,7 @@ function Model.Task(q, o, need, ctx, pace, near)
         for _, s in ipairs(Data.ObjectiveSources(o)) do
             if s.kind == "npc" then
                 -- the database rate, moved towards what this player has seen drop (ctx.drops)
-                local rate, learned = Learn.DropRate(s.rate, ctx.drops, o.ids[1] or 0, s.id)
+                local rate, learned = Learn.DropRate(s.rate, ctx.drops, o.ids[1] or 0, s.id, s.source, ctx.dropBias)
                 drops[#drops + 1] = { kind = s.kind, id = s.id, rate = rate, source = s.source, learned = learned or nil }
             elseif s.kind == "object" then
                 local obj = Data.GetObject(s.id)
