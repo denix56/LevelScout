@@ -786,6 +786,13 @@ H.suite("Engine and window (real data)", function()
     test("search view: the search is recorded while it is open, and the slider steps through it", function()
         local ns = start(nil, { search = true })
         ok(not ns.Engine.view.trace, "nothing is recorded while the view is closed")
+        -- the button in the window's header opens and closes it, like /fl debug
+        local button = ForeverLevelingFrame.searchButton
+        ok(button, "a search-view button in the header")
+        button.scripts.OnClick(button, "LeftButton")
+        ok(ns.Debug.IsShown())
+        button.scripts.OnClick(button, "LeftButton")
+        ok(not ns.Debug.IsShown())
         slash("debug")
         ok(ns.Debug.IsShown())
         ok(M.settle(), "re-planned with the search recorded")

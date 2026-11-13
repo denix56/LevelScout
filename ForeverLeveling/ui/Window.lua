@@ -653,7 +653,7 @@ local function listHeight() return settings.listH or (visibleRows() * ROW_H + (R
 local function applyWidth()
     WIDTH = math.max(MIN_W, math.min(MAX_W, settings.width or DEFAULT_W))
     root:SetWidth(WIDTH + 2 * INSET)
-    root.title:SetWidth(WIDTH - 100)
+    root.title:SetWidth(WIDTH - 124)
     root.summaryText:SetWidth(WIDTH - 120)
     root.banner:SetSize(WIDTH, BANNER_H)
     root.banner.label:SetWidth(WIDTH - 90)
@@ -771,7 +771,7 @@ local function build()
     header:SetScript("OnDragStop", function() root:StopMovingOrSizing(); savePosition() end)
     root.title = text(header, "GameFontNormal", C.accent)
     root.title:SetPoint("LEFT", PAD, -1)
-    root.title:SetWidth(WIDTH - 100)
+    root.title:SetWidth(WIDTH - 124)
     -- the game's own close button when the client has it
     local hasClose, close = pcall(CreateFrame, "Button", nil, header, "UIPanelCloseButton")
     if hasClose and close then
@@ -796,6 +796,17 @@ local function build()
         local bar = tex(menu, "ARTWORK", C.accent)
         bar:SetSize(10, 2)
         bar:SetPoint("CENTER", 0, i * 4)
+    end
+    -- the search view (debug): three rising bars, like its curve
+    if ns.Debug then
+        local search = button(header, 22, 22, function() ns.Debug.Toggle() end, "Search view: how the route was found (debug)")
+        search:SetPoint("RIGHT", menu, "LEFT", -2, 0)
+        for i = 0, 2 do
+            local bar = tex(search, "ARTWORK", C.accent)
+            bar:SetSize(2, 4 + i * 3)
+            bar:SetPoint("BOTTOM", search, "CENTER", (i - 1) * 4, -5)
+        end
+        root.searchButton = search
     end
     for _, b in ipairs({ close, fold, menu }) do
         b:HookScript("OnClick", function() UI.Refresh() end)
