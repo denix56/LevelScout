@@ -477,8 +477,11 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
   - a different way (other flight points, another harbour, no flight any more) is taken up
     only when it has come out twice in a row (`Guide.SETTLE`), so about two seconds after it
     first shows; a new current step is taken up at once;
-  - nothing is worked out during a flight (`UnitOnTaxi`), so the flight points passed
-    underneath are not offered;
+  - once a flight has begun the waypoint goes to the step itself (the flight master is behind
+    you), and nothing is worked out in the air, so the flight points passed underneath are
+    not offered. A flight is recognised from the game (`UnitOnTaxi`) or, where that is
+    missing, from moving faster than 20 yards per second between two looks
+    (`Guide.FLIGHT_SPEED`). On landing the way from there is taken at once;
   - a click on a row points the arrow by hand; it stays there until the next plan is
     published, while the way goes on being worked out for the window.
 - **Current row**: a line of its own above the step's detail, only when there is something to
