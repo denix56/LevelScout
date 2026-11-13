@@ -1,0 +1,872 @@
+-- tests/test_core.lua: the planner core (core/*.lua) on a small made-up world.
+local H, M = ...
+local test, eq, ok, near = H.test, H.eq, H.ok, H.near
+
+-- Two zones side by side on continent 0 (1000 x 1000 yards each: 1 map unit = 10 yards),
+-- and one on continent 1.
+local function S(map, x, y)
+    local n = map * 1e6 + math.floor(x * 10 + 0.5) * 1e3 + math.floor(y * 10 + 0.5)
+    local digits, out = "0123456789abcdefghijklmnopqrstuvwxyz", ""
+    repeat local d = n % 36; out = digits:sub(d + 1, d + 1) .. out; n = (n - d) / 36 until n == 0
+    return out
+end
+
+local function quest(t)
+    return table.concat({ t.name or "Q", t.level or 8, t.min or 5, 0, t.side or "", 0, 0, t.zone or 1, 0, t.flags or "",
+        t.xp or "", t.xp and "f" or "", t.starts or "", t.ends or "", t.objectives or "", t.preAll or "", t.preAny or "",
+        t.exclusive or "", "", "", "", "", "", "", "", "", "", "", "", 0 }, "|")
+end
+
+local function camp(map, x, y, n)
+    local out = {}
+    for i = 0, (n or 6) - 1 do out[#out + 1] = S(map, x + (i % 3) * 0.5, y + math.floor(i / 3) * 0.5) end
+    return table.concat(out, " ")
+end
+
+local function fixture()
+    local curve = {}
+    for i = 1, 60 do curve[i] = i * 100 end
+    return {
+        meta = { build = "1.60.1.70888", generated = "2026-11-13", sources = { QuestieDB = "x", ForeverDB = "y" } },
+        quests = {
+            [1] = quest({ name = "Boars", xp = 800, starts = "n100", ends = "n100", objectives = "c200:10:C" }),
+            [2] = quest({ name = "Boar Hides", xp = 600, starts = "n101", ends = "n101", objectives = "i300:4:C" }),
+            [3] = quest({ name = "After Boars", xp = 500, starts = "n100", ends = "n101", preAll = "1" }),
+            [4] = quest({ name = "Statues", xp = 700, starts = "n100", ends = "n100", objectives = "o400:3:C" }),
+            [5] = quest({ name = "Deep Dungeon", xp = 5000, flags = "d", starts = "n100", ends = "n100", objectives = "c201:1:C" }),
+            [6] = quest({ name = "Big Ogre", xp = 900, starts = "n100", ends = "n100", objectives = "c202:1:C" }),
+            [7] = quest({ name = "High Wolves", xp = 900, starts = "n100", ends = "n100", objectives = "c203:5:C" }),
+            [8] = quest({ name = "Far Giver", xp = 900, starts = "n102", ends = "n100", objectives = "c200:5:C" }),
+            [9] = quest({ name = "Too Soon", xp = 900, min = 12, level = 13, starts = "n100", ends = "n100" }),
+            [10] = quest({ name = "Slow Crawl", xp = 60, starts = "n100", ends = "n100", objectives = "i301:10:C" }),
+            [11] = quest({ name = "No Place", xp = 500, starts = "n100", ends = "n100", objectives = "c204:5:C" }),
+            [12] = quest({ name = "Daily", xp = 500, flags = "py", starts = "n100", ends = "n100" }),
+            [13] = quest({ name = "Other Game Mission", flags = "u", starts = "n100", ends = "n100", objectives = "c200:3:C" }),
+            [14] = quest({ name = "Unseen But Traced", flags = "u", xp = 300, starts = "n100", ends = "n100" }),
+            [15] = quest({ name = "Keep Secrets", xp = 1500, flags = "d", starts = "n101", ends = "n201", preAll = "16", objectives = "c201:1:C" }),
+            [16] = quest({ name = "Lead Up", xp = 300, starts = "n100", ends = "n101" }),
+            [20] = quest({ name = "Other Zone", zone = 2, xp = 700, starts = "n110", ends = "n110", objectives = "c210:6:C" }),
+            [21] = quest({ name = "Other Zone 2", zone = 2, xp = 900, starts = "n110", ends = "n110", objectives = "c210:8:C" }),
+        },
+        questText = {}, questSpots = {},
+        npcs = {
+            [100] = "Marshal|10|10|0|2|A|" .. S(1, 50, 50),
+            [101] = "Tanner|10|10|0|2|A|" .. S(1, 52, 50),
+            [102] = "Far Giver|10|10|0|2|A|" .. S(2, 50, 50),
+            [110] = "Captain|10|10|0|2|A|" .. S(2, 20, 50),
+            [200] = "Boar|7|8|0|0||" .. camp(1, 60, 50) .. " " .. S(1, 5, 5),
+            [201] = "Dungeon Boss|12|12|1|0||",
+            [202] = "Ogre|9|9|1|0||" .. camp(1, 70, 70),
+            [203] = "High Wolf|13|13|0|0||" .. camp(1, 30, 30),
+            [204] = "Ghost|8|8|0|0||",
+            [205] = "Snail|8|8|0|0||" .. camp(1, 90, 90, 2),
+            [210] = "Bandit|8|8|0|0||" .. camp(2, 25, 50),
+        },
+        objects = { [400] = "Statue|" .. camp(1, 40, 60, 3) },
+        items = { [300] = "Boar Hide|200:50:f||", [301] = "Snail Slime|205:2:f||" },
+        variants = { Quest = {}, Npc = {}, Object = {}, Item = {} },
+        world = {
+            pace = { [1] = { c = 30, i = 20, o = 15, r = 7 } },
+            xpCurve = curve,
+            maps = { [1] = { c = 0, t = 0, l = 0, h = 1000, w = 1000 }, [2] = { c = 0, t = 0, l = -1000, h = 1000, w = 1000 },
+                [3] = { c = 1, t = 0, l = 0, h = 1000, w = 1000 } },
+            links = { { a = { 0, -500, -1900 }, b = { 1, -500, -100 }, side = "", both = true, wait = 100, ride = 50, name = "Boat" } },
+            zones = { [1] = "0|A|s|5-10||0|5,0|||Hub~a~50~50~10~5~10|", [2] = "0|C|s|6-12||0|5,5|||Fort~b~20~50~10~6~12|",
+                [3] = "1|H|s|6-12||0|0,5|||Camp~h~50~50~10~6~12|" },
+            travel = { speeds = { fly = 30 }, nodes = { [1] = { 0, -500, -100, 1, 10, 50, "a", 0, "West" }, [2] = { 0, -500, -1900, 2, 90, 50, "a", 0, "East" } },
+                flights = "1>2>1800>10 2>1>1800>10", measured = "1>2>40>3" },
+            enum = {},
+            dungeons = { [900] = { name = "Test Keep", lo = 7, hi = 12, min = 6, ent = S(1, 80, 20), bosses = 3, quests = "5,15", confirmed = "5" } },
+        },
+    }
+end
+
+local function load(overrides)
+    M.install()
+    local data = fixture()
+    if overrides then overrides(data) end
+    local ns = { data = data }
+    H.loadAddon(H.runtimeFiles(), ns)
+    ns.Data.Init({ faction = "Alliance", class = "WARRIOR", clientBuild = "1.60.1.70888" })
+    ns.Data.BuildIndex()
+    ns.Zones.Reset()
+    return ns
+end
+
+local function state(extra)
+    local s = { level = 8, faction = "Alliance", class = "WARRIOR", map = 1, x = 0.5, y = 0.5, log = {}, completed = {}, capacity = 20 }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+end
+
+local function keys(plan) return table.concat(plan.order, " ") end
+local function indexOf(plan, key)
+    for i, k in ipairs(plan.order) do if k == key then return i end end
+end
+local function listed(list)
+    local out = {}
+    for _, e in ipairs(list) do out[#out + 1] = e.id end
+    return out
+end
+
+H.suite("Core numbers", function()
+    test("map points become world yards; distance is nil across continents", function()
+        local ns = load()
+        ns.Geo.Init(ns.data.world)
+        local a, b = ns.Geo.Loc(1, 50, 50), ns.Geo.Loc(1, 53, 54)
+        near(ns.Geo.Dist(a, b), 50, 1e-6)
+        near(ns.Geo.Dist(ns.Geo.Loc(1, 100, 50), ns.Geo.Loc(2, 0, 50)), 0, 1e-6, "the two zones touch")
+        eq(ns.Geo.Dist(a, ns.Geo.Loc(3, 50, 50)), nil)
+    end)
+
+    test("clustering picks the dense camp, or a nearer one when told where we are", function()
+        local ns = load()
+        ns.Geo.Init(ns.data.world)
+        local spots = {}
+        for i = 1, 6 do spots[#spots + 1] = { map = 1, x = 60 + i * 0.2, y = 50 } end
+        spots[#spots + 1] = { map = 1, x = 5, y = 5 }
+        local loc, inCamp, total = ns.Geo.Cluster(spots)
+        near(loc.mx, 60.7, 0.01)
+        eq({ inCamp, total }, { 6, 7 })
+        local far = {}
+        for i = 1, 3 do far[#far + 1] = { map = 1, x = 10 + i * 0.2, y = 10 } end
+        for i = 1, 4 do far[#far + 1] = { map = 1, x = 90 + i * 0.2, y = 90 } end
+        near(ns.Geo.Cluster(far, ns.Geo.Loc(1, 12, 12)).mx, 10.4, 0.01, "3 mobs next to us beat 4 across the zone")
+    end)
+
+    test("quest XP share, mob XP and kill time by level difference", function()
+        local C = load().Cost
+        eq({ C.QuestXPFactor(10, 15), C.QuestXPFactor(10, 16), C.QuestXPFactor(10, 19), C.QuestXPFactor(10, 30) }, { 1, 0.8, 0.2, 0.1 })
+        eq(C.MobXP(10, 10), 95)
+        eq(C.MobXP(10, 12), 105, "two levels above: +10%")
+        eq(C.MobXP(10, 4), 0, "grey")
+        eq(C.MobXP(10, 10, true), 190, "rested doubles it")
+        eq({ C.GroupXPFactor(1), C.GroupXPFactor(2) }, { 1, 0.5 })
+        near(C.GroupXPFactor(5), 0.28, 1e-9)
+        eq({ C.MobXP(10, 10, false, 2), C.MobXP(10, 10, false, 3), C.MobXP(10, 10, true, 5) }, { 48, 37, 53 },
+            "a group shares the kill: half each for two; a bonus from three members")
+        eq({ C.KillSeconds(30, -3), C.KillSeconds(30, 0), C.KillSeconds(30, 2) }, { 22.5, 30, 43.5 })
+    end)
+
+    test("kills planned for drops: the 70th percentile, not the mean", function()
+        local C = load().Cost
+        eq(C.KillsForItems(10, 1), 10)
+        eq(C.KillsForItems(8, 0.5), 19, "mean 16, plus about half a standard deviation")
+        ok(C.KillsForItems(5, 0.001) <= 5 / 0.01 * 1.3, "rates are floored at 1%")
+    end)
+
+    test("pace falls back to the nearest level band, then to defaults", function()
+        local ns = load()
+        local p = ns.Cost.Pace(ns.data.world, 40)
+        eq({ p.c, p.i, p.o, p.r }, { 30, 20, 15, 7 })
+        eq(p.e, 120, "no band has event time: default")
+    end)
+
+    test("travel: walking, a known flight path when faster, a boat across continents", function()
+        local ns = load()
+        ns.Geo.Init(ns.data.world)
+        local a, b = ns.Geo.Loc(1, 10, 50), ns.Geo.Loc(2, 90, 50)
+        local walkOnly = ns.Travel.New(ns.data.world, { speed = 7 })
+        near(walkOnly:Seconds(a, b), 1800 * 1.25 / 7, 0.01)
+        local flyer = ns.Travel.New(ns.data.world, { speed = 7, knownNodes = { [1] = true, [2] = true } })
+        local secs, mode = flyer:Seconds(a, b)
+        eq(mode, "fly")
+        near(secs, 20 + 40, 0.01, "measured flight time plus the flight-master overhead")
+        local t, how = walkOnly:Seconds(b, ns.Geo.Loc(3, 10, 50))
+        eq(how, "boat")
+        near(t, 150, 0.01, "both ends are at the docks")
+        local alliance = ns.Travel.New({ links = { { a = { 0, 0, 0 }, b = { 1, 0, 0 }, side = "H" } } }, { side = "a" })
+        eq({ alliance:Seconds(ns.Geo.WorldLoc(0, 0, 0), ns.Geo.WorldLoc(1, 0, 0)) }, { ns.Travel.NO_ROUTE, "unknown" })
+    end)
+end)
+
+H.suite("Planner", function()
+    test("order rules: accept, then work, then turn in; follow-ups after their prerequisite", function()
+        local ns = load()
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        ok(indexOf(plan, "P:1") < indexOf(plan, "W:m200"))
+        ok(indexOf(plan, "W:m200") < indexOf(plan, "T:1"))
+        ok(indexOf(plan, "T:1") < indexOf(plan, "P:3"), "After Boars is accepted after Boars is turned in")
+        ok(indexOf(plan, "P:3") < indexOf(plan, "T:3"))
+        ok(indexOf(plan, "P:4") < indexOf(plan, "W:o400") and indexOf(plan, "W:o400") < indexOf(plan, "T:4"))
+    end)
+
+    test("everything a place offers is accepted on the first visit", function()
+        local ns = load()
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        -- the Marshal (50,50) offers Boars, Statues and Unseen But Traced right away; After Boars
+        -- (same NPC) only after Boars is turned in
+        local first, last = math.huge, 0
+        for _, key in ipairs({ "P:1", "P:4", "P:14" }) do
+            local i = indexOf(plan, key)
+            first, last = math.min(first, i), math.max(last, i)
+        end
+        for i = first, last do ok(plan.order[i]:find("^P:"), "one unbroken run of accepts") end
+        for i = 1, first - 1 do ok(not plan.order[i]:find("^[WT]:"), "nothing is worked or turned in before them") end
+        ok(indexOf(plan, "P:3") > indexOf(plan, "T:1"), "the follow-up still waits for its prerequisite")
+        -- every accept at a place we have already stood at would have been taken then
+        local seen = {}
+        for i, s in ipairs(plan.steps) do
+            local spot = string.format("%d:%.0f:%.0f", s.loc.map, s.loc.mx, s.loc.my)
+            if s.kind == "accept" and seen[spot] and plan.order[i] ~= "P:3" then
+                ok(plan.steps[i - 1].kind ~= "work", "no return to " .. spot .. " just to accept " .. plan.order[i])
+            end
+            seen[spot] = true
+        end
+    end)
+
+    test("a quest that starts where another quest sends us, in the next zone, is considered too", function()
+        local function world(withErrand)
+            return load(function(data)
+                -- Found There belongs to zone 2 and starts at a note lying in the bandit camp
+                data.quests[24] = quest({ name = "Found There", zone = 2, xp = 900, starts = "o401", ends = "n100" })
+                data.objects[401] = "Bandit Orders|" .. S(2, 26, 50)
+                -- Far Note also starts in zone 2, but nowhere near anything we do there
+                data.quests[25] = quest({ name = "Far Note", zone = 2, xp = 900, starts = "o402", ends = "n100" })
+                data.objects[402] = "Old Note|" .. S(2, 90, 90)
+                if withErrand then
+                    -- a zone 1 quest that sends us to the bandit camp in zone 2
+                    data.quests[23] = quest({ name = "Cross Border", xp = 900, starts = "n100", ends = "n100", objectives = "c210:6:C" })
+                end
+            end)
+        end
+        local ns = world(true)
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        ok(indexOf(plan, "W:m210"), "we go to the bandit camp")
+        ok(indexOf(plan, "P:24"), "the quest lying in that camp is picked up")
+        ok(indexOf(plan, "P:24") < indexOf(plan, "T:24"))
+        eq(indexOf(plan, "P:25"), nil, "a quest elsewhere in that zone is not")
+        local skipped = ns.Zones.PlanZone(1, ns.Zones.Context(state({ ignored = { [24] = true } })))
+        eq(indexOf(skipped, "P:24"), nil, "unless we skipped it")
+        local without = world(false)
+        eq(indexOf(without.Zones.PlanZone(1, without.Zones.Context(state())), "P:24"), nil, "nothing sends us there: not our zone's quest")
+    end)
+
+    test("a quest's objectives are done in the same camp when their targets share one", function()
+        local ns = load(function(data)
+            for id in pairs(data.quests) do data.quests[id] = nil end
+            -- Footpads: 7 in the north camp, 4 in the south camp. Thieves: 6 in each.
+            -- The south camp is the one nearer the quest giver.
+            data.npcs[220] = "Footpad|8|8|0|0||" .. camp(1, 70, 10, 7) .. " " .. camp(1, 48, 40, 4)
+            data.npcs[221] = "Thief|8|8|0|0||" .. camp(1, 70.5, 10.5, 6) .. " " .. camp(1, 48.5, 40.5, 6)
+            data.quests[40] = quest({ name = "Assassins", xp = 900, starts = "n100", ends = "n100", objectives = "c220:12:C;c221:8:C" })
+        end)
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        local footpads, thieves = plan.steps[indexOf(plan, "W:m220")], plan.steps[indexOf(plan, "W:m221")]
+        near(footpads.loc.my, 10.3, 0.5, "footpads at the bigger camp")
+        near(thieves.loc.my, 10.8, 0.5, "thieves in that same camp, not the equal one nearer the giver")
+        ok(ns.Geo.Dist(footpads.loc, thieves.loc) < 60)
+        eq(math.abs(indexOf(plan, "W:m220") - indexOf(plan, "W:m221")), 1, "done back to back")
+    end)
+
+    test("quests sharing a camp share one stop; kills count once for both", function()
+        local ns = load()
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        local stop
+        for _, s in ipairs(plan.steps) do if s.kind == "work" and s.target == "Boar" or s.from == "Boar" then stop = s end end
+        ok(stop, "one boar stop")
+        eq(#stop.quests, 2)
+        -- 10 kills for Boars; 4 hides at 50% plan for 10 kills: the camp costs 10 kills, not 20
+        eq(stop.kills, 10)
+        -- six boars in the camp: the last four kills wait for respawns (300 s / 6 = 50 s each)
+        near(stop.seconds, 6 * 30 + 4 * 50, 0.01)
+        ok(indexOf(plan, "P:1") < indexOf(plan, "W:m200") and indexOf(plan, "P:2") < indexOf(plan, "W:m200"), "both accepted first")
+        local n = 0
+        for _, k in ipairs(plan.order) do if k:find("^W:m200") then n = n + 1 end end
+        eq(n, 1)
+    end)
+
+    test("what is left out and why", function()
+        local ns = load()
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ routeElite = false })))
+        local order = keys(plan)
+        ok(not order:find("P:5", 1, true), "dungeon quests are never planned")
+        for _, list in pairs(plan.lists) do
+            for _, e in ipairs(list) do ok(e.id ~= 5, "dungeon quests are in no list") end
+        end
+        eq(listed(plan.lists.group), { 6 }, "elite target")
+        eq(listed(plan.lists.later), { 7, 9 }, "mobs 5 levels up; level requirement")
+        eq(plan.lists.later[1].needLevel, 10, "High Wolves at level 10 (mob 13, cutoff 4)")
+        eq(plan.lists.later[2].needLevel, 12)
+        eq(listed(plan.lists.elsewhere), { 8 }, "giver in another zone: get before you go")
+        eq(listed(plan.lists.skipped), { 10 }, "about 560 kills in a two-mob camp for 60 XP")
+        eq(listed(plan.lists.unlocated), { 11 })
+        ok(not order:find("P:12", 1, true), "repeatables are not planned")
+        eq(listed(plan.lists.unconfirmed), { 13 }, "no player data shows it exists in Forever")
+        ok(not order:find("P:13", 1, true))
+        ok(order:find("P:14", 1, true), "unseen by ForeverDB but Questie players were paid for it: planned")
+        local log = { { id = 13, isComplete = false, objectives = { { have = 0, need = 3, finished = false } } } }
+        local withLog = ns.Zones.PlanZone(1, ns.Zones.Context(state({ log = log })))
+        ok(indexOf(withLog, "T:13"), "once it is in the log it is real: planned")
+    end)
+
+    test("a quest in the log: no accept step, remaining count and reward from the game", function()
+        local ns = load()
+        local log = { { id = 1, isComplete = false, rewardXP = 1234, objectives = { { have = 7, need = 10, finished = false } } } }
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ log = log })))
+        eq(indexOf(plan, "P:1"), nil)
+        local work, turnin
+        for _, s in ipairs(plan.steps) do
+            for _, q in ipairs(s.quests) do
+                if q.id == 1 and s.kind == "work" then work = s end
+                if q.id == 1 and s.kind == "turnin" then turnin = s end
+            end
+        end
+        local part
+        for _, p in ipairs(work.parts) do if p.quest == 1 then part = p end end
+        eq({ part.need, part.have, part.total }, { 3, 7, 10 })
+        eq(turnin.xp, 1234)
+    end)
+
+    test("a red quest waits for later, even in the log; once complete it is turned in", function()
+        local ns = load(function(data)
+            data.quests[30] = quest({ name = "Preserving Knowledge", level = 14, min = 6, xp = 9000, starts = "n100", ends = "n100",
+                objectives = "c206:5:C" })
+            data.npcs[206] = "Librarian|9|9|0|0||" .. camp(1, 15, 85)
+        end)
+        local function plan(extra) return ns.Zones.PlanZone(1, ns.Zones.Context(state(extra))) end
+        -- level 8, quest level 14: six levels above, red
+        local fresh = plan()
+        eq(indexOf(fresh, "P:30"), nil)
+        local entry
+        for _, e in ipairs(fresh.lists.later) do if e.id == 30 then entry = e end end
+        ok(entry, "listed under Later")
+        eq(entry.needLevel, 10, "yellow-orange again at level 10")
+        local inLog = plan({ log = { { id = 30, level = 14, isComplete = false, objectives = { { have = 0, need = 5, finished = false } } } } })
+        eq(indexOf(inLog, "T:30"), nil, "in the log but red: not worked on")
+        local done = plan({ log = { { id = 30, level = 14, isComplete = true, objectives = {} } } })
+        ok(indexOf(done, "T:30"), "complete: turn it in")
+        ok(indexOf(plan({ level = 10 }), "P:30"), "four levels above is orange: planned")
+    end)
+
+    test("a red quest comes along when its work is in a camp another quest visits anyway", function()
+        local function world(objectives, extra)
+            return load(function(data)
+                data.quests[31] = quest({ name = "Red But Same Mobs", level = 14, min = 6, xp = 4000, starts = "n100", ends = "n100",
+                    objectives = objectives })
+                if extra then extra(data) end
+            end)
+        end
+        -- level 8; quest level 14 is red. Its boars are the ones the orange-or-lower Boars quest kills
+        local ns = world("c200:6:C")
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        ok(indexOf(plan, "P:31") and indexOf(plan, "T:31"), "same mobs: taken along")
+        local later = {}
+        for _, e in ipairs(plan.lists.later) do later[e.id] = true end
+        ok(not later[31])
+        local stop = plan.steps[indexOf(plan, "W:m200")]
+        local ids = {}
+        for _, q in ipairs(stop.quests) do ids[q.id] = true end
+        ok(ids[1] and ids[31], "one boar stop for both")
+        -- different mobs, but standing in the same camp
+        local same = world("c207:4:C", function(data) data.npcs[207] = "Boar Matriarch|9|9|0|0||" .. S(1, 60.2, 50.4) end)
+        ok(indexOf(same.Zones.PlanZone(1, same.Zones.Context(state())), "P:31"), "same spot: taken along")
+        -- half of it is with our mobs, the other half elsewhere: it still comes along
+        local half = world("c200:6:C;c208:4:C", function(data) data.npcs[208] = "Hermit Boar|9|9|0|0||" .. camp(1, 10, 90) end)
+        ok(indexOf(half.Zones.PlanZone(1, half.Zones.Context(state())), "P:31"))
+        -- most of it is elsewhere: it waits
+        local far = world("c200:6:C;c208:4:C;c209:4:C", function(data)
+            data.npcs[208] = "Hermit Boar|9|9|0|0||" .. camp(1, 10, 90)
+            data.npcs[209] = "Lost Boar|9|9|0|0||" .. camp(1, 90, 10)
+        end)
+        eq(indexOf(far.Zones.PlanZone(1, far.Zones.Context(state())), "P:31"), nil)
+        -- an item that drops from several kinds of mob is taken from the kind we already kill
+        local drops = world("i310:3:C", function(data)
+            data.npcs[211] = "Tusker|8|8|0|0||" .. camp(1, 20, 20, 12)      -- a bigger camp, but nobody sends us there
+            data.items[310] = "Old Tome|211:50:f 200:50:f||"
+        end)
+        local tomes = drops.Zones.PlanZone(1, drops.Zones.Context(state()))
+        ok(indexOf(tomes, "P:31"), "its tomes drop from our boars: taken along")
+        eq(indexOf(tomes, "W:m211"), nil, "not from the other mob that also drops them")
+        -- its own mobs are too strong: it waits whatever else is there
+        local strong = world("c200:6:C;c203:2:C")
+        eq(indexOf(strong.Zones.PlanZone(1, strong.Zones.Context(state())), "P:31"), nil)
+    end)
+
+    test("a finished quest in the log is only turned in; a finished objective is not worked", function()
+        local ns = load()
+        local log = { { id = 1, isComplete = true, objectives = { { have = 10, need = 10, finished = true } } } }
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ log = log, ignored = { [2] = true, [8] = true } })))
+        ok(indexOf(plan, "T:1"))
+        eq(indexOf(plan, "W:m200"), nil, "no boar stop: Boars is done and Boar Hides is ignored")
+        eq(listed(plan.lists.ignored), { 2, 8 })
+    end)
+
+    test("completed prerequisites open follow-ups directly; completed quests are gone", function()
+        local ns = load()
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ completed = { [1] = true } })))
+        eq(indexOf(plan, "P:1"), nil)
+        ok(indexOf(plan, "P:3"))
+    end)
+
+    test("the same input gives the same plan, and a seed keeps the shown order", function()
+        local ns = load()
+        local a = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        local b = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        eq(keys(a), keys(b))
+        -- after accepting Boars somewhere else in the order, the kept plan is the old one minus P:1
+        local log = { { id = 1, isComplete = false, objectives = { { have = 0, need = 10, finished = false } } } }
+        local kept = ns.Zones.PlanZone(1, ns.Zones.Context(state({ log = log })), a.order)
+        local expected = {}
+        for _, k in ipairs(a.order) do if k ~= "P:1" then expected[#expected + 1] = k end end
+        eq(keys(kept), table.concat(expected, " "))
+    end)
+
+    test("times add up: each step's clock is travel plus work after the one before", function()
+        local ns = load()
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        local t, xp = 0, 0
+        for _, s in ipairs(plan.steps) do
+            t, xp = t + s.travel + s.seconds, xp + s.xp
+            near(s.t, t, 1e-6)
+            eq(s.cumXP, xp)
+        end
+        near(plan.seconds, t, 1e-6)
+        ok(plan.rate > 0 and plan.score > 0 and plan.score <= plan.rate + 1e-6)
+        ok(plan.peak >= 1 and plan.peak <= #plan.steps)
+    end)
+
+    test("in a group, XP from kills is shared and quest XP is not", function()
+        local ns = load()
+        local function boars(groupSize)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ groupSize = groupSize })))
+            local kill, quest
+            for i, s in ipairs(plan.steps) do
+                if plan.order[i] == "W:m200" then kill = s.xp end
+                if plan.order[i] == "T:1" then quest = s.xp end
+            end
+            return kill, quest, plan.xp
+        end
+        near(ns.Cost.GroupKillFactor(1), 1, 1e-9)
+        near(ns.Cost.GroupKillFactor(2), 0.65, 1e-9)
+        near(ns.Cost.GroupKillFactor(5), 0.44, 1e-9)
+        local soloKill, soloQuest, soloTotal = boars(nil)
+        local duoKill, duoQuest, duoTotal = boars(2)
+        ok(soloKill > 0)
+        near(duoKill, soloKill / 2, 10, "ten boars, half the XP each")
+        eq(duoQuest, soloQuest)
+        ok(duoTotal < soloTotal)
+    end)
+
+    test("in a group, kills are faster and quest drops are split between the members", function()
+        local ns = load(function(data)
+            -- only the two boar quests, in a camp big enough that respawns do not matter
+            for id in pairs(data.quests) do if id ~= 1 and id ~= 2 then data.quests[id] = nil end end
+            data.npcs[200] = "Boar|7|8|0|0||" .. camp(1, 60, 50, 60)
+        end)
+        local function boarStop(groupSize, ignored)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ groupSize = groupSize, ignored = ignored })))
+            for i, s in ipairs(plan.steps) do if plan.order[i] == "W:m200" then return s end end
+        end
+        -- Boars alone: 10 kills count for everyone, so only the pace changes
+        local solo, duo = boarStop(nil, { [2] = true }), boarStop(2, { [2] = true })
+        eq({ solo.kills, duo.kills }, { 10, 10 }, "kill credit is shared")
+        near(duo.seconds, solo.seconds * 0.65, 0.01)
+        -- Boar Hides alone: 4 hides at 50% is 10 kills solo; two members need 8 hides
+        local soloHides, duoHides = boarStop(nil, { [1] = true }), boarStop(2, { [1] = true })
+        eq(soloHides.kills, 10)
+        eq(duoHides.kills, ns.Cost.KillsForItems(8, 0.5))
+        ok(duoHides.kills > soloHides.kills)
+    end)
+
+    test("elite quests are routed as group steps, with no time charged for finding the group", function()
+        local ns = load()
+        local function ogre(extra)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state(extra)))
+            for i, s in ipairs(plan.steps) do if plan.order[i] == "W:m202" then return s, plan end end
+            return nil, plan
+        end
+        local solo, plan = ogre()
+        ok(solo, "Big Ogre is in the route")
+        eq(#plan.lists.group, 0)
+        ok(solo.group)
+        -- one level-9 elite for a level-8 player in an assumed group of three:
+        -- 30 s x 1.2 (one level up) x 2.5 (elite) x (0.3 + 0.7 / 3)
+        near(solo.seconds, 30 * 1.2 * 2.5 * (0.3 + 0.7 / 3), 0.01)
+        eq(solo.xp, ns.Cost.MobXP(8, 9, false, 3, true))
+        local grouped = ogre({ groupSize = 5 })
+        near(grouped.seconds, 30 * 1.2 * 2.5 * (0.3 + 0.7 / 5), 0.01)
+        local off, offPlan = ogre({ routeElite = false })
+        eq(off, nil)
+        eq(listed(offPlan.lists.group), { 6 })
+    end)
+
+    test("a skipped quest stays out, but once it is complete in the log its turn-in is planned", function()
+        local ns = load()
+        local function plan(log)
+            return ns.Zones.PlanZone(1, ns.Zones.Context(state({ ignored = { [1] = true }, log = log })))
+        end
+        local fresh = plan({})
+        eq(indexOf(fresh, "P:1"), nil)
+        eq(listed(fresh.lists.ignored), { 1 })
+        local started = plan({ { id = 1, isComplete = false, objectives = { { have = 4, need = 10, finished = false } } } })
+        eq(indexOf(started, "T:1"), nil, "in the log but not done: still skipped")
+        eq(indexOf(started, "W:m200") ~= nil, indexOf(started, "P:2") ~= nil, "boars are only killed for the other quest")
+        local done = plan({ { id = 1, isComplete = true, objectives = { { have = 10, need = 10, finished = true } } } })
+        ok(indexOf(done, "T:1"), "done anyway: turn it in")
+        eq(listed(done.lists.ignored), {})
+    end)
+
+    test("drops are split between the members who are on the quest", function()
+        local ns = load(function(data)
+            for id in pairs(data.quests) do if id ~= 2 then data.quests[id] = nil end end
+            data.npcs[200] = "Boar|7|8|0|0||" .. camp(1, 60, 50, 60)
+        end)
+        local log = { { id = 2, isComplete = false, objectives = { { have = 0, need = 4, finished = false } } } }
+        local function kills(on)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ groupSize = 3, log = log, partyOn = on })))
+            for i, s in ipairs(plan.steps) do if plan.order[i] == "W:m200" then return s.kills end end
+        end
+        eq(kills(nil), ns.Cost.KillsForItems(12, 0.5), "unknown: all three are assumed to need hides")
+        eq(kills(function() return 1 end), ns.Cost.KillsForItems(8, 0.5), "one other member is on it")
+        eq(kills(function() return 0 end), ns.Cost.KillsForItems(4, 0.5), "nobody else is on it: all drops are ours")
+    end)
+
+    test("log space: a plan that needs more slots than are free says so", function()
+        local ns = load()
+        ok(not ns.Zones.PlanZone(1, ns.Zones.Context(state())).logFull)
+        ok(ns.Zones.PlanZone(1, ns.Zones.Context(state({ capacity = 1 }))).logFull)
+    end)
+end)
+
+H.suite("XP bonuses", function()
+    test("XP buffs raise quest and kill XP alike, but not the game's own reward figure", function()
+        local ns = load()
+        local function xp(extra)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state(extra)))
+            local out = {}
+            for i, s in ipairs(plan.steps) do out[plan.order[i]] = s.xp end
+            return out
+        end
+        local base, buffed = xp(), xp({ xpBonus = 0.10 })
+        eq(base["T:1"], 800)
+        eq(buffed["T:1"], 880, "quest XP +10%")
+        near(buffed["W:m200"], base["W:m200"] * 1.1, 6, "kill XP +10%")
+        local log = { { id = 1, isComplete = true, rewardXP = 1234, objectives = {} } }
+        eq(xp({ xpBonus = 0.10, log = log })["T:1"], 1234, "the game's figure already includes buffs")
+    end)
+
+    test("rested XP doubles kills in route order until the pool is used up", function()
+        local ns = load()
+        local function kills(pool)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ restedPool = pool })))
+            local out, total, rested = {}, 0, 0
+            for i, s in ipairs(plan.steps) do
+                if s.kind == "work" then total, rested = total + s.xp, rested + (s.restedXP or 0) end
+                out[plan.order[i]] = s
+            end
+            return out, total, rested, plan
+        end
+        local none, baseTotal, r0, basePlan = kills(0)
+        eq(r0, 0)
+        -- a pool of 600 is 300 of bonus: it is all spent, on the first kills of the route
+        local some, total, rested, plan = kills(600)
+        eq(rested, 300)
+        eq(total, baseTotal + 300)
+        local firstKill
+        for i, s in ipairs(plan.steps) do if s.kind == "work" and s.xp > 0 then firstKill = s; break end end
+        ok(firstKill.restedXP and firstKill.restedXP > 0, "the first kills get the bonus")
+        eq(some["T:1"].xp, none["T:1"].xp, "quest rewards do not use rested XP")
+        -- a huge pool doubles every kill, and never more
+        local _, all = kills(10000000)
+        eq(all, baseTotal * 2)
+        ok(plan.rate >= basePlan.rate)
+    end)
+end)
+
+H.suite("Dungeons", function()
+    test("a dungeon is planned like a zone: lead-up quests, every dungeon quest accepted, one run, turn-ins", function()
+        local ns = load()
+        eq(ns.Zones.Name(-900), "Test Keep")
+        local plan = ns.Zones.PlanZone(-900, ns.Zones.Context(state()))
+        eq({ plan.zone, plan.dungeon }, { -900, "Test Keep" })
+        -- Keep Secrets needs Lead Up, which is not a dungeon quest: it is done first
+        ok(indexOf(plan, "P:16") < indexOf(plan, "T:16"))
+        ok(indexOf(plan, "T:16") < indexOf(plan, "P:15"), "the dungeon quest is accepted after its prerequisite")
+        ok(indexOf(plan, "P:15") < indexOf(plan, "W:D900") and indexOf(plan, "P:5") < indexOf(plan, "W:D900"), "both accepted before the run")
+        ok(indexOf(plan, "W:D900") < indexOf(plan, "T:15") and indexOf(plan, "W:D900") < indexOf(plan, "T:5"))
+        local runs = 0
+        for _, k in ipairs(plan.order) do if k:find("^W:D900") then runs = runs + 1 end end
+        eq(runs, 1, "one run for all its quests")
+        for _, k in ipairs(plan.order) do ok(not k:find("^[PT]:1$"), "zone quests are not part of a dungeon plan") end
+        local run = plan.steps[indexOf(plan, "W:D900")]
+        eq({ run.action, run.group, #run.quests }, { "run", true, 2 })
+        local seconds, kills = ns.Cost.DungeonRun(3)
+        eq({ seconds, kills }, { 900 + 3 * 360, 20 + 3 * 12 })
+        near(run.seconds, seconds, 0.01)
+        eq(run.xp, kills * ns.Cost.MobXP(8, 9, false, 5, true), "elite kills at the dungeon's middle level, shared by five")
+        eq(ns.Format.StepTitle(run), "Run Test Keep")
+        ok(ns.Format.StepDetail(run):find("2 quests inside", 1, true))
+        -- the turn-in NPC is inside (no world location): turned in at the door
+        local turnin = plan.steps[indexOf(plan, "T:15")]
+        near(turnin.loc.mx, 80, 0.01)
+        ok(turnin.target:find("in Test Keep", 1, true))
+        ok(plan.xp >= 5000 + 1500 + 300 + run.xp)
+    end)
+
+    test("dungeons are shortlisted by level and ranked with the zones", function()
+        local ns = load()
+        local function has(extra)
+            for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state(extra)))) do
+                if z.map == -900 then return z end
+            end
+        end
+        local z = has()
+        ok(z and z.dungeon and #z.plan.steps > 0)
+        eq(has({ level = 4 }), nil, "below the dungeon's minimum level")
+        eq(has({ completed = { [5] = true, [15] = true } }), nil, "nothing left to do there")
+        local log = { { id = 5, isComplete = true, objectives = {} } }
+        local done = ns.Zones.PlanZone(-900, ns.Zones.Context(state({ log = log, completed = { [15] = true } })))
+        eq(indexOf(done, "W:D900"), nil, "its only quest is complete: no run, just the turn-in")
+        ok(indexOf(done, "T:5"))
+        -- and the zone itself still never plans dungeon quests
+        local zone = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        eq(indexOf(zone, "P:5"), nil)
+        eq(indexOf(zone, "W:D900"), nil)
+    end)
+end)
+
+H.suite("Zones", function()
+    test("shortlist: right side and level, current zone always", function()
+        local ns = load()
+        local ctx = ns.Zones.Context(state())
+        local maps = {}
+        for _, z in ipairs(ns.Zones.Shortlist(ctx)) do maps[#maps + 1] = z.map end
+        eq(maps, { 1, 2 }, "zone 3 is Horde-only")
+        local low = ns.Zones.Context(state({ level = 3, map = 2 }))
+        local forced = ns.Zones.Shortlist(low)
+        eq(forced[1] and forced[1].map, nil, "nothing to do at level 3: no zone listed")
+    end)
+
+    test("ranking counts the trip: the zone we stand in wins over an equal one far away", function()
+        local ns = load()
+        local function zone2(from)
+            for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state(from)))) do
+                if z.map == 2 then return z.plan end
+            end
+        end
+        local there, away = zone2({ map = 2, x = 0.2, y = 0.5 }), zone2({ map = 1, x = 0.1, y = 0.5 })
+        ok(away.steps[1].travel > 100, "the first leg is the walk to the zone")
+        eq({ there.overhead, away.overhead }, { 0, ns.Planner.SWITCH_OVERHEAD })
+        ok(away.seconds > there.seconds + 200, "the trip and the switch are on the clock")
+        ok(away.score <= there.score, "the same zone is never worth more from far away")
+        local ranked = ns.Zones.Rank(ns.Zones.Context(state()))
+        ok(ranked[1].plan.score >= ranked[2].plan.score, "best first")
+    end)
+
+    test("move-on: suggested above 20%, kept until the lead is under 5%", function()
+        local Z = load().Zones
+        local function plan(score, zone) return { score = score, zone = zone, steps = { {} } } end
+        local ranked = { { map = 2, plan = plan(1150, 2) }, { map = 1, plan = plan(1000, 1) } }
+        local active = plan(1000, 1)
+        local first = Z.MoveOn(active, ranked, nil)
+        eq(first.suggest, false, "15% is not enough to start suggesting")
+        ranked[1].plan.score = 1300
+        local on = Z.MoveOn(active, ranked, first)
+        eq({ on.suggest, on.map }, { true, 2 })
+        near(on.gain, 0.3, 1e-9)
+        ranked[1].plan.score = 1100
+        eq(Z.MoveOn(active, ranked, on).suggest, true, "10% keeps an existing suggestion")
+        ranked[1].plan.score = 1040
+        eq(Z.MoveOn(active, ranked, on).suggest, false)
+        eq(Z.MoveOn(plan(0, 1), ranked, nil).suggest, true, "nothing left here")
+        -- little left here: both choices are valued over the same hour, so the answer is calm
+        local function short(xp, seconds) return { xp = xp, seconds = seconds, rate = xp / seconds * 3600, score = xp, zone = 1, steps = { {} } } end
+        ranked[1].plan.score = 1300
+        local good = Z.MoveOn(short(350, 900), ranked, nil)     -- 15 minutes at 1,400/h, then move
+        eq(good.suggest, false, "finish what is left before moving")
+        near(good.gain, 1300 / (350 + 1300 * 0.75) - 1, 1e-9)
+        local poor = Z.MoveOn(short(150, 900), ranked, nil)     -- 15 minutes at 600/h: leaving gains about 15%
+        eq(poor.suggest, false, "a short poor remainder alone does not trigger it")
+        ok(poor.gain > 0.1 and poor.gain < 0.2)
+        -- one more kill changes the remainder a little, and the answer a little
+        local a, b = Z.MoveOn(short(150, 900), ranked, nil).gain, Z.MoveOn(short(150, 870), ranked, nil).gain
+        ok(math.abs(a - b) < 0.02, "no jumps from small progress")
+        -- a long stretch of poor quests does trigger it
+        eq(Z.MoveOn({ xp = 3000, seconds = 7200, rate = 1000, score = 1000, zone = 1, steps = { {} } }, ranked, nil).suggest, true)
+    end)
+
+    test("walking around inside our zone does not change how other zones are judged", function()
+        local ns = load()
+        local function other(x, y, map)
+            for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state({ map = map or 1, x = x, y = y })), 1)) do
+                if z.map == 2 then return z.plan end
+            end
+        end
+        local west, east = other(0.05, 0.5), other(0.98, 0.5)
+        near(east.seconds, west.seconds, 1e-6, "next to the border or far from it: the same trip, from the hub")
+        eq(east.score, west.score)
+        -- from the hub at (50, 50) to the first giver of zone 2 at (20, 50) of the next map: 700 yards
+        near(west.steps[1].travel, 700 * 1.25 / 7, 0.01)
+        -- our own zone is always planned from where we really stand
+        local function own(x)
+            for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state({ x = x, y = 0.5 })), 1)) do
+                if z.map == 1 then return z.plan end
+            end
+        end
+        ok(own(0.05).steps[1].travel > own(0.5).steps[1].travel + 60)
+        -- once we have left our zone, the real position counts again
+        local outside = other(0.2, 0.5, 2)
+        ok(outside.steps[1].travel < 5, "standing at zone 2's giver")
+    end)
+
+    test("what leaving now gains or loses against staying", function()
+        local Z = load().Zones
+        local here = { xp = 6000, seconds = 7200, rate = 3000, score = 3000, zone = 1, steps = { {} } }
+        near(Z.Gain(here, { score = 3300 }), 0.10, 1e-9)
+        near(Z.Gain(here, { score = 2400 }), -0.20, 1e-9)
+        eq(Z.Gain({ xp = 0, seconds = 0, steps = {} }, { score = 1000 }), nil, "nothing left here")
+    end)
+
+    test("a new order replaces the shown one only when clearly better", function()
+        local Z = load().Zones
+        eq(Z.PreferFresh({ score = 1000, steps = { {} } }, { score = 1040 }), false)
+        eq(Z.PreferFresh({ score = 1000, steps = { {} } }, { score = 1100 }), true)
+        eq(Z.PreferFresh({ score = 1000, steps = {} }, { score = 10 }), true)
+    end)
+end)
+
+H.suite("Learning", function()
+    test("pace: starts at players' typical, moves towards our own, fades old samples", function()
+        local L = load().Learn
+        local store = {}
+        near(L.PaceFactor(store, "c"), 1, 1e-9, "no samples: the typical pace")
+        ok(L.AddPace(store, "c", 0.5))
+        near(L.PaceFactor(store, "c"), 0.5 ^ (1 / 4), 1e-9, "one sample against a prior worth three")
+        for _ = 1, 40 do L.AddPace(store, "c", 0.5) end
+        eq(store.c.n, 20, "the count stops at the memory length")
+        near(L.PaceFactor(store, "c"), 0.5 ^ (20 / 23), 1e-9)
+        for _ = 1, 200 do L.AddPace(store, "c", 2) end
+        near(L.PaceFactor(store, "c"), 2 ^ (20 / 23), 1e-3, "a lasting change of pace replaces the old one")
+        -- one wild sample counts as four times slower at most
+        local a, b = {}, {}
+        L.AddPace(a, "i", 1000)
+        L.AddPace(b, "i", 4)
+        eq(a.i.m, b.i.m)
+        eq({ L.AddPace(store, "x", 2), L.AddPace(store, "c", 0), L.AddPace(store, "c", 0 / 0), L.AddPace(store, "c", "2") },
+            { false, false, false, false }, "other keys and bad numbers are refused")
+        local pace = L.Pace({ c = 30, i = 20, o = 15, x = 60, r = 7 }, { o = { n = 20, m = math.log(2) } })
+        near(pace.o, 15 * 2 ^ (20 / 23), 1e-9)
+        eq({ pace.c, pace.x, pace.r }, { 30, 60, 7 }, "the rest is untouched")
+    end)
+
+    test("drop rates: the database rate, moved by our own kills and drops", function()
+        local L = load().Learn
+        local store = {}
+        eq({ L.DropRate(0.5, store, 300, 200) }, { 0.5, false })
+        L.AddDrops(store, 300, 200, 20, 2)
+        local rate, learned = L.DropRate(0.5, store, 300, 200)
+        near(rate, 0.3, 1e-9, "(0.5 x 20 + 2) / (20 + 20)")
+        eq(learned, true)
+        eq({ L.DropRate(0.5, store, 300, 999) }, { 0.5, false }, "counts are per mob")
+        -- no database rate: nothing until five kills, then a weak starting guess plus our counts
+        L.AddDrops(store, 301, 205, 4, 2)
+        eq({ L.DropRate(nil, store, 301, 205) }, { nil, false })
+        L.AddDrops(store, 301, 205, 2, 1)
+        near(L.DropRate(nil, store, 301, 205), (0.35 * 4 + 3) / 10, 1e-9)
+        -- more drops than kills (two in one corpse) cannot push the rate over 100%
+        L.AddDrops(store, 302, 1, 2, 5)
+        ok(L.DropRate(0.9, store, 302, 1) <= 1)
+    end)
+
+    test("tracker: time between two ticks of an objective is a pace sample (solo, same area, same stretch)", function()
+        local ns = load()
+        local pace, drops = {}, {}
+        ns.Tracker.Start(pace, drops)
+        local have, now, where, solo = 0, 0, ns.Geo.Loc(1, 60, 50), true
+        local function tick(seconds, extra)
+            have, now = have + (extra or 1), now + seconds
+            ns.Tracker.OnLog({ { id = 1, objectives = { { have = have, need = 10 } } } },
+                { now = now, level = 8, solo = solo, faction = "Alliance", loc = where })
+        end
+        tick(0, 0)
+        tick(100)
+        eq(pace.c, nil, "the first tick has nothing to be timed from")
+        tick(15)
+        eq(pace.c.n, 1)
+        near(pace.c.m, math.log(15 / 30), 1e-9, "15 seconds a boar against players' 30")
+        tick(40, 2)
+        near(pace.c.m, (math.log(0.5) + math.log(20 / 30)) / 2, 1e-9, "two kills in 40 seconds: 20 each")
+        tick(1000)
+        eq(pace.c.n, 2, "a long break is not a kill time")
+        where = ns.Geo.Loc(1, 5, 5)
+        tick(15)
+        eq(pace.c.n, 2, "nor is a trip across the zone")
+        solo = false
+        tick(15)
+        eq(pace.c.n, 2, "nor a kill made in a group")
+        -- the planner uses it
+        local ctx = ns.Zones.Context(state({ pace = pace }))
+        near(ctx.pace.c, 30 * ns.Learn.PaceFactor(pace, "c"), 1e-9)
+        ok(ctx.pace.c < 30)
+        eq(ctx.pace.i, 20, "nothing learned about items yet")
+    end)
+
+    test("tracker: items and objects have their own pace; elites teach nothing", function()
+        local ns = load()
+        local pace = {}
+        ns.Tracker.Start(pace, {})
+        local now = 0
+        local function log(hides, statues, ogres)
+            now = now + 10
+            ns.Tracker.OnLog({ { id = 2, objectives = { { have = hides, need = 4 } } },
+                { id = 4, objectives = { { have = statues, need = 3 } } },
+                { id = 6, objectives = { { have = ogres, need = 1 } } } }, { now = now, level = 8, solo = true })
+        end
+        log(0, 0, 0); log(1, 0, 0); log(1, 1, 0); log(2, 1, 0); log(2, 2, 1)
+        near(pace.i.m, math.log(20 / 20), 1e-9, "20 seconds between two hides")
+        near(pace.o.m, math.log(20 / 15), 1e-9, "20 seconds between two statues")
+        eq(pace.c, nil)
+    end)
+
+    test("tracker: kills of a mob while its item is wanted are tries, a tick after a kill is a drop", function()
+        local ns = load(function(data)
+            data.npcs[200] = "Boar|7|8|0|0||" .. camp(1, 60, 50, 60)
+        end)
+        local pace, drops = {}, {}
+        ns.Tracker.Start(pace, drops)
+        local now, hides = 0, 0
+        local function log(finished)
+            ns.Tracker.OnLog({ { id = 2, objectives = { { have = hides, need = 4, finished = finished } } } },
+                { now = now, level = 8, solo = true })
+        end
+        local function kill(npc, solo)
+            now = now + 20
+            ns.Tracker.OnKill(npc, { now = now, solo = solo ~= false })
+        end
+        kill(200)
+        eq({ ns.Learn.DropCounts(drops, 300, 200) }, { 0, 0 }, "not wanted yet: not a try")
+        log()
+        kill(200); kill(200); kill(210)
+        hides = 1; log()
+        eq({ ns.Learn.DropCounts(drops, 300, 200) }, { 2, 1 }, "the bandit in between does not drop hides")
+        kill(200); kill(nil)
+        hides = 2; log()
+        eq({ ns.Learn.DropCounts(drops, 300, 200) }, { 3, 1 }, "a kill the client hid: the hide is not counted")
+        kill(200, false)
+        hides = 3; log()
+        eq({ ns.Learn.DropCounts(drops, 300, 200) }, { 3, 1 }, "in a group nothing is counted")
+        kill(200)
+        now = now + 500
+        hides = 4; log(true)
+        eq({ ns.Learn.DropCounts(drops, 300, 200) }, { 4, 1 }, "a hide long after the kill came from somewhere else")
+        kill(200)
+        eq({ ns.Learn.DropCounts(drops, 300, 200) }, { 4, 1 }, "objective finished: kills are no longer tries")
+
+        -- the planner: 4 hides at 50% is 10 kills; having seen 2 in 20, it plans for 30%
+        local function boarKills(store)
+            local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state({ ignored = { [1] = true }, drops = store })))
+            for i, s in ipairs(plan.steps) do if plan.order[i] == "W:m200" then return s.kills end end
+        end
+        eq(boarKills(nil), 10)
+        eq(boarKills({ ["300:200"] = { k = 20, d = 2 } }), ns.Cost.KillsForItems(4, 0.3))
+        ok(boarKills({ ["300:200"] = { k = 20, d = 20 } }) < 10, "and for fewer kills when it drops more often")
+
+        -- /fl learn's text, and forgetting
+        local text = table.concat(ns.Tracker.Describe(), "\n")
+        H.contains(text, "Boar Hide from Boar: 1 in 4 kills; database 50%, planned with 46%")
+        H.contains(text, "time per kill: players' typical (no samples yet)")
+        ns.Tracker.Reset()
+        eq(drops, {})
+    end)
+end)

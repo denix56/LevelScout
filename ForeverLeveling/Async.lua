@@ -1,0 +1,57 @@
+-- Async.lua: runs long jobs as coroutines, a few milliseconds per frame.
+-- A job is fn(checkpoint); it calls checkpoint() often, and checkpoint yields once the
+-- frame's budget is spent. Results are delivered to onDone(ok, resultOrError).
+
+local _, ns = ...
+
+local Async = {}
+ns.Async = Async
+
+Async.BUDGET_MS = 4
+
+local jobs = {}
+local sliceStart = 0
+local frame
+
+local function now()
+    return debugprofilestop()
+end
+
+local function checkpoint()
+    if now() - sliceStart > Async.BUDGET_MS then
+        coroutine.yield()
+    end
+end
+
+local function step()
+    sliceStart = now()
+    local i = 1
+    while i <= #jobs and now() - sliceStart <= Async.BUDGET_MS do
+        local job = jobs[i]
+        local ok, result = coroutine.resume(job.co, checkpoint)
+        if coroutine.status(job.co) == "dead" then
+            table.remove(jobs, i)
+            if job.onDone then job.onDone(ok, result) end
+        else
+            i = i + 1
+        end
+    end
+    if #jobs == 0 and frame then frame:SetScript("OnUpdate", nil) end
+end
+
+--- Start a job. Jobs with the same name replace a still-running one.
+function Async.Run(name, fn, onDone)
+    for i = #jobs, 1, -1 do
+        if jobs[i].name == name then table.remove(jobs, i) end
+    end
+    jobs[#jobs + 1] = { name = name, co = coroutine.create(fn), onDone = onDone }
+    frame = frame or CreateFrame("Frame")
+    frame:SetScript("OnUpdate", step)
+end
+
+function Async.IsRunning(name)
+    for _, job in ipairs(jobs) do
+        if job.name == name then return true end
+    end
+    return false
+end

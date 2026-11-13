@@ -1,0 +1,477 @@
+-- tests/test_realdata.lua: the generated ForeverLeveling/data files themselves.
+-- Every record must parse, references must resolve, spot checks must match known facts,
+-- and every file must carry the credit lines the licences require.
+local H, M = ...
+local test, eq, ok, contains = H.test, H.eq, H.ok, H.contains
+
+local loaded
+local function data()
+    if not loaded then
+        M.install()
+        local ns = {}
+        local files = {}
+        for _, f in ipairs(H.tocFiles()) do if f:match("^data/") then files[#files + 1] = f end end
+        H.loadAddon(files, ns)
+        H.loadAddon(H.runtimeFiles(), ns)
+        loaded = ns
+    end
+    return loaded
+end
+
+local function init(faction, class)
+    local ns = data()
+    ns.Data.Init({ faction = faction or "Alliance", class = class or "WARRIOR", clientBuild = ns.data.meta.build })
+    return ns.Data, ns.data
+end
+
+local function fieldCount(s)
+    local n = 1
+    for _ in s:gmatch("|") do n = n + 1 end
+    return n
+end
+
+H.suite("Generated data", function()
+    test("meta: client build and both sources", function()
+        local _, D = init()
+        ok(D.meta.build:match("^%d+%.%d+%.%d+%.%d+$"), "build " .. tostring(D.meta.build))
+        ok(D.meta.sources.QuestieDB and D.meta.sources.ForeverDB)
+        ok(D.meta.counts.quests > 4000, "quest count")
+    end)
+
+    test("Wowhead data is always labelled: counts, meta and file headers agree", function()
+        local _, D = init()
+        local hasW = false
+        for _, rec in pairs(D.quests) do if rec:find(":W", 1, true) then hasW = true; break end end
+        eq(D.meta.localOnly == true, hasW, "meta.localOnly must be set exactly when Wowhead counts are present")
+        eq(D.meta.sources.Wowhead ~= nil, hasW, "meta.sources.Wowhead")
+        local f = assert(io.open(H.root .. "/ForeverLeveling/data/Quests.lua", "rb"))
+        local head = f:read(1200)
+        f:close()
+        eq(head:find("DO NOT DISTRIBUTE", 1, true) ~= nil, hasW, "file header warning")
+        -- Release check: RELEASE=1 ./run_tests.sh fails on a local build.
+        if os.getenv("RELEASE") then ok(not hasW, "this is a local build with Wowhead data; re-run the import without --wowhead") end
+    end)
+
+    test("dungeons: entrance on a known map, levels, and quests that exist", function()
+        local Data, D = init()
+        local n = 0
+        for id, d in pairs(D.world.dungeons) do
+            n = n + 1
+            local map, x, y = Data.DecodeSpot(d.ent:match("%S+"))
+            ok(map and D.world.maps[map], d.name .. ": entrance map")
+            ok(x >= 0 and x <= 100 and y >= 0 and y <= 100)
+            ok(d.lo > 0 and d.hi >= d.lo and d.bosses > 0, d.name .. ": levels and bosses")
+            for q in d.quests:gmatch("%d+") do ok(D.quests[tonumber(q)], d.name .. ": quest " .. q) end
+        end
+        ok(n >= 15, "dungeon count " .. n)
+        eq(D.world.dungeons[36].name, "Deadmines")
+        ok(("," .. D.world.dungeons[36].quests .. ","):find(",166,", 1, true), "The Defias Brotherhood (final part) is a Deadmines quest")
+    end)
+
+    test("XP estimates cover every level for quests with and without objectives", function()
+        local Data, D = init()
+        local e = D.world.xpEstimate
+        for level = 1, 60 do
+            for _, kind in ipairs({ "o", "t" }) do
+                local v = e[kind][level]
+                ok(v and v[2] <= v[1] and v[1] <= v[3], kind .. " level " .. level)
+            end
+        end
+        local n = 0
+        for id in pairs(D.quests) do
+            local q = Data.GetQuest(id)
+            if q and not q.xp then
+                local xp, src = Data.GetQuestXP(id)
+                ok(xp and xp > 0 and src == "estimate", "quest " .. id)
+                n = n + 1
+            end
+        end
+        ok(n > 100, "some quests rely on the estimate")
+    end)
+
+    test("every file carries the ForeverDB credit line and licence notices", function()
+        for _, f in ipairs(H.tocFiles()) do
+            if f:match("^data/") then
+                local fh = assert(io.open(H.root .. "/ForeverLeveling/" .. f, "rb"))
+                local head = fh:read("*l") .. "\n" .. fh:read("*l") .. "\n" .. fh:read("*l")
+                fh:close()
+                ok(head:find("^%-%- Data: ForeverDB%.net %(https://foreverdb%.net%)"), f .. ": ForeverDB credit line")
+                contains(head, "QuestieDB", f)
+                contains(head, "CMaNGOS", f)
+                contains(head, "GPL-3.0", f)
+            end
+        end
+    end)
+
+    test("every record has the expected number of fields", function()
+        local Data, D = init()
+        local expect = Data.EXPECTED_FIELDS
+        for _, t in ipairs({ { "quests", expect.quest }, { "npcs", expect.npc }, { "objects", expect.object },
+            { "items", expect.item } }) do
+            for id, rec in pairs(D[t[1]]) do
+                if fieldCount(rec) ~= t[2] then error(string.format("%s[%d] has %d fields", t[1], id, fieldCount(rec))) end
+            end
+        end
+        for dt, byId in pairs(D.variants) do
+            local n = ({ Quest = expect.quest, Npc = expect.npc, Object = expect.object, Item = expect.item })[dt]
+            for id, byKey in pairs(byId) do
+                for key, rec in pairs(byKey) do
+                    if rec ~= "" and fieldCount(rec) ~= n then error(string.format("variant %s[%d][%s] fields", dt, id, key)) end
+                end
+            end
+        end
+    end)
+
+    test("every quest, NPC, object and item parses; spots decode to valid map positions", function()
+        local Data, D = init()
+        local function checkSpots(list, what)
+            for _, s in ipairs(list) do
+                if not (s.map > 0 and s.x >= 0 and s.x <= 100 and s.y >= 0 and s.y <= 100) then
+                    error(what .. " bad spot " .. H.serialize(s))
+                end
+            end
+        end
+        for id in pairs(D.quests) do
+            local q = Data.GetQuest(id)
+            ok(q and q.name ~= "", "quest " .. id)
+            for _, o in ipairs(q.objectives) do ok(o.kind, "objective kind in quest " .. id) end
+            for k, list in pairs(q.spots) do checkSpots(list, "quest " .. id .. " spots " .. tostring(k)) end
+        end
+        for id in pairs(D.npcs) do checkSpots(Data.GetNpc(id).spots, "npc " .. id) end
+        for id in pairs(D.objects) do checkSpots(Data.GetObject(id).spots, "object " .. id) end
+        for id in pairs(D.items) do
+            for _, d in ipairs(Data.GetItem(id).drops) do
+                ok(d.rate == nil or (d.rate >= 0 and d.rate <= 1), "item " .. id .. " rate")
+            end
+        end
+    end)
+
+    test("references from quests resolve (at most 1% dangling)", function()
+        local Data, D = init()
+        local refs, missing = 0, {}
+        for id in pairs(D.quests) do
+            local q = Data.GetQuest(id)
+            for _, g in ipairs(q.starters) do
+                refs = refs + 1
+                local e = (g.kind == "npc" and D.npcs[g.id]) or (g.kind == "object" and D.objects[g.id]) or (g.kind == "item" and D.items[g.id])
+                if not e then missing[#missing + 1] = g.kind .. g.id end
+            end
+            for _, o in ipairs(q.objectives) do
+                for _, oid in ipairs(o.ids) do
+                    refs = refs + 1
+                    local e = (o.kind == "kill" and D.npcs[oid]) or (o.kind == "object" and D.objects[oid])
+                        or (o.kind == "item" and D.items[oid]) or (o.kind ~= "kill" and o.kind ~= "object" and o.kind ~= "item")
+                    if not e then missing[#missing + 1] = o.kind .. oid end
+                end
+            end
+        end
+        ok(#missing <= refs / 100, string.format("%d of %d references dangle, e.g. %s", #missing, refs,
+            table.concat({ missing[1] or "", missing[2] or "", missing[3] or "" }, " ")))
+    end)
+
+    test("known facts: Northshire", function()
+        local Data = init()
+        local q = Data.GetQuest(7)
+        eq(q.name, "Kobold Camp Cleanup")
+        eq(q.zone, 1429)
+        eq(q.objectives[1].kind, "kill")
+        eq(q.objectives[1].ids, { 6 })
+        eq(q.objectives[1].count, 10)
+        eq(q.objectives[1].countSource, "CMaNGOS")
+        eq(q.starters, { { kind = "npc", id = 197 } })
+        local vermin = Data.GetNpc(6)
+        ok(#vermin.spots > 5)
+        for _, s in ipairs(vermin.spots) do eq(s.map, 1429) end
+        local wolves = Data.GetQuest(33)
+        eq({ wolves.objectives[1].kind, wolves.objectives[1].ids[1], wolves.objectives[1].count }, { "item", 750, 8 })
+        local rate = Data.GetDropRate(750, 299)
+        ok(rate and rate > 0 and rate <= 1, "Young Wolf drops Tough Wolf Meat")
+    end)
+
+    test("known facts: faction and class corrections", function()
+        local Data = init("Alliance", "WARRIOR")
+        eq(Data.GetQuest(687).starters[1].id, 2786)
+        Data = init("Horde", "WARRIOR")
+        eq(Data.GetQuest(687).starters[1].id, 2787)
+        eq(init("Alliance", "MAGE").GetQuest(8315).nextInChain, 8381)
+        eq(init("Alliance", "DRUID").GetQuest(8315).nextInChain, 8382)
+    end)
+
+    test("known facts: eligibility for a human and an orc", function()
+        local Data = init("Alliance", "WARRIOR")
+        eq({ Data.IsAvailable(7, { faction = "Alliance", raceId = 1, class = "WARRIOR", completed = {}, inLog = {} }) }, { false, "prerequisite (one of 783)" })
+        eq(Data.IsAvailable(7, { faction = "Alliance", raceId = 1, class = "WARRIOR", completed = { [783] = true }, inLog = {} }), true)
+        Data = init("Horde", "WARRIOR")
+        eq({ Data.IsAvailable(7, { faction = "Horde", raceId = 2, class = "WARRIOR", completed = { [783] = true }, inLog = {} }) }, { false, "race" })
+    end)
+
+    test("world tables: pace, XP curve, travel, zones, enums", function()
+        local Data = init()
+        local w = Data.World()
+        ok(type(w.pace) == "table" and next(w.pace) ~= nil, "pace")
+        eq(#w.xpCurve, 60)
+        ok(type(w.travel.nodes) == "table", "travel nodes")
+        ok(type(w.zones) == "table" and next(w.zones) ~= nil, "zones")
+        eq(w.enum.classKeys.MAGE, 128)
+        eq(w.enum.raceMaskById[95], 2 ^ 32)
+    end)
+
+    test("index over all quests builds and finds Northshire quests", function()
+        local Data = init()
+        local index = Data.BuildIndex()
+        ok(index.questCount > 4000)
+        local found = false
+        for _, e in ipairs(Data.QuestsInZone(1429)) do if e.id == 7 then found = true end end
+        ok(found, "quest 7 on map 1429")
+    end)
+end)
+
+-- The planner's search on the real data: a level 22 human in Redridge, a few zones to plan.
+H.suite("Planner search (real data)", function()
+    local function plans(settings)
+        local Data, raw = init("Alliance", "PALADIN")
+        local ns = data()
+        Data.BuildIndex()
+        local saved = {}
+        for k, v in pairs(settings or {}) do saved[k], ns.Planner[k] = ns.Planner[k], v end
+        local completed = {}
+        for id in pairs(raw.quests) do
+            local q = Data.GetQuest(id)
+            if q and q.level > 0 and q.level <= 18 then completed[id] = true end
+        end
+        local ctx = ns.Zones.Context({ level = 22, faction = "Alliance", class = "PALADIN", raceId = 1, map = 1433, x = 0.30, y = 0.44,
+            log = {}, completed = completed, capacity = 40 })
+        local out = {}
+        for _, map in ipairs({ 1433, 1431, 1437 }) do out[map] = ns.Zones.PlanZone(map, ctx) end
+        for k, v in pairs(saved) do ns.Planner[k] = v end
+        return out
+    end
+    -- every quest: accept, then its work, then turn in; never twice
+    local function wellFormed(plan)
+        local at, count = {}, {}
+        for i, key in ipairs(plan.order) do
+            count[key] = (count[key] or 0) + 1
+            at[key] = i
+        end
+        for key, n in pairs(count) do
+            if n > 1 then return false, key .. " twice" end
+            local id = key:match("^T:(%d+)$")
+            if id and at["P:" .. id] and at["P:" .. id] > at[key] then return false, "turned in before accepted: " .. id end
+        end
+        for _, step in ipairs(plan.steps) do
+            if step.kind == "work" then
+                for _, q in ipairs(step.quests) do
+                    local p, t = at["P:" .. q.id], at["T:" .. q.id]
+                    local here
+                    for i, s in ipairs(plan.steps) do if s == step then here = i end end
+                    if not t or t < here or (p and p > here) then return false, "work out of order for " .. q.id end
+                end
+            end
+        end
+        return true
+    end
+
+    local plain, searched
+    test("the same situation always gives the same plan", function()
+        searched = plans()
+        local again = plans()
+        for map, plan in pairs(searched) do
+            eq(table.concat(plan.order, " "), table.concat(again[map].order, " "), "map " .. map)
+        end
+    end)
+
+    test("searched routes keep every order rule", function()
+        for map, plan in pairs(searched) do
+            ok(#plan.steps > 0, "map " .. map .. " has a route")
+            local fine, why = wellFormed(plan)
+            ok(fine, "map " .. map .. ": " .. tostring(why))
+        end
+    end)
+
+    test("the search and the exact windows make routes worth more, never clearly less", function()
+        plain = plans({ SEARCH_ITERATIONS = 0, EXACT_WINDOW = 0 })
+        local better, total, base = 0, 0, 0
+        for map, plan in pairs(searched) do
+            ok(plan.score >= plain[map].score * 0.97, string.format("map %d: %.0f against %.0f before", map, plan.score, plain[map].score))
+            if plan.score > plain[map].score * 1.01 then better = better + 1 end
+            total, base = total + plan.score, base + plain[map].score
+        end
+        ok(better >= 1, "at least one zone is clearly better")
+        ok(total > base * 1.03, string.format("better overall: %.0f against %.0f", total, base))
+    end)
+
+    test("exact windows alone: a stretch in its best order is never worse", function()
+        local windows = plans({ SEARCH_ITERATIONS = 0 })
+        for map, plan in pairs(windows) do
+            ok(plan.score >= plain[map].score * 0.999, string.format("map %d: %.0f against %.0f", map, plan.score, plain[map].score))
+            ok(wellFormed(plan))
+        end
+    end)
+end)
+
+-- Level-ups along the route: a level 7 human at Goldshire.
+H.suite("Planner levels (real data)", function()
+    local function plan(extra, settings)
+        local Data, raw = init("Alliance", "WARRIOR")
+        local ns = data()
+        Data.BuildIndex()
+        local saved = {}
+        for k, v in pairs(settings or {}) do saved[k], ns.Planner[k] = ns.Planner[k], v end
+        local completed = {}
+        for id in pairs(raw.quests) do
+            local q = Data.GetQuest(id)
+            if q and q.level > 0 and q.level <= 3 then completed[id] = true end
+        end
+        local state = { level = 7, faction = "Alliance", class = "WARRIOR", raceId = 1, map = 1429, x = 0.438, y = 0.659,
+            log = {}, completed = completed, capacity = 40 }
+        for k, v in pairs(extra or {}) do state[k] = v end
+        local p = ns.Zones.PlanZone(1429, ns.Zones.Context(state))
+        for k, v in pairs(saved) do ns.Planner[k] = v end
+        return p, ns
+    end
+
+    test("XP to the next levels: the classic table, scaled by the game's figure", function()
+        local Cost = data().Cost
+        eq(Cost.LevelUps(10, 0, nil, 3), { 7600, 16400, 26500 })
+        eq(Cost.LevelUps(10, 3800, 15200, 2), { 11400, 29000 }, "this level needs twice the table: so do the next")
+        eq(Cost.LevelUps(59, 0, nil, 3, 60), { 209800 }, "nothing after the last level")
+        eq(Cost.LevelUps(60, 0, nil, 3, 60), {})
+        eq(Cost.LevelUps(10, 0, nil, 0), {}, "switched off")
+    end)
+
+    test("a kill pays less and goes faster a level later; a quest far below pays less", function()
+        local Model = data().Model
+        local task = { lv = 10, mobLevel = 10, kills = 8, inCamp = 10, paceC = 30, bonus = 0, members = 1, cycle = 30, xpPerKill = 95 }
+        local cycle, xp = Model.KillAt(task, 10)
+        eq({ cycle, xp }, { 30, 95 }, "at the level it was built for: as built")
+        cycle, xp = Model.KillAt(task, 11)
+        ok(xp < 95 and xp > 60, "less XP per kill: " .. xp)
+        ok(cycle <= 30)
+        cycle = Model.KillAt(task, 13)
+        ok(cycle < 30, "three levels above the mob: quicker kills")
+        local quest = { lv = 10, questLevel = 5, xp = 1000 }
+        eq(Model.QuestXPAt(quest, 10), 1000)
+        eq(Model.QuestXPAt(quest, 11), 800, "six levels below: 80%")
+    end)
+
+    local leveled
+    test("the route marks where it levels us up, and plans next-level quests after that", function()
+        leveled = plan()
+        local up, firstUp, gated = {}, nil, 0
+        for i, step in ipairs(leveled.steps) do
+            if step.levelUp then up[#up + 1] = step.levelUp; firstUp = firstUp or i end
+            if step.needLevel then
+                gated = gated + 1
+                ok(firstUp and i > firstUp, "a quest for level " .. step.needLevel .. " comes after a level-up")
+                local reached = 7
+                for j = 1, i - 1 do reached = leveled.steps[j].levelUp or reached end
+                ok(reached >= step.needLevel, "and after the right one")
+            end
+        end
+        ok(#up >= 1 and up[1] == 8, "level 8 is reached along the route")
+        for i = 2, #up do ok(up[i] == up[i - 1] + 1, "one level at a time") end
+        ok(gated >= 1, "at least one quest that needs a later level is planned")
+    end)
+
+    test("almost at the next level: the first XP levels us up", function()
+        local p = plan({ xp = 4490, xpMax = 4500 })
+        local first
+        for _, step in ipairs(p.steps) do
+            if step.xp > 0 then first = step; break end
+        end
+        eq(first.levelUp, 8)
+    end)
+
+    test("switched off: everything is valued at today's level", function()
+        local p = plan(nil, { LEVELS_AHEAD = 0 })
+        for _, step in ipairs(p.steps) do
+            ok(not step.levelUp and not step.needLevel)
+        end
+        ok(#p.steps > 0)
+    end)
+
+    test("at the level cap nothing levels up", function()
+        local p = plan({ maxLevel = 7 })
+        for _, step in ipairs(p.steps) do ok(not step.levelUp and not step.needLevel) end
+    end)
+end)
+
+-- The next hours across zones: a level 22 human paladin at Lakeshire, every flight path known.
+H.suite("Itinerary (real data)", function()
+    local function setup()
+        local Data, raw = init("Alliance", "PALADIN")
+        local ns = data()
+        Data.BuildIndex()
+        local completed, known = {}, {}
+        for id in pairs(raw.quests) do
+            local q = Data.GetQuest(id)
+            if q and q.level > 0 and q.level <= 18 then completed[id] = true end
+        end
+        for id, n in pairs(raw.world.travel.nodes) do
+            if n[7] == "n" or n[7] == "a" then known[id] = true end
+        end
+        local state = { level = 22, faction = "Alliance", class = "PALADIN", raceId = 1, map = 1433, x = 0.30, y = 0.44,
+            log = {}, completed = completed, capacity = 40, knownNodes = known }
+        local ctx = ns.Zones.Context(state)
+        return ns, state, ctx, ns.Zones.Rank(ctx)
+    end
+
+    local ns, state, ctx, ranked, it
+    test("two zones in two hours beat the best single zone, and the times add up", function()
+        ns, state, ctx, ranked = setup()
+        it = ns.Zones.Itinerary(state, ctx, ranked)
+        ok(it, "an itinerary")
+        eq(it.horizon, 7200)
+        ok(#it.segments >= 2, "more than one zone")
+        ok(it.xp > it.stay, string.format("%d XP against %d in one zone", it.xp, it.stay))
+        local clock, xp, seen = 0, 0, {}
+        for i, seg in ipairs(it.segments) do
+            ok(not seen[seg.map], "no zone twice")
+            seen[seg.map] = true
+            ok(seg.travel >= 0 and seg.seconds >= ns.Zones.MIN_STAY, "a real stay in zone " .. seg.map)
+            clock, xp = clock + seg.travel + seg.seconds, xp + seg.xp
+            if i < #it.segments then
+                ok(seg.leaveKey and seg.leaveKey:find("^[TW]:"), "left after a step that pays: " .. tostring(seg.leaveKey))
+            else
+                ok(not seg.leave, "the last zone runs to the horizon")
+            end
+        end
+        ok(clock <= it.horizon + 1, "inside the horizon: " .. clock)
+        ok(math.abs(xp - it.xp) <= #it.segments, "the zones' XP adds up to the total")
+        H.near(it.rate, it.xp / 2, 1, "XP per hour over two hours")
+    end)
+
+    test("the first zone is left at a step of its ranked plan", function()
+        local first = it.segments[1]
+        local plan
+        for _, z in ipairs(ranked) do if z.map == first.map then plan = z.plan end end
+        eq(plan.order[first.leave], first.leaveKey)
+        ok(plan.steps[first.leave].cumXP == first.xp or math.abs(plan.steps[first.leave].cumXP - first.xp) < 1)
+    end)
+
+    test("a short horizon leaves no time for a second zone", function()
+        local was = ns.Zones.HORIZON
+        ns.Zones.HORIZON = 1500
+        local short = ns.Zones.Itinerary(state, ctx, ranked)
+        ns.Zones.HORIZON = was
+        eq(#short.segments, 1)
+        eq(short.xp, short.stay)
+    end)
+
+    test("the shown order of zones is kept unless another is clearly better", function()
+        local again = ns.Zones.Itinerary(state, ctx, ranked, { was = it })
+        eq(#again.segments, #it.segments)
+        for i, seg in ipairs(it.segments) do eq(again.segments[i].map, seg.map) end
+        -- an order that was shown before but is far worse does not stick
+        local last = ranked[#ranked]
+        local poor = ns.Zones.Itinerary(state, ctx, ranked, { was = { segments = { { map = last.map } } } })
+        ok(poor.xp >= it.xp * 0.99, "a poor old order is dropped")
+    end)
+
+    test("the plan on screen is used for its zone", function()
+        local shown = ranked[1]
+        local mine = ns.Zones.PlanZone(shown.map, ctx)
+        local with = ns.Zones.Itinerary(state, ctx, ranked, { shown = shown.map, plan = mine })
+        ok(with and with.xp > 0)
+    end)
+end)

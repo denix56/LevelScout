@@ -1,0 +1,37 @@
+ForeverLeveling data import report
+
+client build 1.60.1.70888, generated 2026-11-13
+sources: QuestieDB 1.1.0 (contract 4), ForeverDB 0.58.2
+
+counts:
+  classic-range all counts known                2619
+  classic-range all objectives located          1515
+  classic-range giver located                   3403
+  classic-range quests                          3480
+  classic-range with XP                         3230
+  classic-range with objectives                 2628
+  dungeon quests                                156
+  dungeons                                      18
+  forever-range all counts known                965
+  forever-range all objectives located          651
+  forever-range giver located                   1549
+  forever-range quests                          1639
+  forever-range with XP                         1169
+  forever-range with objectives                 1072
+  items                                         3445
+  npcs                                          8064
+  objects                                       1042
+  quests                                        5119
+  spawn zones without a map                     24
+  variant Item                                  5
+  variant Npc                                   9
+  variant Object                                9
+  variant Quest                                 77
+  wowhead: objective counts filled              914
+  wowhead: quests with a count filled           629
+
+LOCAL BUILD: contains Wowhead data (tooltips 2026-11-13, 1159 quests). Do not distribute.
+
+excluded quests:
+     37  ForeverDB: classic quest players have never been offered in Forever
+    747  not in the Forever client (absent from ForeverDB's client-filtered classic table)
