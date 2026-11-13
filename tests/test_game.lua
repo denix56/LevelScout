@@ -229,6 +229,11 @@ H.suite("Engine and window (real data)", function()
         if opts and opts.noTomTom then M.set("TomTom", nil) end
         M.set("ForeverLevelingDB", nil)
         M.set("ForeverLevelingCharDB", nil)
+        -- These tests are about the engine and the window, not about how good the route is.
+        -- Nine tenths of their time was the route search (every zone, several times a test), so
+        -- it is off here unless a test asks for it (opts.search). The search has its own tests
+        -- ("Planner search") and tests/bench.lua.
+        if not (opts and opts.search) then ns.Planner.SEARCH_ITERATIONS = 0 end
         M.login()
         ok(M.settle(), "planning finishes")
         return ns
@@ -242,7 +247,7 @@ H.suite("Engine and window (real data)", function()
     end
 
     test("login plans in the background and shows the route with a waypoint", function()
-        local ns = start()
+        local ns = start(nil, { search = true }) -- the whole thing once, as in the game
         local view = ns.Engine.view
         eq(view.status, "ready")
         eq(view.zone, 1429, "the zone we stand in")
@@ -779,7 +784,7 @@ H.suite("Engine and window (real data)", function()
     end)
 
     test("search view: the search is recorded while it is open, and the slider steps through it", function()
-        local ns = start()
+        local ns = start(nil, { search = true })
         ok(not ns.Engine.view.trace, "nothing is recorded while the view is closed")
         slash("debug")
         ok(ns.Debug.IsShown())
