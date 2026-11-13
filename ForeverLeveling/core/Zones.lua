@@ -24,8 +24,9 @@ Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% b
 ---           groupSize (members including you; 1 or nil = solo),
 ---           routeElite (false: elite quests are listed, not routed),
 ---           partyOn = function(questId) -> how many other members are on the quest, or nil,
----           pace, drops (what ns.Learn has saved for this character and account; optional),
----           speed (yards per second, optional), tagOf (optional), checkpoint (optional) }
+---           pace, drops, stepModel (what ns.Learn has saved for this character and account; optional),
+---           speed (yards per second; optional: overrides the typical run speed as adjusted by
+---           the travel speed learned in `pace`), tagOf (optional), checkpoint (optional) }
 function Zones.Context(state)
     local world = ns.Data.World() or {}
     Geo.Init(world)
@@ -40,6 +41,9 @@ function Zones.Context(state)
     local start = state.map and state.x and Geo.Loc(state.map, state.x * 100, state.y * 100) or nil
     return {
         level = state.level, pace = pace, side = side, drops = state.drops,
+        -- one correction per data source of drop rates, from all our kills and drops
+        dropBias = state.drops and ns.Learn.SourceBias(state.drops, ns.Data.GetDropRate) or nil,
+        stepModel = state.stepModel,
         -- Rested: the pool is the XP still to be earned at double rate, so half of it is bonus.
         -- It is spent on kills in route order (quest rewards do not use it).
         restedBonus = state.rested == true and math.huge or (state.restedPool or 0) / 2,
@@ -54,6 +58,11 @@ function Zones.Context(state)
         avail = { faction = state.faction, raceId = state.raceId, class = state.class,
             completed = state.completed or {}, inLog = inLog },
         ignored = state.ignored or {}, tagOf = state.tagOf, checkpoint = state.checkpoint,
+        carried = state.carried, -- set by an itinerary: quests brought along from the zone before
+        -- Optional: progress(stage, done, total, what) is told what the planner is doing
+        -- ("zone" i of n with the map, "search" round of rounds, "order", "itinerary" part of
+        -- parts). It only listens: plans are the same with and without it.
+        progress = state.progress,
         trace = state.trace, -- a zone whose search is recorded for the debug view
     }
 end
@@ -264,7 +273,8 @@ function Zones.Rank(ctx, always)
     if home and home == ctx.startMap and ctx.start and Zones.Info(home, ctx.side) then
         hub = entryPoint(home, ctx.side)
     end
-    for _, z in ipairs(list) do
+    for i, z in ipairs(list) do
+        if ctx.progress then ctx.progress("zone", i, #list, z.map) end
         z.plan = Zones.PlanZone(z.map, ctx, nil, z.map ~= home and hub or nil)
         if #z.plan.steps > 0 or z.forced then ranked[#ranked + 1] = z end
     end
@@ -301,16 +311,33 @@ function Zones.Gain(active, other)
 end
 
 --- Move-on rule with hysteresis. `active` is the shown zone's plan, `ranked` from Zones.Rank,
---- `was` the previous answer. Returns { suggest, map, gain } (gain 0.25 = 25% more XP over the
---- next hour by leaving now).
+--- `was` the previous answer, `itinerary` from Zones.Itinerary (optional).
+--- Returns { suggest, map, gain, horizon }: gain 0.25 = 25% more XP by leaving now, over
+--- `horizon` seconds (nil: the next hour).
 ---
+--- With an itinerary made for the shown zone, see the first lines of the function. Without:
 --- Both choices are valued over the same hour, so the answer does not swing when little is
 --- left here:
 ---   leave now:  an hour of the other zone, trip included;
 ---   stay:       what is left here, then the other zone for the rest of the hour.
 --- A short remainder therefore never triggers the suggestion by itself; a long stretch of
 --- poor quests does.
-function Zones.MoveOn(active, ranked, was)
+function Zones.MoveOn(active, ranked, was, itinerary)
+    -- With an itinerary for the shown zone, the banner says what the itinerary says: its first
+    -- zone, when that is not the shown one. The gain is the itinerary's XP against the best
+    -- itinerary that starts by staying here, over the itinerary's horizon.
+    -- (Nothing left here, or an itinerary made while another zone was shown: the rule below.)
+    if itinerary and itinerary.segments and itinerary.segments[1] and active and #active.steps > 0
+        and itinerary.shown ~= nil and itinerary.shown == active.zone then
+        local first = itinerary.segments[1].map
+        if first == active.zone then return { suggest = false } end
+        if not itinerary.here or itinerary.here <= 0 then
+            return { suggest = true, map = first, gain = nil, horizon = itinerary.horizon }
+        end
+        local lead = itinerary.xp / itinerary.here
+        local threshold = (was and was.suggest and was.map == first) and Zones.MOVE_ON_EXIT or Zones.MOVE_ON_ENTER
+        return { suggest = lead > threshold, map = first, gain = lead - 1, horizon = itinerary.horizon }
+    end
     local best
     for _, z in ipairs(ranked or {}) do
         if z.map ~= (active and active.zone) and #z.plan.steps > 0 then best = z; break end
@@ -330,8 +357,9 @@ end
 -- together: follow the first zone's route up to some turn-in, travel, follow the next, and
 -- so on until the horizon. Every order of the best few zones and every sensible moment to
 -- leave is tried, and the one that earns most XP inside the horizon wins. The second zone
--- of the winner is then planned again as it will really be found: from where the first is
--- left, at the level reached by then, with the first zone's quests done.
+-- and third zone of the winner are then planned again as they will really be found: from
+-- where the zone before is left, at the level reached by then, with its quests done and the
+-- quests still in the log carried along.
 
 Zones.HORIZON = 7200           -- seconds an itinerary covers
 Zones.ITINERARY_ZONES = 5      -- best-ranked zones that may appear in it
@@ -387,14 +415,51 @@ local function untilHorizon(plan, start, H)
 end
 
 -- The character as they will be after following `plan` up to step `leave`.
-local function project(state, ctx, plan, leave)
+-- Quests turned in by then are done. Quests accepted (or already in the log) and not turned in
+-- by then stay in the log, as the game would show them: complete when all their work in the
+-- plan is behind us, else with the objectives done so far ticked off. The next zone's plan can
+-- then turn them in or finish them where that happens on its map.
+-- Returns the state and the ids of the quests carried on that this itinerary has put time into
+-- (`carried` = those of the zones before, still in the log).
+local function project(state, ctx, plan, leave, carried)
     local steps = plan.steps
     local at = steps[leave]
     local gained, rested, done = at.cumXP, 0, {}
-    for i = 1, leave do
-        rested = rested + (steps[i].restedXP or 0)
-        if steps[i].kind == "turnin" then
-            for _, q in ipairs(steps[i].quests) do done[q.id] = true end
+    -- per quest: accepted by the leave step? which objectives are finished, which are left?
+    local held, ids = {}, {}
+    local function quest(id, info)
+        local h = held[id]
+        if not h then
+            h = { id = id, name = info and info.name, level = info and info.level, finished = {}, left = 0, touched = false }
+            held[id] = h
+            ids[#ids + 1] = id
+        end
+        if info and not h.name then h.name, h.level = info.name, info.level end
+        return h
+    end
+    for i, step in ipairs(steps) do
+        local before = i <= leave
+        if before then rested = rested + (step.restedXP or 0) end
+        if step.kind == "turnin" then
+            for _, q in ipairs(step.quests) do
+                if before then done[q.id] = true else quest(q.id, q) end
+            end
+        elseif step.kind == "accept" then
+            for _, q in ipairs(step.quests) do
+                local h = quest(q.id, q)
+                if before then h.accepted, h.touched = true, true end
+            end
+        else
+            for _, q in ipairs(step.quests) do quest(q.id, q) end
+            for _, part in ipairs(step.parts or {}) do
+                local h = quest(part.quest)
+                if before then
+                    h.touched = true
+                    if part.index then h.finished[part.index] = true end
+                else
+                    h.left = h.left + 1
+                end
+            end
         end
     end
     local ups, d = ctx.levelUps or {}, 0
@@ -410,13 +475,54 @@ local function project(state, ctx, plan, leave)
     next_.completed = {}
     for id in pairs(state.completed or {}) do next_.completed[id] = true end
     for id in pairs(done) do next_.completed[id] = true end
+    -- The log: what was in it and is not turned in, then what the plan accepted and still holds.
+    local out = {}
+    for id in pairs(carried or {}) do
+        if not done[id] then out[id] = true end
+    end
+    local function entryFor(h, old)
+        local e = {}
+        for k, v in pairs(old or {}) do e[k] = v end
+        e.id, e.title, e.level = h.id, e.title or h.name, e.level or h.level
+        e.isComplete = (old and old.isComplete) or h.left == 0
+        e.isFailed = old and old.isFailed or false
+        e.objectives = {}
+        local n = #(old and old.objectives or {})
+        for index in pairs(h.finished) do if index > n then n = index end end
+        for i = 1, n do
+            local o = old and old.objectives and old.objectives[i]
+            if h.finished[i] then
+                local need = o and o.need
+                e.objectives[i] = { text = o and o.text, type = o and o.type, finished = true, have = need, need = need }
+            else
+                e.objectives[i] = o or { finished = false }
+            end
+        end
+        return e
+    end
     next_.log = {}
+    local inLog = {}
     for _, entry in ipairs(state.log or {}) do
-        if not done[entry.id] then next_.log[#next_.log + 1] = entry end
+        if not done[entry.id] then
+            local h = held[entry.id]
+            inLog[entry.id] = true
+            next_.log[#next_.log + 1] = (h and h.touched) and entryFor(h, entry) or entry
+            if h and h.touched then out[entry.id] = true end
+        end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local h = held[id]
+        if h.accepted and not done[id] and not inLog[id] then
+            next_.log[#next_.log + 1] = entryFor(h)
+            out[id] = true
+        end
     end
     next_.trace = nil
-    return next_
+    next_.carried = out
+    return next_, out
 end
+Zones.Project = project -- (for the tests)
 
 --- The best way through the next hours. `state` and `ctx` as for Zones.Context / Zones.Rank,
 --- `ranked` from Zones.Rank.
@@ -424,8 +530,14 @@ end
 ---          was = the previous itinerary (its order of zones is kept unless clearly beaten) }
 --- Returns nil when nothing can be planned, else
 ---   { horizon, xp, rate (XP per hour over the horizon), stay = XP of the best single zone,
+---     shown = opts.shown, here = XP of the best itinerary that starts in the shown zone
+---             (nil when nothing is left there, or no zone is shown),
 ---     segments = { { map, name, travel (seconds to get there), seconds (spent there), xp,
----                    leave = step index left after (nil: until the horizon), leaveKey } } }.
+---                    leave = step index left after (nil: until the horizon), leaveKey,
+---                    carried, carriedXP = quests brought along from the zones before and turned
+---                    in here, and their XP (part of xp) } } }.
+--- `leave` and `leaveKey` of the first zone refer to its plan as given; those of later zones
+--- to the plan made for them here (from where the zone before is left).
 function Zones.Itinerary(state, ctx, ranked, opts)
     opts = opts or {}
     local H = Zones.HORIZON
@@ -438,7 +550,19 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     end
     if #zones == 0 then return nil end
     local checkpoint = ctx.checkpoint
+    -- progress: the first search, then one part for each zone planned again (four at most)
+    local parts = 0
+    local function part()
+        if ctx.progress then ctx.progress("itinerary", parts, 5) end
+        parts = parts + 1
+    end
+    part()
     local leaves, trips = {}, {}
+    -- travel between zones is corrected like travel inside a zone's plan (ns.Learn's step-time model)
+    local travelFactor = 1
+    if type(ctx.stepModel) == "table" and (tonumber(ctx.stepModel.n) or 0) > 0 then
+        travelFactor = ns.Learn.TravelFactor(ctx.stepModel)
+    end
     local function leavesOf(plan)
         leaves[plan] = leaves[plan] or leavePoints(plan)
         return leaves[plan]
@@ -446,18 +570,21 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     local function trip(from, plan) -- seconds from a stop to another plan's first stop, switch cost included
         local row = trips[from]
         if not row then row = {}; trips[from] = row end
-        if not row[plan] then row[plan] = Planner.SWITCH_OVERHEAD + ctx.travel:Seconds(from, plan.steps[1].loc) end
+        if not row[plan] then
+            row[plan] = Planner.SWITCH_OVERHEAD + ctx.travel:Seconds(from, plan.steps[1].loc) * travelFactor
+        end
         return row[plan]
     end
 
-    -- Try every order (or only `order`, a list of maps), every leave point (or only
-    -- `firstLeave` for the first zone), with `swap[map]` in place of that zone's plan.
-    local function search(order, firstLeave, swap, depthMax)
+    -- Try every order (or only `order`, a list of maps; or only those starting in `first`),
+    -- every leave point (or only `fixed[n]` for the n-th zone), with `swap[map]` in place of
+    -- that zone's plan when it is not the first zone.
+    local function search(order, fixed, swap, depthMax, first)
         local best
         local segs, used = {}, {}
         local function go(depth, time, xp, loc)
             for _, z in ipairs(zones) do
-                if not used[z.map] and (not order or order[depth] == z.map) then
+                if not used[z.map] and (not order or order[depth] == z.map) and (depth > 1 or not first or first == z.map) then
                     local plan = (swap and depth > 1 and swap[z.map]) or z.plan
                     local first = plan.steps[1]
                     local lead = depth == 1 and (first.t - first.seconds) or trip(loc, plan)
@@ -474,7 +601,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
                             for _, p in ipairs(leavesOf(plan)) do
                                 local t = start + since(plan, p)
                                 if t + Zones.MIN_STAY <= H and since(plan, p) >= Zones.MIN_STAY
-                                    and not (firstLeave and depth == 1 and p ~= firstLeave) then
+                                    and not (fixed and fixed[depth] and p ~= fixed[depth]) then
                                     segs[depth] = { map = z.map, plan = plan, travel = lead, seconds = t - start,
                                         xp = plan.steps[p].cumXP, leave = p }
                                     go(depth + 1, t, xp + plan.steps[p].cumXP, plan.steps[p].loc)
@@ -502,28 +629,82 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         local kept = search(order)
         if kept and #kept.segments == #order and best.xp <= kept.xp * Zones.KEEP_ITINERARY then best = kept end
     end
-    -- The second zone as it will really be found.
-    if #best.segments >= 2 and best.segments[1].leave then
-        local a, b = best.segments[1], best.segments[2]
-        local after = project(state, ctx, a.plan, a.leave)
-        after.checkpoint = state.checkpoint
-        local plan = Zones.PlanZone(b.map, Zones.Context(after))
-        local refined
-        if #plan.steps > 0 then
-            local order = {}
-            for i, seg in ipairs(best.segments) do order[i] = seg.map end
-            refined = search(order, a.leave, { [b.map] = plan })
+    -- The zones after the first as they will really be found: each is planned again from where
+    -- the one before is left, at the level reached by then, with that zone's turned-in quests
+    -- done and the quests still held in the log (see `project`). The moment to leave each zone
+    -- is chosen with the zones before it settled. A zone with nothing to do by then is dropped,
+    -- with everything after it.
+    local function refine(cand)
+        if not cand or #cand.segments < 2 or not cand.segments[1].leave then return cand end
+        local order = {}
+        for i, seg in ipairs(cand.segments) do order[i] = seg.map end
+        local fixed, swap = { cand.segments[1].leave }, {}
+        local st, cx, plan, leave, carried = state, ctx, cand.segments[1].plan, cand.segments[1].leave, nil
+        local got = cand
+        for depth = 2, #order do
+            local after
+            part()
+            after, carried = project(st, cx, plan, leave, carried)
+            after.checkpoint = state.checkpoint
+            local cx2 = Zones.Context(after)
+            local again = Zones.PlanZone(order[depth], cx2)
+            if #again.steps == 0 then
+                for i = #order, depth, -1 do order[i] = nil end
+                got = search(order, fixed, swap)
+                break
+            end
+            again.carried = carried
+            swap[order[depth]] = again
+            got = search(order, fixed, swap)
+            local seg = got and got.segments[depth]
+            if not seg or not seg.leave then break end -- nothing follows: every zone in it is planned again
+            fixed[depth] = seg.leave
+            st, cx, plan, leave = after, cx2, again, seg.leave
         end
-        -- an itinerary must beat simply staying in one zone
-        if refined and #refined.segments >= 2 and single and refined.xp > single.xp then best = refined else best = single end
+        return got
     end
+    -- an itinerary must beat simply staying in one zone
+    local function settle(cand)
+        local refined = refine(cand)
+        if refined and #refined.segments >= 2 and single and refined.xp > single.xp then return refined end
+        return single
+    end
+    if #best.segments >= 2 then best = settle(best) end
     if not best then return nil end
+    -- Against staying: the best itinerary that starts in the shown zone, worked out the same
+    -- way. (When that turns out better than the one found, it is the answer.)
+    local here
+    if opts.shown then
+        if best.segments[1].map == opts.shown then
+            here = best.xp
+        else
+            local stay = search(nil, nil, nil, 1, opts.shown)
+            local onward = search(nil, nil, nil, nil, opts.shown)
+            if onward and #onward.segments >= 2 then onward = refine(onward) end
+            if stay and (not onward or onward.xp < stay.xp) then onward = stay end
+            if onward then
+                here = onward.xp
+                if onward.xp >= best.xp then best = onward end
+            end
+        end
+    end
 
     local out = { horizon = H, xp = math.floor(best.xp), rate = best.xp / H * 3600, stay = single and math.floor(single.xp) or nil,
-        segments = {} }
+        shown = opts.shown, here = here and math.floor(here) or nil, segments = {} }
     for i, seg in ipairs(best.segments) do
+        -- quests brought along from the zones before and turned in here
+        local carried, carriedXP = 0, 0
+        if seg.plan.carried then
+            for k = 1, seg.leave or seg.last or 0 do
+                local step = seg.plan.steps[k]
+                if step.kind == "turnin" and seg.plan.carried[step.quests[1].id] then
+                    carried, carriedXP = carried + 1, carriedXP + step.xp
+                end
+            end
+        end
         out.segments[i] = { map = seg.map, name = Zones.Name(seg.map), travel = seg.travel, seconds = seg.seconds, xp = math.floor(seg.xp),
-            leave = seg.leave, leaveKey = seg.leave and seg.plan.order[seg.leave] or nil, level = nil }
+            leave = seg.leave, leaveKey = seg.leave and seg.plan.order[seg.leave] or nil,
+            carried = carried, carriedXP = carriedXP }
     end
     return out
 end

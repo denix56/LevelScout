@@ -11,6 +11,9 @@ ns.Engine = Engine
 Engine.DEBOUNCE = 0.5        -- seconds: events arrive in bursts
 Engine.MIN_GAP = 2           -- seconds between plans: a kill quest updates the log on every kill
 Engine.RERANK_EVERY = 45     -- seconds between background re-rankings of the other zones
+Engine.PROGRESS = true       -- say what the planner is doing while it runs (view.progress)
+Engine.PROGRESS_EVERY = 0.15 -- seconds between two progress notices to the window, at least
+Engine.MOVE_EVERY = 1        -- seconds between two looks at where the player is (travel speed, see ns.Tracker.OnMove)
 
 --- What the UI shows. status: "starting" | "planning" | "ready" | "paused" | "error".
 Engine.view = { status = "starting", message = "Loading", ranked = {}, moveOn = { suggest = false } }
@@ -25,6 +28,7 @@ local started = false
 local publish                    -- defined below; used by the buff reminders
 local xpBonus, xpBuffs = 0, {}   -- last XP buffs read out of combat
 local plannedRested = 0          -- rested pool the shown plan was made with
+local travel                     -- the ns.Travel object of the shown plan: the way to the current step (ns.Guide)
 
 Engine.REMIND_SLEEPING_BAG = 600 -- seconds before the sleeping-bag buff ends
 Engine.REMIND_OTHER = 180        -- seconds before any other XP buff (food) ends
@@ -113,13 +117,67 @@ end
 
 function Engine.OnChange(fn) listeners[#listeners + 1] = fn end
 
+---------------------------------------------------------------------------------------------
+-- Progress while planning: view.progress = { fraction = 0..1, text }
+---------------------------------------------------------------------------------------------
+-- The planner tells us what it is doing through an optional callback (ctx.progress). That
+-- is stored at once, but the window hears of it only every PROGRESS_EVERY seconds, through
+-- its own listeners: a progress notice moves the bar and nothing else (no redraw, no waypoint).
+
+local progressListeners = {}
+local scope, zoneSpan           -- the phase's share of the bar, and the current zone's share of that
+local lastNotice = -1e9
+
+--- fn(view) is called while a plan is being made, a few times per second at most.
+function Engine.OnProgress(fn) progressListeners[#progressListeners + 1] = fn end
+
+local function advance(fraction, text)
+    local p = Engine.view.progress
+    if not p then return end
+    if fraction and fraction > p.fraction then p.fraction = math.min(1, fraction) end -- never backwards
+    if text then p.text = text end
+    local now = Game.Now()
+    if now - lastNotice < Engine.PROGRESS_EVERY then return end
+    lastNotice = now
+    for _, fn in ipairs(progressListeners) do pcall(fn, Engine.view) end
+end
+
+-- A phase of the job takes the bar from `lo` to `hi`. With `fixed`, the text stays as it is
+-- whatever the planner reports inside the phase.
+local function phase(lo, hi, text, fixed)
+    scope = { lo = lo, hi = hi, fixed = fixed }
+    zoneSpan = scope
+    advance(lo, text)
+end
+
+-- What the planner reports (see Zones.Context: progress).
+local function note(stage, done, total, what)
+    if not scope then return end
+    local span = scope.hi - scope.lo
+    if stage == "zone" then
+        zoneSpan = { lo = scope.lo + span * (done - 1) / total, hi = scope.lo + span * done / total }
+        local name = Zones.Name(what) or Game.MapName(what) or ("Map " .. tostring(what))
+        advance(zoneSpan.lo, not scope.fixed and string.format("Ranking zones: %s (%d of %d)", name, done, total) or nil)
+    elseif stage == "itinerary" then
+        zoneSpan = { lo = scope.lo + span * done / total, hi = scope.lo + span * (done + 1) / total }
+        advance(zoneSpan.lo)
+    elseif stage == "search" then
+        -- a zone's plan: a tenth to build the route, most of it searching, the rest tidying up
+        advance(zoneSpan.lo + (zoneSpan.hi - zoneSpan.lo) * (0.1 + 0.7 * done / total),
+            not scope.fixed and string.format("Searching for a better route: round %d of %d", done, total) or nil)
+    elseif stage == "order" then
+        advance(zoneSpan.lo + (zoneSpan.hi - zoneSpan.lo) * 0.85, not scope.fixed and "Putting stops in their best order" or nil)
+    end
+end
+
 publish = function()
     local view = Engine.view
     local step = view.plan and view.plan.steps[1] or nil
     if view.status == "ready" or view.status == "planning" then
-        Guide.Show(step, step and ns.StepTitle and ns.StepTitle(step) or nil)
+        -- the waypoint: the step, or the flight master or harbour the way to it starts at
+        Guide.Follow(step, step and ns.StepTitle and ns.StepTitle(step) or nil, travel)
     else
-        Guide.Show(nil)
+        Guide.Follow(nil)
     end
     for _, fn in ipairs(listeners) do
         local ok, err = pcall(fn, view)
@@ -143,6 +201,22 @@ local function signature(log)
     return table.concat(parts, ";")
 end
 
+-- What was learned, as it is now: a plan takes several frames, and the tracker goes on
+-- learning in between. Every part of one plan (each zone, the itinerary) uses the same figures.
+local function frozen(t)
+    local out = {}
+    for k, v in pairs(t or {}) do
+        if type(v) == "table" then
+            local inner = {}
+            for k2, v2 in pairs(v) do inner[k2] = v2 end
+            out[k] = inner
+        else
+            out[k] = v
+        end
+    end
+    return out
+end
+
 local function gather()
     local player = Game.GetPlayer()
     local pctx = Game.GetPlayerContext()
@@ -162,7 +236,9 @@ local function gather()
         routeElite = chardb.routeElite ~= false,
         partyOn = function(id) return Game.PartyOnQuest(id) end,
         knownNodes = chardb.knownNodes, ignored = chardb.ignored,
-        pace = chardb.pace, drops = db.drops, -- learned from play (ns.Learn, ns.Tracker)
+        -- learned from play (ns.Learn, ns.Tracker)
+        pace = frozen(chardb.pace), drops = frozen(db.drops),
+        stepModel = { v = chardb.stepModel.v, n = chardb.stepModel.n, w = frozen(chardb.stepModel.w) },
         -- The game's own tag, but only for quests in the log: their data is loaded already.
         tagOf = function(id)
             if inLog[id] then
@@ -187,6 +263,7 @@ local function run()
     end
     local state, why = gather()
     if not state then
+        Tracker.Interrupt() -- no plan is shown: the step that was being timed is not followed any more
         setStatus("paused", why)
         return publish()
     end
@@ -197,12 +274,18 @@ local function run()
     if now - lastRank > Engine.RERANK_EVERY or #view.ranked == 0 then full = true end
     if view.status ~= "ready" then setStatus("planning", "Planning") end
     view.busy = true
+    view.progress = Engine.PROGRESS and { fraction = 0, text = "Planning" } or nil
+    scope, zoneSpan = nil, nil
     publish()
 
     Async.Run("plan", function(checkpoint)
         state.checkpoint = checkpoint
+        if view.progress then state.progress = note end
         local ctx = Zones.Context(state)
         local ranked = view.ranked
+        -- The bar: ranking the zones is most of a full re-plan, then the check of the shown
+        -- route, then the itinerary. A quick re-plan is the shown zone's plan and that check.
+        phase(0, 0.7, full and "Ranking zones" or "Planning the route")
         if full then ranked = Zones.Rank(ctx, chardb.zone) end
         -- Which zone is shown: the chosen one while it has steps, else where we stand, else the best.
         local function planOf(map)
@@ -220,6 +303,7 @@ local function run()
         local fresh = (full and planOf(zone)) or Zones.PlanZone(zone, ctx)
         local plan = fresh
         local shown = view.plan
+        phase(0.7, full and 0.78 or 1, "Checking the shown route", true)
         if shown and shown.zone == zone and #shown.steps > 0 then
             local kept = Zones.PlanZone(zone, ctx, shown.order)
             if not Zones.PreferFresh(kept, fresh) then plan = kept end
@@ -227,6 +311,7 @@ local function run()
         -- The next hours across zones: worked out with the ranking, kept in between.
         local itinerary = view.itinerary
         if full then
+            phase(0.78, 1, "Planning the next two hours", true)
             itinerary = Zones.Itinerary(state, ctx, ranked, { shown = zone, plan = plan, was = view.itinerary })
             for _, seg in ipairs(itinerary and itinerary.segments or {}) do
                 seg.name = seg.name or Game.MapName(seg.map) or ("Map " .. tostring(seg.map))
@@ -234,15 +319,18 @@ local function run()
         end
         -- Debug view: plan the shown zone once more from scratch, recording the search.
         local trace
+        phase(1, 1, nil, true)
         if Engine.trace then
             ctx.trace = zone
             local traced = Zones.PlanZone(zone, ctx)
             ctx.trace = nil
             if traced.trace then trace = { zone = zone, frames = traced.trace } end
         end
-        return { ranked = ranked, plan = plan, zone = zone, state = state, full = full, trace = trace, itinerary = itinerary }
+        return { ranked = ranked, plan = plan, zone = zone, state = state, full = full, trace = trace, itinerary = itinerary,
+            travel = ctx.travel }
     end, function(ok, result)
         view.busy = false
+        view.progress, scope, zoneSpan = nil, nil, nil
         if not ok then
             setStatus("error", "Planning failed: " .. tostring(result))
             return publish()
@@ -258,11 +346,15 @@ local function run()
         view.groupSize = result.state.groupSize
         view.xpBonus, view.xpBuffs, view.restedPool = result.state.xpBonus, xpBuffs, result.state.restedPool
         plannedRested = result.state.restedPool
-        view.moveOn = Zones.MoveOn(result.plan, result.ranked, view.moveOn)
+        view.moveOn = Zones.MoveOn(result.plan, result.ranked, view.moveOn, result.itinerary)
         if view.moveOn.map then
             view.moveOn.name = Zones.Name(view.moveOn.map) or Game.MapName(view.moveOn.map) or ("Map " .. view.moveOn.map)
         end
         view.updated = Game.Now()
+        travel = result.travel
+        -- the step log: how long the step that was first really took (see ns.Tracker)
+        Tracker.OnPlan(result.plan, { now = view.updated, level = result.state.level, group = result.state.groupSize,
+            log = result.state.log, completed = completed })
         view.flightsKnown = next(chardb.knownNodes) ~= nil
         setStatus("ready", nil)
         publish()
@@ -344,6 +436,17 @@ end
 -- A kill by us or our party: one try at every quest item that mob drops (learned solo only).
 function handlers.PARTY_KILL(_, targetGUID)
     Tracker.OnKill(Game.NpcFromGUID(targetGUID), trackInfo())
+end
+--- Tell the tracker where the player is (it learns the travel speed from steady stretches).
+--- Called about once a second. Returns the speed sample in yards per second when one was taken.
+function Engine.TrackMove()
+    local info = Game.GetMovement()
+    info.now, info.level = Game.Now(), Game.GetPlayer().level
+    if not info.blocked and info.level then
+        local map, x, y = Game.GetPosition(Geo.HasMap)
+        if map then info.loc = Geo.Loc(map, x * 100, y * 100) end
+    end
+    return Tracker.OnMove(info)
 end
 function handlers.PLAYER_LEVEL_UP() Engine.Replan(true) end
 -- A buff came or went: re-plan if the XP bonus changed (sleeping bag, food).
@@ -445,7 +548,9 @@ function Engine.Start()
     chardb.mutedBuffs = type(chardb.mutedBuffs) == "table" and chardb.mutedBuffs or {}
     chardb.pace = type(chardb.pace) == "table" and chardb.pace or {}  -- this character's pace
     db.drops = type(db.drops) == "table" and db.drops or {}           -- drop counts: the same for every character
-    Tracker.Start(chardb.pace, db.drops)
+    chardb.steps = type(chardb.steps) == "table" and chardb.steps or {} -- planned against real time per step
+    chardb.stepModel = type(chardb.stepModel) == "table" and chardb.stepModel or {} -- fitted on the step log
+    Tracker.Start(chardb.pace, db.drops, chardb.steps, chardb.stepModel)
     Engine.db, Engine.chardb = db, chardb
     completed = Game.GetCompletedQuests()
     if not Data.usable then
@@ -456,10 +561,15 @@ function Engine.Start()
     local names = {}
     for name in pairs(handlers) do names[#names + 1] = name end
     local listener = Game.Listen(names, function(event, ...) handlers[event](...) end)
-    -- buff timers are looked at every few seconds
-    local since = 0
+    -- buff timers are looked at every few seconds, the player's position about once a second
+    local since, sinceMove = 0, 0
     listener:SetScript("OnUpdate", function(_, elapsed)
-        since = since + (elapsed or 0)
+        since, sinceMove = since + (elapsed or 0), sinceMove + (elapsed or 0)
+        if sinceMove >= Engine.MOVE_EVERY then
+            sinceMove = 0
+            Engine.TrackMove()
+            Guide.Tick() -- the way to the current step, from where we are now
+        end
         if since >= 5 then
             since = 0
             Engine.CheckBuffs()

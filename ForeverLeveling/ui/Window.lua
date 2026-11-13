@@ -16,6 +16,7 @@ local DEFAULT_W, MIN_W, MAX_W = 330, 260, 640
 local WIDTH = DEFAULT_W -- the content width; follows settings.width once the window is built
 local PAD = 10
 local HEADER_H, SUMMARY_H, BANNER_H, TABS_H, FOOTER_H = 30, 40, 30, 24, 20
+local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
@@ -149,6 +150,15 @@ local function stepTip(step, index)
             lines[#lines + 1] = { what }
         end
         lines[#lines + 1] = { "Travel", right = Format.Duration(step.travel) }
+        -- the current step: the way from where we stand, leg by leg, when it is more than a walk
+        local trip = index == 1 and Guide.Trip() or nil
+        local legs = Format.TripLegs(trip)
+        if legs then
+            lines[#lines + 1] = { "From where you are", right = Format.Duration(trip.seconds) }
+            for _, leg in ipairs(legs) do
+                lines[#lines + 1] = { "  " .. leg.text, right = Format.Duration(leg.seconds), color = C.dim }
+            end
+        end
         if step.kind == "work" then lines[#lines + 1] = { "Work", right = Format.Duration(step.seconds) } end
         if (step.xp or 0) > 0 then
             local xp = Format.Number(step.xp) .. " XP"
@@ -242,6 +252,29 @@ local function pickupRows(view, out)
     end
 end
 
+local function zoneName(map)
+    return (ns.Zones and ns.Zones.Name(map)) or Game.MapName(map) or ("Map " .. tostring(map))
+end
+
+-- `text` in front of a row's detail: on its last line, where the time is (a stop shared by
+-- several items lists them one per line above that).
+local function prefixed(detail, text)
+    local items, last = detail:match("^(.*\n)([^\n]*)$")
+    return items and (items .. text .. last) or (text .. detail)
+end
+
+-- How many lines the way to the current step takes on its row. The row is drawn with a fixed
+-- number of lines, so a long line ("In Feralas  ·  fly Nijel's Point to Feathermoon
+-- Stronghold  ·  12 min") gets the room it wraps into. The width of a character is an
+-- estimate for the small font, on the generous side: a line too many is a little air, a line
+-- too few would cut the step's own detail off.
+local TRIP_CHAR_W = 5.6
+local function tripLines(text)
+    local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local width = WIDTH - 2 * PAD - 24 - 58 -- the current row's detail: beside the icon and the Skip button
+    return math.max(1, math.ceil(#plain * TRIP_CHAR_W / math.max(width, 60)))
+end
+
 local function routeRows(view)
     local out = {}
     local plan = view.plan
@@ -278,8 +311,22 @@ local function routeRows(view)
             out[#out + 1] = { section = "Low value from here", h = SECTION_H, warn = true }
         end
         local detail, lines = Format.StepDetail(step)
+        local base, trip = detail, nil
+        if i == 1 then
+            -- the current step: the way from where we stand, on a line of its own (its zone
+            -- when that is not the one we are in, the flight or boat to take; see UI.Tick)
+            trip = Format.TripText(Guide.Trip())
+            if trip then detail, lines = trip .. "\n" .. detail, lines + tripLines(trip) end
+        else
+            -- later steps: only the zone, where it is not the zone of the step before
+            local before, here = groups[i - 1].loc, step.loc
+            if before and here and before.map and here.map and before.map ~= here.map then
+                detail = prefixed(detail, "In " .. zoneName(here.map) .. "  |cff5f646e·|r  ")
+            end
+        end
         out[#out + 1] = {
             h = ((i == 1) and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
+            base = base, trip = trip,
             current = i == 1, dim = (step.tail or left) and i > 1, step = step,
             pill = Format.LABEL[step.action] or "DO", icon = ICON[step.action] or ICON["do"],
             title = Format.StepTitle(step):gsub("^Accept: ", ""):gsub("^Turn in: ", ""),
@@ -347,9 +394,16 @@ local function zoneRows(view)
                 for i, seg in ipairs(it.segments) do
                     lines[#lines + 1] = { string.format("%d. %s", i, seg.name or ("Map " .. seg.map)),
                         right = string.format("%s trip, %s there, %s XP", Format.Duration(seg.travel), Format.Duration(seg.seconds), Format.Number(seg.xp)) }
+                    if (seg.carried or 0) > 0 then
+                        lines[#lines + 1] = { string.format("    %d quest%s brought along and turned in there", seg.carried, seg.carried == 1 and "" or "s"),
+                            right = Format.Number(seg.carriedXP or 0) .. " XP", color = C.faint }
+                    end
                 end
                 if it.stay then lines[#lines + 1] = { "Best single zone", right = Format.Number(it.stay) .. " XP" } end
-                lines[#lines + 1] = { "The second zone is planned as you will find it: from where you leave the first, at the level you will have.", color = C.faint }
+                if it.here and it.segments[1].map ~= view.zone then
+                    lines[#lines + 1] = { "Starting with " .. (view.zoneName or "the zone shown"), right = Format.Number(it.here) .. " XP" }
+                end
+                lines[#lines + 1] = { "Each later zone is planned as you will find it: from where you leave the zone before, at the level you will have, with the quests still in your log.", color = C.faint }
                 if it.segments[1].map ~= view.zone then lines[#lines + 1] = { "Click: plan " .. (it.segments[1].name or "the first zone"), color = C.faint } end
                 return lines
             end,
@@ -837,6 +891,16 @@ local function build()
     root.logText:SetPoint("RIGHT", -PAD - 12, 0) -- leaves the corner to the resize grip
     root.footer = footer
 
+    -- progress while planning: a thin bar along the footer's top edge (the window's bottom
+    -- edge when collapsed). It lies over the layout and never moves anything.
+    local progress = CreateFrame("Frame", nil, root)
+    progress:SetHeight(PROGRESS_H)
+    progress:SetFrameLevel((footer:GetFrameLevel() or 0) + 2)
+    progress.fill = art(progress, "OVERLAY", BAR, C.accent)
+    progress.fill:SetPoint("TOPLEFT"); progress.fill:SetPoint("BOTTOMLEFT")
+    progress:Hide()
+    root.progress = progress
+
     -- resize grip in the bottom-right corner: drag to change the width and the list's height
     local grip = CreateFrame("Button", nil, root)
     grip:SetSize(16, 16)
@@ -893,6 +957,32 @@ local EMPTY = {
     quests = { "Nothing is left out", "Every available quest here is in the route." },
 }
 
+-- The progress bar and its text, from view.progress. Cheap: called a few times per second
+-- while a plan is being made (Engine.OnProgress), and by every redraw.
+local function showProgress(view)
+    local bar = root.progress
+    local p = view.busy and view.progress or nil
+    if not p then
+        bar:Hide()
+        return
+    end
+    local collapsed = settings.collapsed
+    local y = INSET + (collapsed and 0 or (FOOTER_H - PROGRESS_H))
+    bar:ClearAllPoints()
+    bar:SetPoint("BOTTOMLEFT", INSET, y); bar:SetPoint("BOTTOMRIGHT", -INSET, y)
+    bar.fraction = math.max(0, math.min(1, p.fraction or 0))
+    bar.fill:SetWidth(math.max(1, WIDTH * bar.fraction))
+    bar:Show()
+    -- the text takes the place of "Planning..." in the footer (a buff reminder stays)
+    if not collapsed and not view.buffNote and p.text then root.status:SetText(p.text .. "...") end
+end
+
+--- Called by the engine while planning: only the bar and its text change.
+function UI.Progress()
+    if not root or not root:IsShown() then return end
+    showProgress(Engine.view)
+end
+
 local function layout(view)
     local collapsed = settings.collapsed
     applyWidth()
@@ -942,7 +1032,10 @@ function UI.Refresh()
     end
     local m = view.moveOn or {}
     if m.suggest then
-        root.banner.label:SetText(m.gain and string.format("%s: %d%% more XP over the next hour", m.name or "Another zone", m.gain * 100 + 0.5)
+        -- with an itinerary the gain is over its horizon (going there first against staying here first)
+        local hours = m.horizon and m.horizon / 3600 or 1
+        local span = hours == 1 and "hour" or (hours == math.floor(hours) and string.format("%d hours", hours) or Format.Duration(m.horizon))
+        root.banner.label:SetText(m.gain and string.format("%s: %d%% more XP over the next %s", m.name or "Another zone", m.gain * 100 + 0.5, span)
             or string.format("Done here. Next: %s", m.name or "another zone"))
     end
     local h = layout(view)
@@ -1028,6 +1121,7 @@ function UI.Refresh()
     else
         root.status:SetText(view.busy and "Planning..." or (view.status == "ready" and where or (view.status or "")))
     end
+    showProgress(view)
     local group = (view.groupSize or 1) > 1 and string.format("%sGroup of %d|r  |cff5f646e·|r  ", hex(C.accent), view.groupSize) or ""
     if (view.xpBonus or 0) > 0 then group = string.format("%s+%d%% XP|r  |cff5f646e·|r  ", hex(C.good), view.xpBonus * 100 + 0.5) .. group end
     if (view.restedPool or 0) > 0 then group = hex(C.accent) .. "Rested|r  |cff5f646e·|r  " .. group end
@@ -1044,16 +1138,21 @@ function UI.Tick()
         if row:IsShown() and row.model and row.model.current and row.model.step then r, m = row, row.model; break end
     end
     if not r then return end
+    -- The way to the step (ns.Guide.Trip), as it stands now. Its line coming or going changes
+    -- the row's height, so the list is drawn again; a change of words only is put in place.
+    if m.base then
+        local trip = Format.TripText(Guide.Trip())
+        if (trip ~= nil) ~= (m.trip ~= nil) or (trip and tripLines(trip) ~= tripLines(m.trip)) then return UI.Refresh() end
+        if trip ~= m.trip then m.trip, m.detail = trip, trip .. "\n" .. m.base end
+    end
     local d = Format.Distance(Guide.Distance(m.step))
     if not d then
         r.detail:SetText(m.detail)
         return
     end
-    local prefix = hex(C.accent) .. d .. "|r  |cff5f646e·|r  "
-    -- A row with one line per item keeps the items aligned: the distance goes on the last
-    -- line, with the kills and the time.
-    local items, last = m.detail:match("^(.*\n)([^\n]*)$")
-    r.detail:SetText(items and (items .. prefix .. last) or (prefix .. m.detail))
+    -- A row with several lines keeps them aligned: the distance goes on the last line, with
+    -- the kills and the time.
+    r.detail:SetText(prefixed(m.detail, hex(C.accent) .. d .. "|r  |cff5f646e·|r  "))
 end
 
 --- Show or hide (nil toggles).
@@ -1074,6 +1173,7 @@ function UI.Start()
     build()
     applyPosition()
     Engine.OnChange(function() UI.Refresh() end)
+    Engine.OnProgress(function() UI.Progress() end)
     if settings.hidden then root:Hide() else root:Show(); UI.Refresh() end
     if ns.MinimapButton then ns.MinimapButton.Start(settings) end
 end

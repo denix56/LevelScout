@@ -32,6 +32,24 @@ end
 --- A location from world coordinates only (no map point; used for flight nodes and transports).
 function Geo.WorldLoc(c, x, y) return { c = c, x = x, y = y } end
 
+--- The same location with a map point, for one that has only world coordinates (a harbour):
+--- on the smallest map of its continent that contains it. Returns nil when no map does.
+function Geo.OnMap(loc)
+    if loc.map and loc.mx then return loc end
+    local best, bestArea
+    for id, m in pairs(maps) do
+        if m.c == loc.c and m.w and m.h and m.w > 0 and m.h > 0 then
+            local mx, my = (m.l - loc.y) / m.w * 100, (m.t - loc.x) / m.h * 100
+            local area = m.w * m.h
+            if mx >= 0 and mx <= 100 and my >= 0 and my <= 100
+                and (not best or area < bestArea or (area == bestArea and id < best.map)) then
+                best, bestArea = { c = loc.c, x = loc.x, y = loc.y, map = id, mx = mx, my = my }, area
+            end
+        end
+    end
+    return best
+end
+
 --- Straight-line yards, or nil when the two points are on different continents.
 function Geo.Dist(a, b)
     if a.c ~= b.c then return nil end

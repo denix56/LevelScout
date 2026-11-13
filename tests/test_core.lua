@@ -178,6 +178,113 @@ H.suite("Core numbers", function()
         local alliance = ns.Travel.New({ links = { { a = { 0, 0, 0 }, b = { 1, 0, 0 }, side = "H" } } }, { side = "a" })
         eq({ alliance:Seconds(ns.Geo.WorldLoc(0, 0, 0), ns.Geo.WorldLoc(1, 0, 0)) }, { ns.Travel.NO_ROUTE, "unknown" })
     end)
+
+    test("travel: the route behind the seconds, leg by leg, with the same choice and the same total", function()
+        local ns = load()
+        ns.Geo.Init(ns.data.world)
+        local L = ns.Geo.Loc
+        local walkOnly = ns.Travel.New(ns.data.world, { speed = 7 })
+        local flyer = ns.Travel.New(ns.data.world, { speed = 7, knownNodes = { [1] = true, [2] = true } })
+        local function kinds(route)
+            local out = {}
+            for _, leg in ipairs(route.legs) do out[#out + 1] = leg.kind end
+            return table.concat(out, " ")
+        end
+        -- every pair of these points, with and without flight paths: legs add up to Seconds
+        local points = { L(1, 10, 50), L(1, 20, 50), L(1, 50, 50), L(1, 90, 90), L(2, 80, 50), L(2, 90, 50), L(2, 20, 20),
+            L(3, 10, 50), L(3, 50, 50) }
+        for _, t in ipairs({ walkOnly, flyer }) do
+            for _, a in ipairs(points) do
+                for _, b in ipairs(points) do
+                    local seconds, mode = t:Seconds(a, b)
+                    local route = t:Route(a, b)
+                    local sum = 0
+                    for _, leg in ipairs(route.legs) do sum = sum + leg.seconds end
+                    near(route.seconds, seconds, 1e-9)
+                    near(sum, seconds, 1e-6)
+                    eq(route.mode, mode)
+                    eq(route.legs[1].from.loc, a)
+                    eq(route.legs[#route.legs].to.loc, b)
+                    for i = 2, #route.legs do ok(route.legs[i].from == route.legs[i - 1].to, "each leg starts where the one before ends") end
+                end
+            end
+        end
+        eq(kinds(walkOnly:Route(L(1, 20, 50), L(2, 80, 50))), "walk")
+        -- a flight: walk to the flight master, fly, walk on
+        local route = flyer:Route(L(1, 20, 50), L(2, 80, 50))
+        eq(kinds(route), "walk fly walk")
+        local walk, fly, last = route.legs[1], route.legs[2], route.legs[3]
+        near(walk.seconds, 100 * 1.25 / 7, 1e-6)
+        eq({ walk.to.name, walk.to.node, walk.to.loc.map, walk.to.loc.mx, walk.to.loc.my }, { "West", 1, 1, 10, 50 })
+        eq({ fly.from.name, fly.to.name, fly.to.node }, { "West", "East", 2 })
+        near(fly.seconds, 20 + 40, 1e-6, "the overhead at the flight master and the measured flight")
+        eq({ last.from.name, last.to.name }, { "East" })
+        -- standing at the flight master: the walk is there, and takes no time
+        eq(flyer:Route(L(1, 10, 50), L(2, 90, 50)).legs[1].seconds, 0)
+        -- a short hop is walked even with flight paths
+        eq(kinds(flyer:Route(L(1, 20, 50), L(1, 50, 50))), "walk")
+        -- a boat: its two ends, with a flight on the way to the harbour when that is faster
+        local boat = walkOnly:Route(L(2, 90, 50), L(3, 10, 50))
+        eq(kinds(boat), "walk boat walk")
+        eq({ boat.legs[2].name, boat.legs[2].seconds }, { "Boat", 150 })
+        eq(kinds(flyer:Route(L(1, 20, 50), L(3, 50, 50))), "walk fly walk boat walk")
+        eq(kinds(flyer:Route(L(3, 50, 50), L(1, 20, 50))), "walk boat walk fly walk")
+        -- "Zeppelin between Here and There": the kind and the ends are read from the name
+        local named = ns.Travel.New({ links = { { a = { 0, 0, 0 }, b = { 1, 0, 0 }, name = "Zeppelin between Here and There", wait = 10, ride = 20 } } }, {})
+        local ride = named:Route(ns.Geo.WorldLoc(1, 0, 0), ns.Geo.WorldLoc(0, 0, 0)).legs[2]
+        eq({ ride.kind, ride.transport, ride.from.name, ride.to.name, ride.seconds }, { "boat", "Zeppelin", "There", "Here", 30 })
+        -- no known way: the fixed cost and no legs
+        local alliance = ns.Travel.New({ links = { { a = { 0, 0, 0 }, b = { 1, 0, 0 }, side = "H" } } }, { side = "a" })
+        local none = alliance:Route(ns.Geo.WorldLoc(0, 0, 0), ns.Geo.WorldLoc(1, 0, 0))
+        eq({ none.seconds, none.mode, #none.legs }, { ns.Travel.NO_ROUTE, "unknown", 0 })
+        -- a harbour has world coordinates only: its map point, for the waypoint
+        local dock = ns.Geo.OnMap(ns.Geo.WorldLoc(0, -500, -1900))
+        eq({ dock.map, dock.mx, dock.my }, { 2, 90, 50 })
+        eq(ns.Geo.OnMap(ns.Geo.WorldLoc(7, 0, 0)), nil)
+        local same = L(1, 10, 50)
+        ok(ns.Geo.OnMap(same) == same)
+    end)
+
+    test("the way to the current step in words: zone, flight or boat, legs", function()
+        local F = load().Format
+        local SEP = "  |cff5f646e\194\183|r  "
+        local west, east = { name = "Lakeshire", zone = "Redridge Mountains" }, { name = "Darkshire", zone = "Duskwood" }
+        local fly = { kind = "fly", from = west, to = east, seconds = 130 }
+        local trip = { seconds = 250, zone = "Duskwood", rides = { fly }, first = fly,
+            legs = { { kind = "walk", from = {}, to = west, seconds = 70 }, fly, { kind = "walk", from = east, to = {}, seconds = 50 } } }
+        eq(F.TripText(trip), "In Duskwood" .. SEP .. "fly Lakeshire to Darkshire" .. SEP .. "4 min")
+        eq(F.TripTitle(trip), "Flight master: Lakeshire, fly to Darkshire")
+        eq(F.TripLegs(trip), { { text = "Walk to the flight master in Lakeshire (Redridge Mountains)", seconds = 70 },
+            { text = "Fly Lakeshire to Darkshire", seconds = 130 }, { text = "Walk to the step", seconds = 50 } })
+        -- another zone on foot: only the zone. The zone we are in, on foot: nothing at all.
+        eq(F.TripText({ seconds = 300, zone = "Duskwood", rides = {}, legs = { { kind = "walk", from = {}, to = {}, seconds = 300 } } }), "In Duskwood")
+        eq(F.TripText({ seconds = 40, rides = {}, legs = { { kind = "walk", from = {}, to = {}, seconds = 40 } } }), nil)
+        eq({ F.TripText(nil), F.TripTitle(nil), F.TripLegs(nil), F.TripTitle({ rides = {} }), F.TripLegs({ rides = {}, legs = {} }) }, {})
+        -- a flight inside the zone we are in: no zone; standing at the flight master: no walk to it
+        local here = { seconds = 150, rides = { fly }, first = fly, legs = { { kind = "walk", from = {}, to = west, seconds = 0 }, fly,
+            { kind = "walk", from = east, to = {}, seconds = 20 } } }
+        eq(F.TripText(here), "fly Lakeshire to Darkshire" .. SEP .. "3 min")
+        eq(#F.TripLegs(here), 2)
+        -- a boat, then a flight
+        local a, b = { name = "Menethil Harbor", zone = "Wetlands" }, { name = "Theramore Isle" }
+        local boat = { kind = "boat", transport = "Boat", name = "Boat between Menethil Harbor and Theramore Isle", from = a, to = b, seconds = 238 }
+        local far = { seconds = 600, zone = "Dustwallow Marsh", rides = { boat, fly }, first = boat,
+            legs = { { kind = "walk", from = {}, to = a, seconds = 100 }, boat, { kind = "walk", from = b, to = west, seconds = 60 }, fly,
+                { kind = "walk", from = east, to = {}, seconds = 72 } } }
+        eq(F.TripText(far), "In Dustwallow Marsh" .. SEP .. "boat Menethil Harbor to Theramore Isle" .. SEP
+            .. "then fly Lakeshire to Darkshire" .. SEP .. "10 min")
+        eq(F.TripTitle(far), "Boat: Menethil Harbor, ride to Theramore Isle")
+        eq(F.TripLegs(far)[1].text, "Walk to the boat in Menethil Harbor (Wetlands)")
+        eq(F.TripLegs(far)[2].text, "Boat Menethil Harbor to Theramore Isle")
+        eq(F.TripLegs(far)[3].text, "Walk to the flight master in Lakeshire (Redridge Mountains)")
+        -- a transport whose name does not give its ends
+        local lift = { kind = "boat", name = "Freewind Post lift", from = {}, to = {}, seconds = 30 }
+        local up = { seconds = 90, rides = { lift }, first = lift, legs = { { kind = "walk", from = {}, to = {}, seconds = 30 }, lift,
+            { kind = "walk", from = {}, to = {}, seconds = 30 } } }
+        eq(F.TripText(up), "take the Freewind Post lift" .. SEP .. "2 min")
+        eq(F.TripTitle(up), "Freewind Post lift")
+        eq({ F.TripLegs(up)[1].text, F.TripLegs(up)[2].text }, { "Walk to the Freewind Post lift", "Freewind Post lift" })
+    end)
 end)
 
 H.suite("Planner", function()
@@ -686,6 +793,37 @@ H.suite("Zones", function()
         eq(Z.MoveOn({ xp = 3000, seconds = 7200, rate = 1000, score = 1000, zone = 1, steps = { {} } }, ranked, nil).suggest, true)
     end)
 
+    test("move-on with an itinerary: its first zone, valued against starting here", function()
+        local Z = load().Zones
+        local function plan(score, zone) return { score = score, zone = zone, steps = { {} } } end
+        local ranked = { { map = 2, plan = plan(3000, 2) }, { map = 3, plan = plan(2000, 3) }, { map = 1, plan = plan(1000, 1) } }
+        local active = plan(1000, 1)
+        local function itinerary(xp, here, first, shown)
+            return { horizon = 7200, xp = xp, here = here, shown = shown or 1, segments = { { map = first or 3 }, { map = 2 } } }
+        end
+        -- the old rule would name zone 2 (three times the score); the itinerary starts in zone 3
+        local first = Z.MoveOn(active, ranked, nil, itinerary(1150, 1000))
+        eq({ first.suggest, first.map }, { false, 3 }, "15% is not enough to start suggesting")
+        local on = Z.MoveOn(active, ranked, first, itinerary(1300, 1000))
+        eq({ on.suggest, on.map, on.horizon }, { true, 3, 7200 })
+        near(on.gain, 0.3, 1e-9)
+        eq(Z.MoveOn(active, ranked, on, itinerary(1100, 1000)).suggest, true, "10% keeps an existing suggestion")
+        eq(Z.MoveOn(active, ranked, on, itinerary(1040, 1000)).suggest, false)
+        local other = Z.MoveOn(active, ranked, on, itinerary(1100, 1000, 2))
+        eq({ other.suggest, other.map }, { false, 2 }, "another first zone has to earn its 20% again")
+        -- the itinerary starts in the shown zone: stay, whatever the other zones score
+        eq(Z.MoveOn(active, ranked, nil, itinerary(1300, 1300, 1)), { suggest = false })
+        -- nothing can be started here
+        local done = Z.MoveOn(active, ranked, nil, itinerary(1300, nil))
+        eq({ done.suggest, done.map, done.gain }, { true, 3, nil })
+        -- an itinerary made while another zone was shown, or nothing left here: the one-hour rule
+        local old = Z.MoveOn(active, ranked, nil, itinerary(1300, 1000, 3, 2))
+        eq({ old.suggest, old.map, old.horizon }, { true, 2, nil })
+        near(old.gain, 2, 1e-9)
+        local empty = Z.MoveOn({ score = 0, zone = 1, steps = {} }, ranked, nil, itinerary(1300, 1300, 1))
+        eq({ empty.suggest, empty.map }, { true, 2 }, "nothing left here")
+    end)
+
     test("walking around inside our zone does not change how other zones are judged", function()
         local ns = load()
         local function other(x, y, map)
@@ -868,5 +1006,342 @@ H.suite("Learning", function()
         H.contains(text, "time per kill: players' typical (no samples yet)")
         ns.Tracker.Reset()
         eq(drops, {})
+    end)
+
+    test("step log: a finished first step is written down with its planned and real time", function()
+        local ns = load()
+        local steps = {}
+        ns.Tracker.Start({}, {}, steps)
+        local T = ns.Tracker
+        local function plan(key, step) return { order = { key, "T:9" }, steps = { step, {} } } end
+        local accept = plan("P:1", { kind = "accept", action = "accept", travel = 52, seconds = 8, quests = { { id = 1 } } })
+        local work = plan("W:m200", { kind = "work", action = "kill", travel = 100.4, seconds = 300, group = true,
+            kills = 12, mobLevel = 9.5, parts = { { quest = 1, index = 1 }, { quest = 8, index = 1 } } })
+        local turnin = plan("T:1", { kind = "turnin", action = "turnin", travel = 90, seconds = 8, quests = { { id = 1 } } })
+        local function log(boars, far) return {
+            { id = 1, objectives = { { have = boars, need = 10, finished = boars >= 10 } } },
+            { id = 8, isComplete = far, objectives = { { have = 0, need = 5, finished = false } } } } end
+
+        T.OnPlan(accept, { now = 100, level = 8, log = {} })
+        T.OnPlan(accept, { now = 130, level = 8, log = {} })
+        eq(#steps, 0, "still the same step")
+        T.OnPlan(work, { now = 175, level = 8, group = 2, log = log(0) })
+        eq(steps[1], { k = "accept", w = "accept", p = 60, pt = 52, a = 75, lv = 8, g = 2 })
+        T.OnPlan(work, { now = 300, level = 8, log = log(6) })
+        T.OnPlan(turnin, { now = 400, level = 8, log = log(10) })
+        eq(#steps, 1, "one of the two quests it was for is not done: the route changed, the step did not finish")
+        T.OnPlan(work, { now = 500, level = 8, log = log(6) })
+        T.OnPlan(turnin, { now = 800, level = 9, log = log(10, true) })
+        eq(steps[2], { k = "work", w = "kill", p = 400, pt = 100, a = 300, lv = 9, g = 1, e = true, n = 12, d = 2 })
+        T.OnPlan(nil, { now = 900, level = 9, log = log(10, true), completed = { [1] = true } })
+        eq(steps[3].k, "turnin")
+        eq(steps[3].a, 100)
+        -- a step left for hours, and a turn-in that did not happen
+        T.OnPlan(accept, { now = 1000, log = {} })
+        T.OnPlan(nil, { now = 1000 + T.STEP_MAX + 1, log = { { id = 1, objectives = {} } } })
+        T.OnPlan(turnin, { now = 20000, log = {} })
+        T.OnPlan(nil, { now = 20050, log = {}, completed = {} })
+        eq(#steps, 3)
+
+        local stats = T.StepStats()
+        eq(stats.all.n, 3)
+        near(stats.all.ratio, 100 / 98, 1e-9, "the median of 75/60, 300/400 and 100/98")
+        eq(stats.byKind[1].name, "kill")
+        near(stats.byKind[1].ratio, 0.75, 1e-9)
+        eq({ stats.byKind[2].name, stats.byKind[2].n }, { "talk", 2 })
+        local text = table.concat(T.Describe(), "\n")
+        H.contains(text, "plan accuracy: 3 steps took 102% of the planned time (median)")
+        H.contains(text, "kill steps: 75% (1)")
+        -- only the newest are kept
+        T.KEEP_STEPS = 2
+        T.OnPlan(accept, { now = 30000, log = {} })
+        T.OnPlan(nil, { now = 30010, log = { { id = 1, objectives = {} } } })
+        eq(#steps, 2)
+        eq(steps[2].a, 10)
+        T.KEEP_STEPS = 300
+        T.Reset()
+        eq(steps, {})
+    end)
+
+    test("drop rates: one correction per data source, from all its items but the one in hand", function()
+        local L = load().Learn
+        local store = { ["300:200"] = { k = 40, d = 8 }, ["301:205"] = { k = 10, d = 1 }, ["bad"] = { k = 5, d = 5 } }
+        local function lookup(itemId)
+            if itemId == 300 then return 0.5, "ForeverDB" end
+            if itemId == 301 then return 0.2, "Wowhead" end
+        end
+        local bias = L.SourceBias(store, lookup)
+        eq(bias, { ForeverDB = { x = 20, d = 8 }, Wowhead = { x = 2, d = 1 } })
+        near(L.SourceFactor(bias, "ForeverDB"), 18 / 30, 1e-9, "8 drops where 20 were promised, against a prior worth 10")
+        eq(L.SourceFactor(bias, "CMaNGOS"), 1, "a source we have no kills for")
+        -- another ForeverDB item, never farmed: its rate is corrected
+        local rate, learned = L.DropRate(0.5, store, 999, 1, "ForeverDB", bias)
+        near(rate, 0.3, 1e-9)
+        eq(learned, true)
+        -- the item the evidence came from: its own counts are not used twice
+        near(L.DropRate(0.5, store, 300, 200, "ForeverDB", bias), (0.5 * 20 + 8) / 60, 1e-9)
+        eq({ L.DropRate(0.4, store, 999, 1, "CMaNGOS", bias) }, { 0.4, false })
+        eq({ L.DropRate(nil, store, 999, 1, nil, bias) }, { nil, false }, "no rate, nothing to correct")
+        -- at most a factor of two either way, and never over 100%
+        local low = L.SourceBias({ ["300:200"] = { k = 1000, d = 0 } }, lookup)
+        eq(L.SourceFactor(low, "ForeverDB"), 0.5)
+        local high = L.SourceBias({ ["301:205"] = { k = 1000, d = 1000 } }, lookup)
+        eq(L.SourceFactor(high, "Wowhead"), 2)
+        eq(L.DropRate(0.8, {}, 999, 1, "Wowhead", high), 1)
+    end)
+
+    test("step-time model: learns what kinds of step run long, starts at no correction, shrugs off one wild step", function()
+        local L = load().Learn
+        local talk = L.StepFeatures({ k = "accept", w = "accept", p = 60, pt = 0 })
+        local kill = L.StepFeatures({ k = "work", w = "kill", p = 300, pt = 0, g = 1, n = 1, d = 0 })
+        local elite = L.StepFeatures({ k = "work", w = "kill", p = 300, pt = 0, g = 1, n = 1, d = 0, e = true })
+        eq(talk, { 1, 0, 0, 0, 0, 0, 0, 0, 0 })
+        eq(L.StepFeatures({ k = "work", w = "collect", p = 200, pt = 50, g = 2, n = 10, d = 9, e = true }),
+            { 0.75, 0, 0.75, 0, 0.25, 0.75, 0.75 * math.log(2), 0.75, 0.75 }, "a quarter travel, three quarters at the stop")
+        eq(L.StepFeatures({ k = "accept", w = "accept", p = 100, pt = 100, e = true, g = 3 }), { 0, 0, 0, 0, 1, 0, 0, 0, 0 },
+            "all travel; elite and group size describe work only")
+        local m = {}
+        eq(L.StepFactor(m, elite), 1, "nothing learned: the plan is left alone")
+        -- every step takes 10% longer than planned; elite ones another 50% on top
+        for _ = 1, 150 do
+            L.AddStep(m, talk, 60, 60 * 1.1)
+            L.AddStep(m, kill, 300, 300 * 1.1)
+            L.AddStep(m, elite, 300, 300 * 1.1 * 1.5)
+        end
+        eq(m.n, 450)
+        near(L.StepFactor(m, talk), 1.1, 0.03)
+        near(L.StepFactor(m, kill), 1.1, 0.03)
+        near(L.StepFactor(m, elite), 1.65, 0.05)
+        local before = L.StepFactor(m, kill)
+        L.AddStep(m, kill, 300, 300000)
+        ok(L.StepFactor(m, kill) < before * 1.05, "one step left for days hardly moves it")
+        -- long stretches without elites do not make the model unsure of everything
+        for _ = 1, 3000 do L.AddStep(m, kill, 300, 330) end
+        for i = 1, 9 do
+            ok(m.R[(i - 1) * 9 + i] >= 1 / L.STEP_DOUBT - 1e-9, "what is known about a weight never fades below the floor")
+        end
+        near(L.StepFactor(m, elite), 1.65, 0.1, "and what was learned about elites is still there")
+        -- a lasting change (new gear) replaces what was learned before
+        for _ = 1, 400 do L.AddStep(m, kill, 300, 300 * 0.8) end
+        near(L.StepFactor(m, kill), 0.8, 0.03)
+        -- the correction is at most a factor of two
+        local wild = {}
+        for _ = 1, 200 do L.AddStep(wild, kill, 100, 400) end
+        eq(L.StepFactor(wild, kill), 2)
+        eq({ L.AddStep(m, kill, 0, 10), L.AddStep(m, kill, 10, 0), L.AddStep(m, { 1 }, 10, 10), L.AddStep(nil, kill, 10, 10) },
+            { false, false, false, false })
+        -- saved by a version with other features: it starts again
+        local old = { w = { 1, 2 }, P = { 1 }, n = 7 }
+        L.AddStep(old, talk, 60, 60)
+        eq({ #old.w, #old.R, old.P, old.n, old.v }, { 9, 81, nil, 1, L.STEP_VERSION })
+        local stale = { w = { 1, 1, 1, 1, 1, 1, 1, 1, 1 }, R = m.R, n = 50, v = 1 }
+        eq(L.StepFactor(stale, kill), 1, "and is not used until it has")
+        -- the three factors the planner uses
+        local parts = { w = { math.log(1.2), math.log(1.5), 0, 0, math.log(0.8), math.log(1.25), 0, 0, 0 }, R = m.R, n = 9, v = L.STEP_VERSION }
+        near(L.TravelFactor(parts), 0.8, 1e-9)
+        near(L.TalkFactor(parts), 1.2, 1e-9)
+        near(L.WorkFactor(parts, { w = "kill", g = 1, n = 1 }), 1.2 * 1.5, 1e-9)
+        near(L.WorkFactor(parts, { w = "kill", e = true, g = 1, n = 1 }), 2, 1e-9, "1.2 x 1.5 x 1.25, held at 2")
+        near(L.WorkFactor(parts, { w = "use" }), 1.2, 1e-9)
+    end)
+
+    test("step-time model: the search plans with the corrected times; the tracker fits it against the uncorrected ones", function()
+        local ns = load()
+        local function model(w)
+            local m = { w = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, R = {}, n = 1, v = ns.Learn.STEP_VERSION }
+            for i, v in pairs(w) do m.w[i] = math.log(v) end
+            for i = 1, 81 do m.R[i] = 0 end
+            return m
+        end
+        local function plan(m, extra)
+            local s = state(extra)
+            s.stepModel = m
+            return ns.Zones.PlanZone(1, ns.Zones.Context(s))
+        end
+        local base = plan(nil)
+        -- everything half as slow again: the same route, 1.5 times as long
+        local slow = plan(model({ [1] = 1.5, [5] = 1.5 }))
+        eq(keys(slow), keys(base), "the same route")
+        near(slow.seconds, base.seconds * 1.5, 1e-6)
+        ok(slow.rate < base.rate)
+        local a, b = base.steps[1], slow.steps[1]
+        eq({ a.rawSeconds, a.factor }, {}, "no model: nothing added to the step")
+        near(b.factor, 1.5, 1e-9)
+        near(b.seconds, a.seconds * 1.5, 1e-9)
+        near(b.rawTravel + b.rawSeconds, a.travel + a.seconds, 1e-9)
+        -- only travel is slower: work and talking keep their times
+        local far = plan(model({ [5] = 2 }))
+        for i, step in ipairs(far.steps) do
+            if keys(far) == keys(base) then
+                near(step.travel, base.steps[i].travel * 2, 1e-6)
+                near(step.seconds, base.steps[i].seconds, 1e-6)
+            end
+        end
+        -- kills twice as slow: the boar camp (shared by a kill quest and a collect quest) and the
+        -- ogre double, whichever quest was put on the camp first; nothing else changes
+        local kills = plan(model({ [2] = 2 }))
+        local function work(p, key)
+            for i, step in ipairs(p.steps) do if p.order[i] == key then return step end end
+        end
+        near(work(kills, "W:m200").seconds, work(base, "W:m200").seconds * 2, 1e-6)
+        eq(work(kills, "W:m200").workAs, "kill")
+        eq(work(base, "W:m200").workAs, "kill", "also recorded before anything is learned")
+        near(work(kills, "W:m202").seconds, work(base, "W:m202").seconds * 2, 1e-6)
+        near(work(kills, "W:o400").seconds, work(base, "W:o400").seconds, 1e-6)
+        near(work(kills, "W:m200").rawSeconds, work(base, "W:m200").seconds, 1e-6)
+        -- the search itself works with the corrected times: what it finds is worth at least as
+        -- much, by those times, as the order it would have chosen without them
+        for _, w in ipairs({ { [2] = 2 }, { [3] = 2 }, { [4] = 2 }, { [5] = 2 }, { [5] = 0.5 }, { [1] = 2, [9] = 2 } }) do
+            local m = model(w)
+            local found = plan(m)
+            local s = state()
+            s.stepModel = m
+            local kept = ns.Zones.PlanZone(1, ns.Zones.Context(s), base.order)
+            eq(keys(kept), keys(base))
+            ok(found.score >= kept.score * (1 - ns.Planner.SCORE_GIVE) - 1e-6, "not worse than the uncorrected order")
+        end
+        -- a model that has seen nothing is not used at all
+        local unused = model({ [2] = 2 })
+        unused.n = 0
+        near(plan(unused).seconds, base.seconds, 1e-9)
+        -- the tracker logs the uncorrected time and teaches the model
+        local steps, fresh = {}, {}
+        ns.Tracker.Start({}, {}, steps, fresh)
+        local id = tonumber(slow.order[1]:match("^P:(%d+)$"))
+        ok(id, "the route starts with an accept")
+        ns.Tracker.OnPlan(slow, { now = 0, level = 8, log = {} })
+        ns.Tracker.OnPlan(nil, { now = 90, level = 8, log = { { id = id, objectives = {} } } })
+        eq(steps[1].p, math.floor(a.travel + a.seconds + 0.5))
+        eq(fresh.n, 1)
+        ok(ns.Learn.StepFactor(fresh, ns.Learn.StepFeatures(steps[1])) ~= 1)
+        H.contains(table.concat(ns.Tracker.Describe(), "\n"), "step-time model (1 steps): any stop x")
+        ns.Tracker.Reset()
+        eq(fresh, {})
+    end)
+
+    test("travel speed: starts at the typical run speed, moves slowly towards our own, within limits", function()
+        local L = load().Learn
+        local store = {}
+        eq(L.SpeedFactor(store), 1, "nothing learned")
+        -- one sample of a fast mount hardly moves it: the typical speed counts as twelve samples
+        L.AddSpeed(store, 2)
+        near(L.SpeedFactor(store), 2 ^ (1 / 13), 1e-9)
+        ok(L.SpeedFactor(store) < 1.06)
+        for _ = 1, 500 do L.AddSpeed(store, 1.6) end
+        near(L.SpeedFactor(store), 1.6 ^ (60 / 72), 1e-3, "sixty samples remembered, against a prior worth twelve")
+        eq(store.r.n, 60)
+        -- one wild sample counts as 2.5 times faster or slower at most
+        local a, b, c = {}, {}, {}
+        L.AddSpeed(a, 1000); L.AddSpeed(b, 2.5); L.AddSpeed(c, 0.001)
+        eq(a.r.m, b.r.m)
+        near(c.r.m, -b.r.m, 1e-12)
+        eq({ L.AddSpeed(store, 0), L.AddSpeed(store, -1), L.AddSpeed(store, 0 / 0), L.AddSpeed(store, "2"), L.AddSpeed(nil, 2) },
+            { false, false, false, false, false }, "bad numbers are refused")
+        -- a damaged saved value cannot push the speed past the limits
+        near(L.SpeedFactor({ r = { n = 1e9, m = 50 } }), 2.5 ^ (60 / 72), 1e-9)
+        eq(L.SpeedFactor({ r = { n = 5, m = 0 / 0 } }), 1)
+        near(L.PaceFactor({ c = { n = 20, m = 50 } }, "c"), 4 ^ (20 / 23), 1e-9, "the same for the other paces")
+        -- the planner's pace: only the speed changes, and it is not one of the per-task paces
+        local pace = L.Pace({ c = 30, i = 20, o = 15, x = 60, r = 7 }, { r = { n = 60, m = math.log(1.6) } })
+        near(pace.r, 7 * 1.6 ^ (60 / 72), 1e-9)
+        eq({ pace.c, pace.i, pace.o, pace.x }, { 30, 20, 15, 60 })
+        eq(L.AddPace(store, "r", 2), false, "the speed has its own limits: it is not fed through AddPace")
+    end)
+
+    test("tracker: ten seconds of steady travel are one speed sample; flights, fights, jumps and mounting up are not", function()
+        local ns = load()
+        ns.Geo.Init(ns.data.world)
+        local pace = {}
+        ns.Tracker.Start(pace, {}, {}, {})
+        local T = ns.Tracker
+        local t, x = 0, 10
+        -- one second on, `yards` further east or back west (1 map unit = 10 yards)
+        local dir = 1
+        local function hop(yards, extra)
+            if x > 80 then dir = -1 elseif x < 20 then dir = 1 end
+            t, x = t + 1, x + dir * yards / 10
+            local info = { now = t, level = 8, loc = ns.Geo.Loc(1, x, 50), mounted = false }
+            for k, v in pairs(extra or {}) do info[k] = v end
+            return T.OnMove(info)
+        end
+        local function run(seconds, yards, extra)
+            local got
+            for _ = 1, seconds do got = hop(yards, extra) or got end
+            return got
+        end
+        eq(run(10, 8), nil, "the first position only starts the stretch: nine hops so far")
+        near(hop(8), 8, 1e-6, "ten hops of 8 yards in ten seconds")
+        eq(pace.r.n, 1)
+        near(pace.r.m, math.log(8 / 7), 1e-6, "against the typical 7 yards per second")
+        -- standing still in the middle: the stretch starts again
+        pace.r = nil
+        run(6, 8); hop(0); eq(run(9, 8), nil)
+        eq(pace.r, nil)
+        near(hop(8), 8, 1e-6)
+        -- a flight: reported by the client, or not reported and simply too fast
+        pace.r = nil
+        eq(run(30, 8, { blocked = true }), nil, "on a flight path, in combat, dead, swimming")
+        eq(run(30, 30), nil, "30 yards per second is no mount")
+        eq(pace.r, nil)
+        -- a jump in position (hearthstone), another continent, no position, a long gap in time
+        -- (each case: 8 seconds of travel, the break, 9 more hops; a pause in between)
+        x = 20
+        hop(0); run(8, 8); x = x + 30; eq(run(9, 8), nil)
+        hop(0); run(8, 8)
+        t = t + 1
+        T.OnMove({ now = t, level = 8, loc = ns.Geo.Loc(3, 50, 50), mounted = false })
+        eq(run(10, 8), nil)
+        hop(0); run(8, 8); t = t + 1; T.OnMove({ now = t, level = 8 }); eq(run(10, 8), nil)
+        hop(0); run(8, 8); t = t + 60; eq(run(10, 8), nil)
+        eq(pace.r, nil)
+        -- mounting up in the middle: the two speeds are not mixed into one sample
+        hop(0); run(8, 8)
+        eq(run(10, 11, { mounted = true }), nil)
+        near(hop(11, { mounted = true }), 11, 1e-6)
+        near(pace.r.m, math.log(11 / 7), 1e-6)
+        -- what was learned reaches the planner: walking takes less time
+        for _ = 1, 700 do hop(11, { mounted = true }) end
+        local s = state()
+        local slow = ns.Zones.Context(s).travel
+        s.pace = pace
+        local fast = ns.Zones.Context(s).travel
+        local a, b = ns.Geo.Loc(1, 10, 50), ns.Geo.Loc(1, 90, 50)
+        near(fast:Seconds(a, b), slow:Seconds(a, b) / ns.Learn.SpeedFactor(pace), 1e-6)
+        ok(ns.Learn.SpeedFactor(pace) > 1.4 and ns.Learn.SpeedFactor(pace) < 11 / 7)
+        s.speed = 7
+        near(ns.Zones.Context(s).travel:Seconds(a, b), slow:Seconds(a, b), 1e-6, "a speed given outright wins")
+        local text = table.concat(T.Describe(8), "\n")
+        H.contains(text, "travel speed: 1")
+        H.contains(text, "yards per second (60 samples)")
+        T.Reset()
+        eq(pace, {})
+        H.contains(table.concat(T.Describe(), "\n"), "travel speed: the typical run speed (no samples yet)")
+    end)
+
+    test("an itinerary's later zones are planned with everything learned, and trips between zones use the travel factor", function()
+        local ns = load()
+        local s = state()
+        s.pace = { c = { n = 20, m = math.log(2) }, r = { n = 60, m = math.log(1.5) } }
+        s.drops = { ["300:200"] = { k = 40, d = 8 } }
+        s.stepModel = { v = ns.Learn.STEP_VERSION, n = 5, w = { 0, 0, 0, 0, math.log(1.5), 0, 0, 0, 0 } }
+        local ctx = ns.Zones.Context(s)
+        local plan = ns.Zones.PlanZone(1, ctx)
+        ok(#plan.steps > 2)
+        local after = ns.Zones.Project(s, ctx, plan, 2)
+        ok(after.pace == s.pace and after.drops == s.drops and after.stepModel == s.stepModel,
+            "the projected character has learned the same")
+        local ctx2 = ns.Zones.Context(after)
+        near(ctx2.pace.c, ctx.pace.c, 1e-9)
+        near(ctx2.pace.r, 7 * ns.Learn.SpeedFactor(s.pace), 1e-9)
+        eq(ctx2.dropBias, ctx.dropBias)
+        ok(ctx2.stepModel == s.stepModel)
+        -- the level-aware kill time (Model.KillAt) starts from the learned pace, as the task itself does
+        local m = ns.Model.Build(1, ctx)
+        local kill
+        for _, t in ipairs(m and m.tasks or {}) do if t.paceC then kill = t end end
+        ok(kill, "quest 1 has a kill task")
+        near(kill.paceC, ctx.pace.c, 1e-9)
+        near(kill.paceC, 30 * ns.Learn.PaceFactor(s.pace, "c"), 1e-9)
+        near((ns.Model.KillAt(kill, kill.lv)), kill.cycle, 1e-9)
     end)
 end)

@@ -858,6 +858,134 @@ H.suite("Engine and window (real data)", function()
         for _, m in ipairs(ns.UI.state.models) do ok(not (m.section and m.section:find("^Then:"))) end
     end)
 
+    test("the move-on banner follows the itinerary and says over which time", function()
+        local ns = start()
+        local view = ns.Engine.view
+        -- the engine hands the itinerary to the move-on rule: they never name different zones
+        local it = view.itinerary
+        ok(it and it.shown == view.zone, "the itinerary is made for the shown zone")
+        if it.segments[1].map == view.zone then
+            eq(view.moveOn.suggest, false, "the itinerary starts here: no banner")
+        else
+            eq(view.moveOn.map, it.segments[1].map)
+        end
+        local banner = ForeverLevelingFrame.banner
+        view.moveOn = { suggest = true, map = -1, name = "Elsewhere", gain = 0.25, horizon = 7200 }
+        ns.UI.Refresh()
+        ok(banner:IsShown())
+        eq(banner.label.text, "Elsewhere: 25% more XP over the next 2 hours")
+        view.moveOn = { suggest = true, map = -1, name = "Elsewhere", gain = 0.25 }
+        ns.UI.Refresh()
+        eq(banner.label.text, "Elsewhere: 25% more XP over the next hour", "without an itinerary: the one-hour rule")
+        view.moveOn = { suggest = true, map = -1, name = "Elsewhere", horizon = 7200 }
+        ns.UI.Refresh()
+        eq(banner.label.text, "Done here. Next: Elsewhere")
+        view.moveOn = { suggest = false }
+        ns.UI.Refresh()
+        ok(not banner:IsShown())
+    end)
+
+    test("planning shows its progress: a bar and what the planner is doing", function()
+        local ns = start()
+        local view, frame = ns.Engine.view, ForeverLevelingFrame
+        ok(not view.progress and not frame.progress:IsShown(), "nothing while idle")
+        local function result()
+            local parts = { table.concat(view.plan.order, " ") }
+            for _, z in ipairs(view.ranked) do parts[#parts + 1] = z.map .. "=" .. z.plan.score .. ":" .. table.concat(z.plan.order, " ") end
+            local it = view.itinerary
+            parts[#parts + 1] = it and (it.xp .. "/" .. #it.segments .. "/" .. tostring(it.here)) or "no itinerary"
+            return table.concat(parts, "\n")
+        end
+        -- time passes while the planner works, so the job spreads over many frames
+        M.set("debugprofilestop", function() M.clock = M.clock + 1; return M.clock end)
+        local notices = {}
+        ns.Engine.OnProgress(function(v)
+            notices[#notices + 1] = { at = GetTime(), fraction = v.progress.fraction }
+            eq(frame.status.text, v.progress.text .. "...", "the footer says what the planner is doing")
+            eq(frame.progress.fraction, v.progress.fraction, "the bar follows")
+        end)
+        local function replan(watch)
+            ns.Engine.Replan(true)
+            local frames, last, texts = 0, 0, {}
+            for _ = 1, 200000 do
+                if #M.timers > 0 then
+                    local fns = M.timers
+                    M.timers = {}
+                    for _, fn in ipairs(fns) do fn() end
+                end
+                local f = M.asyncFrame()
+                if not f and #M.timers == 0 then break end
+                if f then
+                    f.scripts.OnUpdate(f, 0.02)
+                    if view.busy then frames = frames + 1; watch(view.progress, last, texts) end
+                    last = view.progress and view.progress.fraction or last
+                end
+            end
+            return frames, last, texts
+        end
+        local bad
+        local frames, last, texts = replan(function(p, before, seen)
+            if not (p and p.fraction >= before and p.fraction >= 0 and p.fraction <= 1 and type(p.text) == "string" and p.text ~= "") then
+                bad = bad or ("progress " .. tostring(p and p.fraction) .. " after " .. before)
+            end
+            if p then seen[p.text] = true end
+            if not frame.progress:IsShown() then bad = bad or "the bar is hidden while planning" end
+        end)
+        ok(not bad, tostring(bad))
+        ok(frames > 20, "the job ran over many frames: " .. frames)
+        ok(last > 0.7, "the bar got most of the way: " .. last)
+        local phases = 0
+        for text in pairs(texts) do
+            if text:find("^Ranking zones: Map %-?%d+ %(%d+ of %d+%)$") or text:find("^Searching for a better route: round %d+ of %d+$")
+                or text == "Putting stops in their best order" or text == "Checking the shown route" or text == "Planning the next two hours" then
+                phases = phases + 1
+            else
+                ok(text == "Planning" or text == "Ranking zones", "an unexpected text: " .. text)
+            end
+        end
+        ok(phases >= 3, "several phases are named: " .. phases)
+        -- the window is told a few times per second at most, not on every step
+        ok(#notices >= 2 and #notices < frames, #notices .. " notices in " .. frames .. " frames")
+        for i = 2, #notices do
+            ok(notices[i].at - notices[i - 1].at >= ns.Engine.PROGRESS_EVERY - 1e-9, "notices are spaced out")
+            ok(notices[i].fraction >= notices[i - 1].fraction, "never backwards")
+        end
+        -- settled: cleared and hidden
+        ok(not view.busy and view.progress == nil, "cleared when planning has settled")
+        ok(not frame.progress:IsShown(), "the bar is hidden")
+        ok(not frame.status.text:find("...", 1, true), "the footer is back to normal: " .. frame.status.text)
+        -- the callback only listens: the same plans without it
+        local with = result()
+        ns.Engine.PROGRESS = false
+        local count = #notices
+        replan(function(p) if p then bad = "progress although switched off" end end)
+        ok(not bad, tostring(bad))
+        eq(#notices, count, "no notices")
+        eq(result(), with, "the same ranking, route and itinerary")
+        ns.Engine.PROGRESS = true
+        -- collapsed: the bar sits at the window's bottom edge, without text
+        view.busy, view.progress = true, { fraction = 0.5, text = "Ranking zones" }
+        ns.UI.Refresh()
+        local _, _, open = frame.progress:GetPoint(1)
+        ForeverLevelingDB.window.collapsed = true
+        ns.UI.Refresh()
+        local _, _, shut = frame.progress:GetPoint(1)
+        ok(frame.progress:IsShown() and shut < open, "collapsed: at the bottom edge")
+        eq(frame.progress.fraction, 0.5)
+        view.busy, view.progress = false, nil
+        ns.UI.Refresh()
+        ok(not frame.progress:IsShown())
+        -- a failed job clears it too
+        ForeverLevelingDB.window.collapsed = false
+        local rank = ns.Zones.Rank
+        ns.Zones.Rank = function() error("boom") end
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        ns.Zones.Rank = rank
+        eq(view.status, "error")
+        ok(view.progress == nil and not frame.progress:IsShown(), "cleared after an error")
+    end)
+
     test("collapse, hide and /zr, options menu", function()
         local ns = start()
         ForeverLevelingDB.window.collapsed = true
@@ -970,7 +1098,231 @@ H.suite("Engine and window (real data)", function()
         SlashCmdList.FOREVERLEVELING("learn")
         contains(output(), "time per kill:")
         contains(output(), "(2 samples)")
+        contains(output(), "plan accuracy: no finished steps timed yet")
+        -- the step log: accepting the quest of the first step writes a line
+        eq(ForeverLevelingCharDB.steps, {})
+        local id = tonumber(ns.Engine.view.plan.order[1]:match("^P:(%d+)$"))
+        ok(id, "the route starts by accepting a quest")
+        local count, info = C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo
+        C_QuestLog.GetNumQuestLogEntries = function() return count() + 1 end
+        C_QuestLog.GetInfo = function(i) return info(i) or { title = "Accepted", questID = id, level = 5 } end
+        M.clock = M.clock + 30000
+        M.fire("QUEST_ACCEPTED", id)
+        ok(M.settle())
+        eq(#ForeverLevelingCharDB.steps, 1)
+        local line = ForeverLevelingCharDB.steps[1]
+        eq({ line.k, line.lv, line.g }, { "accept", 12, 1 })
+        ok(line.a >= 66 and line.a < 70 and line.p > 0, "66 seconds since it became the first step (36 of kobolds, 30 more), next to the planned time")
+        M.printed = {}
+        SlashCmdList.FOREVERLEVELING("learn")
+        contains(output(), "plan accuracy: 1 steps took")
         SlashCmdList.FOREVERLEVELING("learn reset")
         eq(ForeverLevelingCharDB.pace, {})
+        eq(ForeverLevelingCharDB.steps, {})
+    end)
+
+    test("learning: the travel speed is measured from the player's position, on the ground and out of combat only", function()
+        local ns = start()
+        local x = 0.42
+        C_Map.GetPlayerMapPosition = function() return { x = x, y = 0.65 } end
+        local here = ns.Geo.Loc(1429, 42, 65)
+        local step = 9 / ns.Geo.Dist(here, ns.Geo.Loc(1429, 43, 65)) / 100 -- 9 yards, in map units
+        local function travel(seconds)
+            local got
+            for _ = 1, seconds do
+                M.clock = M.clock + 1000
+                x = x + step
+                got = ns.Engine.TrackMove() or got
+            end
+            return got
+        end
+        eq(ns.Game.GetMovement(), { blocked = false }, "a client without these checks: nothing blocks, mounted unknown")
+        near(travel(11), 9, 0.01, "eleven positions a second apart, 9 yards each")
+        eq(ForeverLevelingCharDB.pace.r.n, 1)
+        -- on a flight path, in combat, dead, swimming: nothing is learned
+        for _, name in ipairs({ "UnitOnTaxi", "UnitAffectingCombat", "UnitIsDeadOrGhost", "IsSwimming", "IsFlying", "IsFalling", "UnitInVehicle" }) do
+            M.set(name, function() return true end)
+            eq(ns.Game.GetMovement().blocked, true, name)
+            eq(travel(25), nil, name)
+            M.set(name, function() return false end)
+        end
+        M.set("InCombatLockdown", function() return true end)
+        eq(travel(25), nil, "in combat")
+        M.set("InCombatLockdown", function() return false end)
+        eq(ForeverLevelingCharDB.pace.r.n, 1)
+        -- mounting up starts a new stretch
+        M.set("IsMounted", function() return false end)
+        travel(6)
+        M.set("IsMounted", function() return true end)
+        eq(ns.Game.GetMovement().mounted, true)
+        eq(travel(10), nil)
+        near(travel(1), 9, 0.01)
+        -- the frame's timer asks once a second
+        local frame
+        for _, f in ipairs(M.frames) do
+            if f.events and f.events.QUEST_LOG_UPDATE and f.scripts.OnUpdate then frame = f end
+        end
+        ok(frame, "the engine's listener")
+        local calls, track = 0, ns.Engine.TrackMove
+        ns.Engine.TrackMove = function() calls = calls + 1 end
+        for _ = 1, 25 do frame.scripts.OnUpdate(frame, 0.1) end
+        eq(calls, 2)
+        ns.Engine.TrackMove = track
+        M.printed = {}
+        SlashCmdList.FOREVERLEVELING("learn")
+        contains(output(), "travel speed: 10")
+        contains(output(), "yards per second (2 samples)")
+        SlashCmdList.FOREVERLEVELING("learn reset")
+        eq(ForeverLevelingCharDB.pace, {})
+        contains(output(), "forgot the learned pace, travel speed, drop rates, step log and step-time model")
+    end)
+
+    -- The way to the current step: a step in Westfall, the player in Goldshire, flight points
+    -- known in Stormwind (2) and at Sentinel Hill (4).
+    local function wayfinding()
+        local ns = start()
+        local names = { [1429] = "Elwynn Forest", [1436] = "Westfall", [1453] = "Stormwind City" }
+        C_Map.GetMapInfo = function(id) return { name = names[id], parentMapID = 0 } end
+        local map, x, y = 1429, 0.42, 0.65
+        C_Map.GetBestMapForUnit = function() return map end
+        C_Map.GetPlayerMapPosition = function() return { x = x, y = y } end
+        local shown = {}
+        TomTom.AddWaypoint = function(_, m, wx, wy, opts)
+            shown[#shown + 1] = { map = m, x = wx, y = wy, title = opts.title }
+            return {}
+        end
+        local travel = ns.Travel.New(ns.Data.World(), { speed = 7, side = "a", knownNodes = { [2] = true, [4] = true } })
+        local function current()
+            for _, r in ipairs(ns.UI.rows) do
+                if r:IsShown() and r.model and r.model.current and r.model.step then return r end
+            end
+        end
+        local function stand(m, px, py) map, x, y = m, px, py end
+        return ns, travel, shown, current, stand
+    end
+
+    test("a current step that needs a flight: the waypoint goes to the flight master, the row and the tooltip say where to fly", function()
+        local ns, travel, shown, current, stand = wayfinding()
+        local step = { kind = "turnin", action = "turnin", loc = ns.Geo.Loc(1436, 56, 52), quests = { { id = 1, name = "Test" } }, travel = 0, seconds = 8 }
+        ns.Guide.Follow(step, "Turn in: Test", travel)
+        local trip = ns.Guide.Trip()
+        eq(trip.zone, "Westfall")
+        eq({ trip.first.kind, trip.first.from.name, trip.first.to.name, trip.first.from.zone }, { "fly", "Stormwind", "Sentinel Hill", "Stormwind City" })
+        near(trip.seconds, (travel:Seconds(ns.Geo.Loc(1429, 42, 65), step.loc)), 1e-6, "the same time the planner counts")
+        -- the waypoint: the flight master in Stormwind, with both ends in its title
+        local node = ns.Data.World().travel.nodes[2]
+        local at = shown[#shown]
+        eq({ at.map, at.title }, { node[4], "Flight master: Stormwind, fly to Sentinel Hill" })
+        near(at.x, node[5] / 100, 1e-9)
+        near(at.y, node[6] / 100, 1e-9)
+        -- the window: a line of its own on the current row
+        ns.UI.Refresh()
+        local row = current()
+        local line = row.model.detail:match("^[^\n]*")
+        contains(line, "In Westfall")
+        contains(line, "fly Stormwind to Sentinel Hill")
+        contains(line, ns.Format.Duration(trip.seconds))
+        eq(row.model.trip, ns.Format.TripText(trip))
+        contains(row.detail.text, "fly Stormwind to Sentinel Hill")
+        local base = select(2, ns.Format.StepDetail(row.model.step))
+        ok(row.model.lines > base, "the row is taller by the line")
+        local tip = {}
+        for _, l in ipairs(row.model.tip()) do tip[#tip + 1] = l[1] .. (l.right and (" = " .. l.right) or "") end
+        tip = table.concat(tip, "\n")
+        contains(tip, "From where you are = " .. ns.Format.Duration(trip.seconds))
+        contains(tip, "Walk to the flight master in Stormwind (Stormwind City) = ")
+        contains(tip, "Fly Stormwind to Sentinel Hill = ")
+        contains(tip, "Walk to the step = ")
+        -- walking towards the flight master changes the time, not the waypoint
+        local n = #shown
+        stand(1429, 0.40, 0.60)
+        ns.Guide.Tick(); ns.Guide.Tick(); ns.Guide.Tick()
+        eq(#shown, n, "the same target: the waypoint is not set again")
+        ok(ns.Guide.Trip().seconds < trip.seconds)
+        -- in the air nothing is worked out
+        M.set("UnitOnTaxi", function() return true end)
+        stand(1436, 0.50, 0.40)
+        for _ = 1, 5 do ns.Guide.Tick() end
+        eq(#shown, n)
+        eq(ns.Guide.Trip().first.kind, "fly")
+        M.set("UnitOnTaxi", function() return false end)
+        -- landed at Sentinel Hill: the way is a walk now. One look is not enough to move the waypoint...
+        stand(1436, 0.566, 0.527)
+        ns.Guide.Tick()
+        eq(#shown, n, "a different way has to come out twice in a row")
+        ns.Guide.Tick()
+        eq(#shown, n + 1)
+        at = shown[#shown]
+        eq({ at.map, at.title }, { 1436, "Turn in: Test" })
+        near(at.x, 0.56, 1e-9)
+        eq(ns.Format.TripText(ns.Guide.Trip()), nil, "in the step's zone, on foot: nothing to say")
+        ns.UI.Tick()
+        row = current()
+        eq(row.model.trip, nil)
+        eq(row.model.lines, base, "the line is gone and the row is its usual height")
+        ok(not row.model.detail:find("In Westfall", 1, true))
+        ns.Guide.Tick(); ns.Guide.Tick()
+        eq(#shown, n + 1)
+        -- a click in the window points the arrow by hand: it stays there until the next plan
+        ns.Guide.Show({ loc = ns.Geo.Loc(1429, 30, 30) }, "Accept: Elsewhere")
+        eq(shown[#shown].title, "Accept: Elsewhere")
+        stand(1429, 0.42, 0.65)
+        ns.Guide.Tick(); ns.Guide.Tick(); ns.Guide.Tick()
+        eq(shown[#shown].title, "Accept: Elsewhere")
+        eq(ns.Guide.Trip().first.kind, "fly", "the way is still followed for the window")
+        ns.Guide.Follow(step, "Turn in: Test", travel)
+        eq(shown[#shown].title, "Flight master: Stormwind, fly to Sentinel Hill")
+        -- flight points the character does not know are not suggested
+        ns.Guide.Follow(step, "Turn in: Test", ns.Travel.New(ns.Data.World(), { speed = 7, side = "a", knownNodes = { [2] = true } }))
+        ns.Guide.Tick(); ns.Guide.Tick()
+        eq(shown[#shown].title, "Turn in: Test")
+        eq(ns.Format.TripText(ns.Guide.Trip()), "In Westfall")
+        ns.Guide.Follow(nil)
+        eq({ ns.Guide.Trip(), ns.Guide.mode }, { nil, "none" })
+    end)
+
+    test("a current step in the zone we are in, on foot: no extra text; later steps name their zone where it changes", function()
+        local ns, travel, shown, current = wayfinding()
+        local view = ns.Engine.view
+        local step = view.plan.steps[1]
+        eq(step.loc.map, 1429)
+        ns.Guide.Follow(step, ns.Format.StepTitle(step), travel)
+        local trip = ns.Guide.Trip()
+        eq({ trip.zone, #trip.rides, trip.target }, { nil, 0 })
+        eq(ns.Format.TripText(trip), nil)
+        eq(#shown, 0, "the waypoint was on the step already and is not set again")
+        ns.UI.Refresh()
+        local row = current()
+        local detail, lines = ns.Format.StepDetail(row.model.step)
+        eq({ row.model.detail, row.model.lines, row.model.trip }, { detail, lines })
+        ok(not row.detail.text:find("In ", 1, true))
+        for _, l in ipairs(row.model.tip()) do ok(l[1] ~= "From where you are") end
+        -- the engine's own plan follows the same rule (its travel object knows no flight points here)
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        eq(ns.Format.TripText(ns.Guide.Trip()), nil)
+        eq(current().model.trip, nil)
+        -- later steps: a zone is named on the first step in it, and again on the way back
+        local plan = view.plan
+        ok(#plan.steps >= 4)
+        local away
+        for i = 2, #plan.steps - 1 do
+            local a, b = plan.steps[i].loc, plan.steps[i + 1].loc
+            if a.map == 1429 and b.map == 1429 and (math.abs(a.mx - b.mx) > 1 or math.abs(a.my - b.my) > 1) and not away then away = i end
+        end
+        ok(away, "a step with another stop after it")
+        plan.steps[away].loc = ns.Geo.Loc(1436, 50, 50)
+        ns.UI.Refresh()
+        local hints = 0
+        for _, r in ipairs(ns.UI.rows) do
+            local m = r:IsShown() and r.model
+            if m and m.step and not m.current then
+                local there = m.detail:find("In Westfall", 1, true)
+                local back = m.detail:find("In Elwynn Forest", 1, true)
+                if m.step.first == away then ok(there, "the step in Westfall says so") else ok(not there) end
+                if there or back then hints = hints + 1 end
+            end
+        end
+        eq(hints, 2, "into Westfall and back: the steps in between say nothing")
     end)
 end)

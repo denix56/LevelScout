@@ -20,7 +20,7 @@ was written. These are the changes that came out of it.
 | (not in the design) | The shortest order is not always the best: batching turn-ins saves walking but pays out later | After routing, runs of up to three consecutive stops are moved together to shorten the route (this is what lets a work-and-turn-in pair move to where the giver is passed anyway). Each such move is kept unless it would cost more than 5% of the route's peak XP per hour: working a camp while you are there beats coming back for it |
 | A zone's plan holds the zone's quests | A quest can send you into the next zone, where another quest starts in the very camp you are clearing (a letter on a table); it belongs to that other zone, so it was never considered | Quests that start within 80 yards of a stop the plan makes in another zone are added as candidates. The usual value check decides whether they stay |
 | Stability threshold | Not specified | The shown order is rebuilt as it was (minus finished steps). A fresh plan replaces it only when it scores 5% better |
-| Move-on with hysteresis | Not specified | Both choices are valued over the same hour: leaving now (an hour of the other zone, trip included) against staying (what is left here, then the other zone for the rest of the hour). Suggested when leaving is worth 20% more; the suggestion stays until that falls under 5%. A short remainder never triggers it by itself |
+| Move-on with hysteresis | Not specified | Both choices are valued over the same hour: leaving now (an hour of the other zone, trip included) against staying (what is left here, then the other zone for the rest of the hour). Suggested when leaving is worth 20% more; the suggestion stays until that falls under 5%. A short remainder never triggers it by itself. Since stage 3 this rule is the fallback: with an itinerary the banner follows it (see "Itinerary") |
 
 **Speed, measured** on the real data in standalone Lua 5.1 (`tests/sim.lua`): planning all
 shortlisted zones takes 30-190 ms of CPU in total, and the longest stretch without a yield point
@@ -34,7 +34,7 @@ leveling guide or against play.
 
 ## Search (stage 1 of the better-planner work)
 
-A fresh plan is built in four steps. A kept plan (the order on screen, minus finished steps) skips 2 to 4.
+A fresh plan is built in five steps. A kept plan (the order on screen, minus finished steps) skips 2, 4 and 5.
 
 1. **Build**: quests are added one at a time, best XP per added second first, each stop at its cheapest place.
 2. **Search** (`Planner.SEARCH_ITERATIONS`, 120 rounds): each round takes 2 to 8 quests out of the route and puts them back.
@@ -47,6 +47,8 @@ A fresh plan is built in four steps. A kept plan (the order on screen, minus fin
 3. **Drop and tidy**, as before: slow quests are dropped, accepts are batched, runs of up to three stops are moved.
 4. **Exact windows** (`Planner.EXACT_WINDOW`, 8 stops): each stretch of 8 stops in a row is put in its best possible order, found by trying every valid order through a table of "stops visited, last stop" states. Two orders are produced (quickest through the stretch; best rate soonest, then quickest finish) and the one that makes the route worth most is kept. The window slides on by 4 stops.
 
+5. **Searched against not searched**: the search maximises "worth" before step 3, and step 3 can undo part of that. So the route as it was before the search goes through steps 3 and 4 as well, and the plan with the higher score (XP per hour leaving at the best moment) is returned. A searched plan is therefore never worse than the same planner without the search. This costs one more tidy-up per zone.
+
 Not searched: dungeon plans (one run with its lead-up). No beam search was built: the sliding window covers routes of any length.
 
 The search uses its own random numbers, seeded from the zone, the level and the number of quests, so the same situation always gives the same plan. Before this work the planner did not have that property: quests were walked in memory order, and plans for identical input differed by up to 9%. Quests are now always walked by id.
@@ -58,12 +60,13 @@ Eight imagined characters (levels 7 to 42, both sides), every shortlisted zone p
 | Settings | Mean zone | Worst zone | Best-ranked zone | CPU per character |
 |---|---|---|---|---|
 | Before (no search) | 0% | 0% | 0% | about 0.25 s |
-| Search, 120 rounds, exact windows | +8% | -2% | +11% | about 0.8 s |
-| Search, 300 rounds | +9% | -2% | +12% | about 2 s |
-| Search, 1500 rounds (reference) | +11% | -2% | +16% | about 8 s |
+| Search, 120 rounds, no exact windows | +6.7% | 0.0% | +9.1% | about 1.2 s |
+| Search, 120 rounds, exact windows | +7.4% | 0.0% | +9.6% | about 1.2 s |
 
 - Part of the gain is a better order with the same quests, and part is leaving out more slow quests, which shortens the route.
-- One zone in the set ends about 2% lower than before: the steps after the search (dropping, tidying) are not re-checked against the old route.
+- No zone ends lower than before. Until step 5 was added, one zone ended about 2% lower (the two search rows read +6.6% / -2.3% / +9.1% and +7.3% / -1.8% / +9.4%).
+- With exact windows the comparison in step 5 is against the unsearched route with exact windows, not against the "before" row, so "never below before" is measured there, not guaranteed. Without exact windows it is guaranteed.
+- The 300-round and 1500-round rows of the earlier table (+9% and +11% mean) were measured before stage 2 and have not been run again.
 - CPU times were measured on a busy machine and vary by a factor of two between runs.
 
 Run it with `.tools/bin/lua5.1 tests/bench.lua` (`VERBOSE=1` for a line per zone, `ROUNDS="40 300"` to compare search lengths, `REF=1500` for a reference run). To run only some tests: `./run_tests.sh "planner search"`.
@@ -86,22 +89,43 @@ Limits: XP from exploring and from kills on the way is not counted, so level-ups
 
 - **What is tried**: every order of up to three of the five best-ranked zones and dungeons. A zone's route may be left at its best moment, at the first turn-in after each quarter of an hour, or at its end. A stay is at least 10 minutes. The trip to the next zone (2 minutes to switch plus travel from the stop where you leave) is on the clock.
 - **What wins**: the itinerary that earns the most XP inside the two hours. A camp being worked when time runs out counts for the share done.
-- **The second zone, as you will find it**: the winner's second zone is planned again from where the first is left, at the level reached by then, with the first zone's turned-in quests done. The itinerary is kept only if it still beats the best single zone.
+- **Later zones, as you will find them**: the winner's second zone is planned again from where the first is left, at the level reached by then, with the first zone's turned-in quests done. Its moment to leave is then chosen, and the third zone (when there is one) is planned again the same way from where the second is left. A zone with nothing left to do by then is dropped with what follows it. The itinerary is kept only if it still beats the best single zone.
+- **Quests carried between zones**: when a zone is left, the quests accepted there and not yet turned in stay in the (imagined) quest log, as the game would show them: complete when all their work is behind you, otherwise with the objectives done so far ticked off (`project` in `core/Zones.lua`). The next zone's plan then
+  - turns in or finishes a carried quest when that happens on its map (the existing rule for quests in the log from elsewhere);
+  - considers the turn-in of a carried, finished quest wherever it is, a city on the way included (`ctx.carried`, new). The usual value check decides: a turn-in that costs too much travel is left out as slow.
+  - XP from such a turn-in counts in the zone where it is turned in (`segments[n].carried`, `carriedXP`; listed in the tooltip).
+  - A quest accepted and never turned in inside the two hours earns nothing; the time spent on it is on the clock of the zone where it was spent, so it counts against that moment to leave.
 - **Stability**: the shown order of zones is kept unless another earns 5% more.
-- **In the window**: on the Zones tab, a "Next 2 hours" row (zones with their times, XP per hour over the two hours, the gain against one zone), shown when it says more than "stay here". On the Route tab, a heading "Then: zone (about N min there)" after the step where the itinerary leaves; what follows is dimmed.
+- **Move-on banner**: with an itinerary for the shown zone, `Zones.MoveOn` follows it. The banner names the itinerary's first zone when that is not the shown zone. The gain is the itinerary's XP against the best itinerary that starts by staying in the shown zone (`itinerary.here`, worked out the same way, later zones planned again), over the two hours. Thresholds are unchanged: shown from 20%, kept until under 5%. If starting in the shown zone turns out at least as good, that becomes the itinerary and there is no banner. The one-hour rule (see the design review table) is used only when there is no itinerary for the shown zone, or nothing is left in the shown zone.
+- **In the window**: on the Zones tab, a "Next 2 hours" row (zones with their times, XP per hour over the two hours, the gain against one zone; the tooltip lists each zone, quests brought along, and what starting in the shown zone would earn), shown when it says more than "stay here". On the Route tab, a heading "Then: zone (about N min there)" after the step where the itinerary leaves; what follows is dimmed. The banner reads "zone: N% more XP over the next 2 hours".
 
-Measured on six imagined characters (all flight paths known): four get a two-zone itinerary worth 7%, 15%, 19% and 21% more XP over two hours than their best single zone; two stay in one zone. No character got three zones. Finding it takes 1 to 300 ms of CPU, most of it planning the second zone again.
+Measured on six imagined characters (all flight paths known, `tests/sim.lua`), XP over two hours against the best single zone:
+
+| Character | Itinerary | XP | Best single zone | Gain |
+|---|---|---|---|---|
+| 22 paladin, Lakeshire | Redridge 58 min, Duskwood 57 min | 43,542 | 40,672 | +7.1% |
+| 35 hunter, Southshore | Hillsbrad 59 min, Desolace 46 min | 59,456 | 49,884 | +19.2% |
+| 12 shaman, Crossroads | one zone (map 1421) | 24,261 | 24,261 | 0% |
+| 42 warrior, Gadgetzan | Stranglethorn 56 min, Badlands 40 min | 70,130 | 61,217 | +14.6% |
+| 31 rogue, Darkshire | one dungeon (id 2959) | 53,724 | 53,724 | 0% |
+| 15 mage, Sentinel Hill | dungeon (id 3065) 42 min, Loch Modan 66 min | 27,943 | 23,307 | +19.9% |
+
+- No character gets three zones in two hours, and no carried quest is turned in inside the two hours: carried turn-ins are planned (the hunter's second zone has two, in Stormwind and Ironforge) but land after the horizon. So carrying quests changes none of these six numbers.
+- With a three- or four-hour horizon (tests only) three zones appear, and carried turn-ins count: the hunter over three hours turns in 4 carried quests for 9,300 XP in the second zone.
+- Finding the itinerary takes 2 to 330 ms of CPU here, nearly all of it planning the second zone again. A third zone, and a banner comparison when the itinerary does not start in the shown zone, each add about as much again.
 
 Limits:
-- Quests are not moved between zones, and turn-ins are not combined across zones (a city both routes pass through is visited by each).
-- The first zone and a third zone are valued from plans made for today's level and position; only the second is planned again.
-- Quests accepted in a zone but not turned in before leaving are not counted against the itinerary.
-- The move-on banner still uses its own one-hour rule (leave now for the best other zone at 20% more), so it can name a different zone than the itinerary.
+- The choice of zones, order and first moment to leave is made from plans for today's level and position. Only the winner (and the "start here" alternative for the banner) is planned again, so a carried turn-in cannot make a different order win.
+- A quest that starts in one zone and ends in the next is still planned by the first zone alone. When that zone left it out as slow (the usual fate of a delivery to another zone), the itinerary does not put it back: the route on screen would not show its accept step.
+- A carried quest with work left is finished only where that work is on the next zone's map.
+- Between re-rankings (45 s) the banner uses the kept itinerary.
+- None of this has been tried in the game.
 
 ## Not built (by decision or deferred)
 
-- **Learning the detour factor** and other travel times: not built. Own pace and drop rates are
-  learned (see "Learning from play").
+- **Learning travel times per zone or per flight**: not built. Own pace, travel speed, drop rates
+  and a correction of step times (with one factor for all travel) are learned (see "Learning from
+  play").
 - **Party handling**: built as a simple model, re-planned whenever the group's size changes.
   - XP from kills is shared by the classic rule (half each for two; a bonus from three members).
   - Time per kill is the solo time x (0.3 + 0.7 / members): an assumption, not a measurement.
@@ -123,16 +147,24 @@ Limits:
 - **Hearthstone** as a free return trip.
 - **Death risk**: only the cutoff exists (mobs 4+ levels above wait for later).
 - **Town trips** (vendor, repair, trainer).
-- **Mount speed**: travel uses ForeverDB's observed run speed for the level band.
+- **Mount speed** as a figure of its own: travel starts from ForeverDB's observed run speed for the
+  level band and moves towards the speed this character really travels at, mounted or not (see
+  "Learning from play", travel speed). There is still one speed for all walking: the planner does
+  not know where you can ride.
 - **Weapon upgrade bonus.**
 - Wowhead's NPC and object zones, spawn points and levels are scraped but not merged.
 
 ## Learning from play (`core/Learn.lua`, `Tracker.lua`)
 
-The planner starts from database figures and moves them towards what this player sees. Two small
-online estimators, updated one sample at a time; no samples are stored. Solo play only: in a group
-kills are quicker and drops are shared out. `/fl learn` shows what has been learned; `/fl learn reset`
-forgets it.
+The planner starts from database figures and moves them towards what this player sees. Small
+online estimators, updated one sample at a time. Pace and drop rates count solo play only: in a
+group kills are quicker and drops are shared out. Travel speed and step times are learned in a
+group too. `/fl learn` shows what has been learned; `/fl learn reset` forgets all of it.
+
+A plan takes several frames to make, and learning goes on in between. The Engine hands the
+planner a copy of what was learned when the plan started (`gather`), so every part of one plan
+(each zone, the kept order, the zones of the itinerary planned again from a projected state) uses
+the same figures. `Zones.Project` copies the learned tables into the projected state as they are.
 
 **Pace** (per character, `ForeverLevelingCharDB.pace`): seconds per kill, per collected item and per
 object, as a ratio to ForeverDB's median for the level band (`Cost.Pace`).
@@ -144,7 +176,44 @@ object, as a ratio to ForeverDB's median for the level band (`Cost.Pace`).
   (`PACE_PRIOR`); after 20 samples (`PACE_MEMORY`) older ones fade. A sample counts as at most 4
   times faster or slower than typical.
 - Because it is a ratio, it carries over to the next level band.
-- Events, "other" objectives and run speed are not learned.
+- Events and "other" objectives are not learned.
+- The level-aware kill time (`Model.KillAt`, for stops reached after a level-up) starts from the
+  same learned pace as the task itself (`task.paceC`).
+- A saved value outside the sample limits (a damaged file) is held to them when it is used.
+
+**Travel speed** (per character, in the same table: `ForeverLevelingCharDB.pace.r`): yards per
+second while travelling, as a ratio to ForeverDB's run speed for the level band (`Cost.Pace`'s
+`r`, 7 in most bands). It replaces that run speed in `Zones.Context` (`pace.r`, which
+`Travel.New` gets as its speed), so it changes every walk in every plan; flights, boats and the
+detour factor are untouched.
+
+- The Engine looks at the player's position once a second (`Engine.TrackMove`, from the frame
+  timer that also watches the buffs) and passes it to `Tracker.OnMove` with what
+  `Game.GetMovement` says: blocked (on a flight path, in combat, dead or a ghost, swimming,
+  flying, falling, in a vehicle) and mounted.
+- Two positions in a row are one hop. A hop counts as travel when it is at most 3 seconds long
+  and makes between 4 and 20 yards per second (`MOVE_MIN`, `MOVE_MAX`): slower is standing,
+  walking pace or being stuck; faster is not on the ground (the fastest mount makes 14, a flight
+  path about 30, a teleport far more).
+- Ten seconds of such hops in a row (`MOVE_STRETCH`) are one sample: the yards covered, hop by
+  hop, over the seconds. Anything else ends the stretch and nothing is taken from it: a blocked
+  moment, a hop that is not travel, no position (an instance), another continent, mounting or
+  dismounting (so the two speeds are never mixed in one sample).
+- The estimate is the running mean of log(own / typical), as for pace, with limits of its own:
+  the typical speed counts as 12 samples (`SPEED_PRIOR`: two minutes of travel), the last 60
+  count most (`SPEED_MEMORY`: ten minutes), and a sample counts as at most 2.5 times faster or
+  slower than typical (`SPEED_MAX_RATIO`). One sample moves the planned speed by under 6%.
+- What it measures is the speed while really moving, averaged over time: a character who rides
+  between camps and walks inside them ends up in between. Stops on the way (a fight, a herb) are
+  not travel and are left to the step-time model's travel factor.
+- Checks the client does not have count as "not blocked" (`Game.GetMovement`); a flight is then
+  still left out by its speed. The path is measured in the planner's own yards (map position
+  through `Geo`), the same yards its distances are in.
+- Not verified in the game: that `UnitOnTaxi`, `IsMounted`, `IsSwimming`, `IsFlying`,
+  `IsFalling`, `UnitIsDeadOrGhost`, `UnitAffectingCombat` and `UnitInVehicle` exist on this
+  client; how a boat or zeppelin deck moves the map position (a slow stretch of one could be
+  taken as travel; the limits and the slow average bound what it can do); how the position
+  behaves at a map border.
 
 **Drop rates** (per account, `ForeverLevelingDB.drops`): kills and drops per item and mob.
 
@@ -157,6 +226,87 @@ object, as a ratio to ForeverDB's median for the level band (`Cost.Pace`).
   a hidden kill loses the try and its result together.
 - Only drops from mobs are learned, not from objects.
 
+- **One correction per data source.** Before an item's own counts are used, its database rate is
+  multiplied by (drops seen + 10) / (drops promised + 10) for its source (ForeverDB, CMaNGOS,
+  Wowhead, QuestieDB correction), over all items and mobs of that source we have kills for; within
+  1/2 to 2. "Promised" is kills x database rate. An item's own counts are left out of its own
+  source correction, so they are not used twice. This is what reaches items never farmed before.
+
+**Step log** (per character, `ForeverLevelingCharDB.steps`): planned against real time, per
+finished step. It measures how far off the plans are, and the step-time model below is fitted on
+each line as it is written.
+
+- Timing starts when a step becomes the first step of the shown plan and ends at the first plan
+  in which it is no longer first. The planned time is the one from the plan that first showed it
+  (travel plus the step).
+- A line is written only if the step is finished: an accept when the quest is in the log, a
+  turn-in when the quest is completed, work when every objective it was for is finished. A step
+  that left the top for another reason (new route, skipped quest, zone change) is dropped, as is
+  one that took over two hours, and the one being timed when planning pauses (inside an instance,
+  position unknown: `Tracker.Interrupt`).
+- A line: `k` kind, `w` action, `p` planned seconds, `pt` its travel part, `a` seconds taken,
+  `lv` level, `g` group size, `e` elite step, `n` planned kills, `d` mob level minus own level
+  (when the step started). The newest 300 are kept.
+- `/fl learn` shows the median of taken / planned, overall and by kind of step.
+- Both ends are read when a plan is published, up to about 3 seconds after the fact. Time spent
+  on something other than the first step counts towards it. Once pace and travel speed are
+  learned, the planned times already include them, so the log then shows what is left over.
+- "The first step of the shown plan" is `plan.order[1]` / `plan.steps[1]` of the plan the Engine
+  publishes, whichever way it was made (searched, kept order, the plain route that beat the
+  searched one).
+
+**Step-time model** (per character, `ForeverLevelingCharDB.stepModel`): a correction of planned
+times by kind of step, used by the search.
+
+- A step is travel, then what is done at the stop. The model predicts
+  log(seconds taken / seconds planned) as a weighted sum of nine features (`Learn.StepFeatures`):
+  travel's share of the planned time, and, each weighted by the stop's share: the stop itself;
+  kill, collect or use work; elite; log of the group size; mob level minus own level (within 4
+  either way); log10 of the planned kills. Elite, group, level and kills describe work only.
+- So the model is three kinds of factor, each within 1/2 to 2:
+  - `Learn.TravelFactor`: one factor for all travel (what `Travel.DETOUR` would be if fitted);
+  - `Learn.TalkFactor`: one for accepting and turning in (`INTERACT_SECONDS`);
+  - `Learn.WorkFactor`: one per kind of work (what `ELITE_KILL_FACTOR`, the group speed-up and
+    the level-difference scaling would be if fitted).
+- Fitted by recursive least squares (`Learn.AddStep`), one finished step at a time:
+  - weights start at 0 (no correction) with a prior variance of 0.05 each, so the first steps move
+    them only a little;
+  - older steps fade by 1% with each new one (about 100 remembered);
+  - a single step counts as at most 3 times off, and as taking at most 4 times the planned time;
+  - what is known about a weight fades only down to a floor (variance 0.2, `STEP_DOUBT`), so a
+    feature that goes unseen for a long time (no elites for ten levels) moves by at most about a
+    fifth of the error on the first step when it returns. The floor only makes the model
+    surer of the weights it has; it does not pull them back towards "no correction".
+- **Used inside the search** (`core/Planner.lua`, `newRoute`): travel between stops (`R:tt`) is
+  multiplied by the travel factor, accepting and turning in by the talk factor, and the work at a
+  stop (`taskTotals`) by its work factor. Every time the search looks at comes from those, so the
+  corrected times decide the order of stops, which quests are dropped as slow, the route's XP per
+  hour and the zone ranking. A model that has seen no step is not used. In an itinerary, the
+  trip from one zone to the next is multiplied by the travel factor as well (`Zones.Itinerary`).
+- A stop shared by several quests counts as its most telling kind of work (killing, else
+  collecting, else using), whichever quest was put on it first; the step log records the same
+  kind (`workAs`).
+- The step log and the model are fitted against the uncorrected planned time (`rawTravel`,
+  `rawSeconds` on the step), so the model does not chase its own correction.
+- `/fl learn` prints the model as factors: "elite x1.40" means the work at an elite stop takes
+  1.4 times the planned time, other things equal. They are the fitted weights as they are; the
+  planner holds each combined factor within 1/2 to 2.
+- Limits:
+  - For a step that is part travel and part work, the planner adds the two corrected parts; the
+    model was fitted on the product form. The two agree when the step is all travel or all work,
+    and differ by a few percent in between unless the travel and work factors are far apart.
+  - Not corrected: the zone-switch overhead (`Zones`), and the choice between drop sources of an
+    item (`Model`).
+  - Travel is corrected twice over by design: the learned speed goes into the planned travel
+    time, and the travel factor is fitted on what is left (detours, stops on the way). A step
+    logged before the speed changed was planned with the old speed; such lines fade out of the
+    model like any other (about 100 steps).
+  - Features that occur together (elite and group size) cannot be told apart from few steps; the
+    prior splits the effect between them. The prediction is still right for steps like those seen.
+  - With a correction in force the search can settle on a different order than without, as with
+    any change of its inputs; `Zones.PreferFresh` still keeps the shown order unless a new one is
+    5% better.
+
 Limits and unknowns:
 
 - **Not verified in the game.** Whether `PARTY_KILL` fires for solo kills on this client and
@@ -167,6 +317,8 @@ Limits and unknowns:
   under 240 seconds).
 - `Cost.KillsForItems` still plans for the 70th percentile of the learned rate; the uncertainty of
   the learned rate itself is not added.
+- The sums behind the per-source correction are taken in a fixed order (`Learn.SourceBias` sorts
+  its keys), so the same counts always give the same plan.
 
 ## XP bonuses
 
@@ -250,17 +402,17 @@ Zones tab). This reverses the original design, which left dungeons out.
 
 | Path | Contents |
 |---|---|
-| `ForeverLeveling/core/Geo.lua` | Map points to world yards, distance, spawn clustering |
+| `ForeverLeveling/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
 | `ForeverLeveling/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
-| `ForeverLeveling/core/Learn.lua` | Online estimates of own pace and drop rates |
-| `ForeverLeveling/core/Travel.lua` | Walking, known flight paths, boats and zeppelins |
+| `ForeverLeveling/core/Learn.lua` | Online estimates: own pace, travel speed, drop rates (with a correction per data source), step-time model |
+| `ForeverLeveling/core/Travel.lua` | Walking, known flight paths, boats and zeppelins: the seconds (`Seconds`) and the legs behind them (`Route`) |
 | `ForeverLeveling/core/Model.lua` | One quest as stops and tasks |
 | `ForeverLeveling/core/Planner.lua` | The route for one zone |
 | `ForeverLeveling/core/Zones.lua` | Planning context, shortlist, ranking, move-on, order stability |
 | `ForeverLeveling/Engine.lua` | Reads game state, runs the planner in the background, publishes the view |
-| `ForeverLeveling/Tracker.lua` | Turns quest-log progress and kills into samples for `Learn` |
-| `ForeverLeveling/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) |
-| `ForeverLeveling/ui/Format.lua` | Step titles, durations, numbers |
+| `ForeverLeveling/Tracker.lua` | Turns quest-log progress, kills, positions and finished steps into samples for `Learn`; keeps the step log |
+| `ForeverLeveling/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) and the way to the current step from where the player stands |
+| `ForeverLeveling/ui/Format.lua` | Step titles, durations, numbers, the way to the current step in words |
 | `ForeverLeveling/ui/Window.lua` | The window |
 | `ForeverLeveling/ui/Debug.lua` | The search view: the route on the map, frame by frame |
 | `tests/sim.lua` | Plans for an imagined character on the real data and prints the result |
@@ -273,11 +425,12 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
 
 - **Header**: zone name; options, collapse, close. Drag to move (position is saved).
 - **Summary**: steps, time and XP of the route; XP per hour on the right.
-- **Banner** (only when it applies): another zone is at least 20% better; click to switch.
+- **Banner** (only when it applies): starting in another zone is at least 20% better over the
+  next two hours (see "Itinerary"); click to switch.
 - **Route**: the current step on top with a live distance, then the rest. Quests accepted or
   turned in one after another at the same NPC are one row. Click a step to point
   the arrow at it; right-click to skip its quest. Steps after "Low value from here" are the slow
-  tail.
+  tail. Where the current step is and how to get there: see "Getting to the current step".
 - **Get before you go**: quests for the shown zone whose giver is in another zone or city are
   named in the Route tab, one row per place: above the route while you are not in the zone yet,
   below it once you are. The Zones tab shows the count per zone.
@@ -290,6 +443,87 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
   at its giver; click a quest you skipped to bring it back.
 - **Options**: re-plan, let ForeverLeveling pick the zone, lock, size (4, 7 or 12 rows, or "Custom" after dragging the corner grip; picking it again returns to the presets), scale, reset
   position.
+
+**Getting to the current step** (`Travel:Route`, `Guide.lua`, `ui/Format.lua`): the arrow
+shows a direction; the window also says which zone the step is in and, when the planned way
+uses a flight path, a boat or a zeppelin, where to board and where to get off.
+
+- `Travel:Route(a, b)` gives the legs behind `Travel:Seconds(a, b)`: the same choice (both use
+  `Land` and the same search over the links) and the same total.
+  `{ seconds, mode, legs = { { kind = "walk"|"fly"|"boat", from, to, seconds, name, transport } } }`;
+  `from` and `to` are `{ name, loc, node }` for a flight point or a harbour, `{ loc }` for the
+  two ends. `Seconds` builds no legs and costs what it did before.
+  - A flight is one leg from the first flight point to the last, however many points the path
+    passes: the flight map takes a click on the far end and flies through the points between.
+  - Only flight points the character knows are in the travel object, so an unknown flight is
+    never suggested; the "Flight paths unknown" tip is unchanged.
+  - A boat leg's kind and ends come from the link's name ("Boat between Menethil Harbor and
+    Theramore Isle"). A link named otherwise ("Freewind Post lift") has no end names.
+  - As before, links are only used between continents (the tram and the lifts are in the data
+    but `Seconds` never takes them).
+- The way is worked out for the current step only, from the player's live position, with the
+  travel object of the shown plan. It is not stored in the plan.
+  - `Guide.Follow(step, title, travel)`: the Engine names the current step on every publish.
+  - `Guide.Tick()`: once a second (the Engine's frame timer, the one that samples the travel
+    speed) the way is worked out again. `Guide.Trip()` is the result, for the window.
+- **Waypoint**: when the way has a flight or boat leg, the waypoint points at where the first
+  one starts, titled "Flight master: Lakeshire, fly to Darkshire" or "Boat: Menethil Harbor,
+  ride to Theramore Isle". Once that leg is behind (the way from the new position is a walk), it
+  points at the step, with the step's title. A harbour's map point comes from `Geo.OnMap` (the
+  smallest map that contains it).
+- **No flicker**:
+  - the waypoint is set again only when its place or title changes (`Guide`'s key), so a
+    changed time moves nothing;
+  - a different way (other flight points, another harbour, no flight any more) is taken up
+    only when it has come out twice in a row (`Guide.SETTLE`), so about two seconds after it
+    first shows; a new current step is taken up at once;
+  - nothing is worked out during a flight (`UnitOnTaxi`), so the flight points passed
+    underneath are not offered;
+  - a click on a row points the arrow by hand; it stays there until the next plan is
+    published, while the way goes on being worked out for the window.
+- **Current row**: a line of its own above the step's detail, only when there is something to
+  say:
+  - another zone, on foot: "In Duskwood";
+  - a flight: "In Duskwood  ·  fly Lakeshire to Darkshire  ·  4 min" (the time is the whole way
+    from here); without "In ..." when the step is in the zone you are in;
+  - a boat: "In Dustwallow Marsh  ·  boat Menethil Harbor to Theramore Isle  ·  9 min";
+    several legs are joined with "then";
+  - the step is in the zone you are in and the way is a walk: no line.
+  The zone is the map name of the step's location (`Game.MapName`; `Zones.Name` first). The
+  line coming or going changes the row's height, so the list is drawn again then (`UI.Tick`);
+  a change of words is put in place. A long line is given the room it wraps into, from an
+  estimate of the small font's character width (`TRIP_CHAR_W`): not checked in the game.
+- **Tooltip** of the current step, under "Travel", when the way is more than a walk: "From
+  where you are" with the total, then the legs with their times: "Walk to the flight master in
+  Lakeshire (Redridge Mountains)", "Fly Lakeshire to Darkshire", "Walk to the boat in Menethil
+  Harbor", "Boat Menethil Harbor to Theramore Isle", "Walk to the step".
+- **Later rows**: "In Westfall  ·  " in front of the detail of a step whose zone is not the
+  zone of the step before it (worked out when the list is drawn; no flights).
+- Limits: the live distance on the current row is still the straight line to the step, not to
+  the flight master. The row's time is the planned one (from where the plan was made); the
+  trip line's time is from where you stand now. The way is a walk again as soon as walking is
+  under four minutes (`MIN_WALK_FOR_FLIGHT`), as in the planner. None of this has been tried in
+  the game: that `UnitOnTaxi` exists, that the flight master's map point from the data is where
+  he stands, how the harbour pin lands, the height of the row.
+
+**Progress while planning**: a 3-pixel gold bar along the footer's top edge, and in the footer
+(in place of "Planning...") what the planner is doing: "Ranking zones: Duskwood (3 of 9)",
+"Searching for a better route: round 40 of 120", "Putting stops in their best order",
+"Checking the shown route", "Planning the next two hours". Collapsed, the bar sits at the
+window's bottom edge without text. It lies over the layout and moves nothing.
+
+- The planner reports through an optional callback (`ctx.progress(stage, done, total, what)`,
+  set from `state.progress` in `Zones.Context`); the core files know nothing of the window, and
+  plans are the same with and without it.
+- `Engine.lua` turns the reports into `view.progress = { fraction, text }`. On a full re-plan
+  the bar is shared out as: ranking the zones 70% (equal parts per zone; inside a zone a tenth
+  for building, most for the search, the rest for tidying), the check of the shown route 8%,
+  the itinerary 22%. A quick re-plan: the shown zone's plan 70%, the check 30%. The shares are
+  guesses at the cost, not measured; the fraction never goes backwards.
+- `view.progress` is updated on every report, but the window is told at most every 0.15 s
+  (`Engine.PROGRESS_EVERY`, by `Game.Now()`), through `Engine.OnProgress`. That call
+  (`UI.Progress`) only sets the bar's width and the footer text: no redraw of the rows.
+- It is cleared when the job ends, also when it fails. `Engine.PROGRESS = false` switches it off.
 
 The window uses the game's own look: the tooltip border and background, the quest "!" and "?"
 icons and the cursor icons for kill, collect and use, the quest-log highlight, gold titles and
@@ -341,5 +575,17 @@ calls, which proves the code paths run, not that the client behaves as mocked.
    drops from mobs, kill and loot a few, then `/fl learn`: expect a line such as "Boar Hide from
    Boar: 1 in 4 kills". If no such line appears, `PARTY_KILL` is not usable here (see findings.md
    section 6) and drop rates are not being learned.
-10. The earlier `/dump` list in findings.md section 6 is still open, in particular
+   After a few finished steps, `/fl learn` should also show "plan accuracy: N steps took X% of
+   the planned time (median)"; paste it.
+   Run for a minute without stopping, then `/fl learn`: expect "travel speed: N% of the typical
+   run speed, X yards per second (5 samples)" or close, near 100% on foot. Take a flight path:
+   the sample count must not go up during the flight. `/dump UnitOnTaxi("player")` in the air
+   and `/dump IsMounted()` on a mount should both print true.
+10. Getting to a far step. With flight points known, pick a zone a flight away (Zones tab). The
+   current row should gain a line such as "In Duskwood  ·  fly Lakeshire to Darkshire  ·  4 min",
+   the arrow should point at the flight master with the title "Flight master: Lakeshire, fly to
+   Darkshire", and after landing (within a few seconds) the arrow should point at the step and
+   the line should go or shrink to nothing. The arrow must not jump during the flight. Check
+   that the row's text is not cut off.
+11. The earlier `/dump` list in findings.md section 6 is still open, in particular
    `GetQuestLogRewardXP`.

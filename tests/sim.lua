@@ -62,8 +62,9 @@ do -- the next hours across zones
     if it then
         local parts = {}
         for _, seg in ipairs(it.segments) do
-            parts[#parts + 1] = string.format("map %d: %s there after a %s trip, %d XP%s", seg.map, hm(seg.seconds), hm(seg.travel), seg.xp,
-                seg.leaveKey and (" (leave after " .. seg.leaveKey .. ")") or "")
+            parts[#parts + 1] = string.format("map %d: %s there after a %s trip, %d XP%s%s", seg.map, hm(seg.seconds), hm(seg.travel), seg.xp,
+                seg.leaveKey and (" (leave after " .. seg.leaveKey .. ")") or "",
+                (seg.carried or 0) > 0 and string.format(" (%d carried turn-ins, %d XP)", seg.carried, seg.carriedXP) or "")
         end
         print(string.format("\nitinerary, %d min: %s\n  %d XP = %.0f XP/h; best single zone %d XP (%+.1f%%); found in %.0f ms",
             it.horizon / 60, table.concat(parts, "  ->  "), it.xp, it.rate, it.stay or 0, it.stay and (it.xp / it.stay - 1) * 100 or 0,

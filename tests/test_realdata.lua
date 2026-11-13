@@ -292,7 +292,7 @@ H.suite("Planner search (real data)", function()
         plain = plans({ SEARCH_ITERATIONS = 0, EXACT_WINDOW = 0 })
         local better, total, base = 0, 0, 0
         for map, plan in pairs(searched) do
-            ok(plan.score >= plain[map].score * 0.97, string.format("map %d: %.0f against %.0f before", map, plan.score, plain[map].score))
+            ok(plan.score >= plain[map].score, string.format("map %d: %.0f against %.0f before", map, plan.score, plain[map].score))
             if plan.score > plain[map].score * 1.01 then better = better + 1 end
             total, base = total + plan.score, base + plain[map].score
         end
@@ -302,6 +302,10 @@ H.suite("Planner search (real data)", function()
 
     test("exact windows alone: a stretch in its best order is never worse", function()
         local windows = plans({ SEARCH_ITERATIONS = 0 })
+        -- the searched plan is checked against the unsearched route tidied the same way
+        for map, plan in pairs(searched) do
+            ok(plan.score >= windows[map].score, string.format("map %d: searched %.0f, not searched %.0f", map, plan.score, windows[map].score))
+        end
         for map, plan in pairs(windows) do
             ok(plan.score >= plain[map].score * 0.999, string.format("map %d: %.0f against %.0f", map, plan.score, plain[map].score))
             ok(wellFormed(plan))
@@ -441,6 +445,18 @@ H.suite("Itinerary (real data)", function()
         H.near(it.rate, it.xp / 2, 1, "XP per hour over two hours")
     end)
 
+    test("the trip from one zone to the next is corrected by the learned travel factor", function()
+        -- the same zone plans, and a step-time model that says all travel takes 1.5 times as long
+        ctx.stepModel = { v = ns.Learn.STEP_VERSION, n = 5, w = { 0, 0, 0, 0, math.log(1.5), 0, 0, 0, 0 } }
+        local slow = ns.Zones.Itinerary(state, ctx, ranked)
+        ctx.stepModel = nil
+        ok(slow and #slow.segments >= 2)
+        eq({ slow.segments[1].map, slow.segments[2].map, slow.segments[1].leaveKey },
+            { it.segments[1].map, it.segments[2].map, it.segments[1].leaveKey }, "the same way through the zones")
+        local over = ns.Planner.SWITCH_OVERHEAD
+        H.near(slow.segments[2].travel - over, (it.segments[2].travel - over) * 1.5, 1e-6)
+    end)
+
     test("the first zone is left at a step of its ranked plan", function()
         local first = it.segments[1]
         local plan
@@ -473,5 +489,137 @@ H.suite("Itinerary (real data)", function()
         local mine = ns.Zones.PlanZone(shown.map, ctx)
         local with = ns.Zones.Itinerary(state, ctx, ranked, { shown = shown.map, plan = mine })
         ok(with and with.xp > 0)
+        eq(with.shown, shown.map)
+        ok(with.here and with.here > 0, "what starting in the shown zone is worth")
+    end)
+
+    test("leaving a zone: quests still held go along in the log, with what is done so far", function()
+        local plan = ranked[1].plan
+        -- a turn-in after which a quest is held whose work is all done, and one with work left
+        local function held(p)
+            local accepted, left, turned, worked = {}, {}, {}, {}
+            for i, step in ipairs(plan.steps) do
+                for _, q in ipairs(step.quests) do
+                    if step.kind == "accept" and i <= p then accepted[q.id] = true end
+                    if step.kind == "turnin" and i <= p then turned[q.id] = true end
+                    if step.kind == "work" and i > p then left[q.id] = true end
+                    if step.kind == "work" and i <= p then worked[q.id] = true end
+                end
+            end
+            local complete, partial = {}, {}
+            for id in pairs(accepted) do
+                if not turned[id] then
+                    if not left[id] then complete[#complete + 1] = id else partial[#partial + 1] = id end
+                end
+            end
+            table.sort(complete); table.sort(partial)
+            return complete, partial, turned, worked
+        end
+        local leave, complete, partial, turned, worked
+        for i, step in ipairs(plan.steps) do
+            if step.kind == "turnin" then
+                local c, part, t, w = held(i)
+                if #c > 0 and #part > 0 then leave, complete, partial, turned, worked = i, c, part, t, w; break end
+            end
+        end
+        ok(leave, "a moment with a finished quest and an unfinished one in hand")
+        local after, carried = ns.Zones.Project(state, ctx, plan, leave)
+        local log = {}
+        for _, entry in ipairs(after.log) do log[entry.id] = entry end
+        eq(#after.log, #complete + #partial, "exactly the quests in hand")
+        for _, id in ipairs(complete) do
+            ok(log[id] and log[id].isComplete, "finished, to be turned in: " .. id)
+            ok(carried[id] and after.carried[id])
+            ok(not after.completed[id])
+        end
+        for _, id in ipairs(partial) do
+            ok(log[id] and not log[id].isComplete, "work left: " .. id)
+            local ticked = 0
+            for _, o in ipairs(log[id].objectives) do if o.finished then ticked = ticked + 1 end end
+            ok((ticked > 0) == (worked[id] == true), "objectives done so far are ticked off: " .. id)
+        end
+        for id in pairs(turned) do ok(after.completed[id] and not log[id], "turned in: " .. id) end
+        ok(after.level >= state.level and after.map == plan.steps[leave].loc.map)
+        -- the same zone planned from there: the finished quests are only turned in
+        local again = ns.Zones.PlanZone(ranked[1].map, ns.Zones.Context(after))
+        local at = {}
+        for i, key in ipairs(again.order) do at[key] = i end
+        local turnedIn = 0
+        for _, id in ipairs(complete) do
+            ok(not at["P:" .. id], "not accepted twice: " .. id)
+            if at["T:" .. id] then turnedIn = turnedIn + 1 end
+        end
+        ok(turnedIn >= 1, "a quest brought along is turned in")
+        for _, id in ipairs(partial) do ok(not at["P:" .. id], "not accepted twice: " .. id) end
+    end)
+
+    test("a quest brought along is turned in outside the zone only in an itinerary", function()
+        -- finished in the log, turn-in in another zone: a zone's own plan leaves it alone
+        local plan = ranked[1].plan
+        local id = plan.steps[plan.peak].quests[1].id
+        local other
+        for _, z in ipairs(ranked) do
+            if z.map > 0 and z.map ~= ranked[1].map and z.map ~= plan.steps[plan.peak].loc.map then other = z.map; break end
+        end
+        local entry = { id = id, title = "carried", level = 20, isComplete = true, objectives = {} }
+        local function turnsIn(carried)
+            local st = {}
+            for k, v in pairs(state) do st[k] = v end
+            st.log, st.carried = { entry }, carried
+            local p = ns.Zones.PlanZone(other, ns.Zones.Context(st))
+            for _, key in ipairs(p.order) do if key == "T:" .. id then return true end end
+            for _, e in ipairs(p.lists.skipped) do if e.id == id then return "considered" end end
+            return false
+        end
+        eq(turnsIn(nil), false, "not this zone's business")
+        ok(turnsIn({ [id] = true }), "brought along: turned in on the way, or weighed and left out as slow")
+    end)
+
+    test("three zones: the second and third are planned from where the one before is left", function()
+        local was = ns.Zones.HORIZON
+        ns.Zones.HORIZON = 4 * 3600
+        local long = ns.Zones.Itinerary(state, ctx, ranked)
+        local again = ns.Zones.Itinerary(state, ctx, ranked)
+        ns.Zones.HORIZON = was
+        eq(#long.segments, 3, "four hours are enough for three zones")
+        ok(long.xp > long.stay)
+        local clock, xp, seen = 0, 0, {}
+        for i, seg in ipairs(long.segments) do
+            ok(not seen[seg.map], "no zone twice")
+            seen[seg.map] = true
+            clock, xp = clock + seg.travel + seg.seconds, xp + seg.xp
+            ok(seg.seconds >= ns.Zones.MIN_STAY)
+            eq(seg.leave ~= nil, i < 3, "every zone but the last is left at a step")
+            ok(seg.carried >= 0 and seg.carriedXP <= seg.xp, "XP of quests brought along is part of the zone's XP")
+            eq(again.segments[i].map, seg.map, "the same answer twice")
+            eq(again.segments[i].leaveKey, seg.leaveKey)
+        end
+        eq(long.segments[1].carried, 0, "nothing is brought along to the first zone")
+        ok(clock <= 4 * 3600 + 1, "inside the horizon: " .. clock)
+        ok(math.abs(xp - long.xp) <= 3, "the zones' XP adds up to the total")
+        eq(again.xp, long.xp)
+    end)
+
+    test("move-on follows the itinerary: its first zone against starting in the shown zone", function()
+        local first = it.segments[1].map
+        local shown
+        for _, z in ipairs(ranked) do
+            if z.map ~= first and #z.plan.steps > 0 then shown = z end -- the worst-ranked other zone
+        end
+        local with = ns.Zones.Itinerary(state, ctx, ranked, { shown = shown.map })
+        ok(with.here and with.here > 0 and with.xp >= with.here, string.format("%d against %d starting here", with.xp, with.here or 0))
+        ok(with.segments[1].map ~= shown.map, "the itinerary starts elsewhere")
+        local m = ns.Zones.MoveOn(shown.plan, ranked, nil, with)
+        eq(m.map, with.segments[1].map, "the banner names the itinerary's first zone")
+        H.near(m.gain, with.xp / with.here - 1, 1e-9)
+        eq(m.suggest, with.xp / with.here > ns.Zones.MOVE_ON_ENTER)
+        eq(m.horizon, with.horizon)
+        -- shown zone = the itinerary's first zone: nothing to suggest
+        local stay = ns.Zones.Itinerary(state, ctx, ranked, { shown = first })
+        eq(stay.segments[1].map, first)
+        eq(stay.here, stay.xp)
+        local plan
+        for _, z in ipairs(ranked) do if z.map == first then plan = z.plan end end
+        eq(ns.Zones.MoveOn(plan, ranked, nil, stay).suggest, false)
     end)
 end)

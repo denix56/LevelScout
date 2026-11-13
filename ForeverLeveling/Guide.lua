@@ -1,5 +1,13 @@
 -- Guide.lua: one waypoint for the current step. TomTom's arrow when TomTom is there, else the
 -- game's own map pin. Only waypoints created here are ever removed.
+--
+-- The way to the current step is worked out from where the player stands (ns.Travel:Route):
+-- when it starts at a flight master or a harbour, the waypoint points there first, and at the
+-- step itself once the flight or the crossing is behind us.
+--   Guide.Follow(step, title, travel)  the Engine: this is the current step (nil: none)
+--   Guide.Tick()                       about once a second: the player has moved
+--   Guide.Trip()                       the way as it stands, for the window (see `evaluate`)
+--   Guide.Show(step, title)            point at this step and stay there (a click in the window)
 
 local _, ns = ...
 local Game, TomTom, Geo = ns.Game, ns.TomTom, ns.Geo
@@ -8,7 +16,12 @@ local Guide = {}
 ns.Guide = Guide
 
 Guide.mode = "none" -- "tomtom" | "map" | "none"
+Guide.SETTLE = 2    -- a different way must come out this many times in a row before the waypoint moves
 local shownKey
+local followed      -- { step, title, travel }: the plan's current step, as the Engine gave it
+local trip          -- the way to it as last worked out (see `evaluate`)
+local manual        -- the player pointed the arrow somewhere by hand: leave it until the next plan
+local pending       -- { key, count, trip }: a different way that has not settled yet
 
 local function clear()
     TomTom.Clear()
@@ -16,8 +29,8 @@ local function clear()
     Guide.mode, shownKey = "none", nil
 end
 
---- Point at a step (nil clears). Does nothing when that step is already shown.
-function Guide.Show(step, title)
+-- Point at a step (nil clears). Does nothing when that step is already shown.
+local function show(step, title)
     local loc = step and step.loc
     if not loc or not loc.map or not loc.mx then
         if shownKey then clear() end
@@ -35,7 +48,103 @@ function Guide.Show(step, title)
     return Guide.mode
 end
 
-function Guide.Clear() clear() end
+--- Point at a step and keep the waypoint there until the Engine publishes its next plan
+--- (nil clears). Does nothing when that step is already shown.
+function Guide.Show(step, title)
+    manual = step ~= nil
+    return show(step, title)
+end
+
+local function mapName(map)
+    return map and ((ns.Zones and ns.Zones.Name(map)) or Game.MapName(map) or ("Map " .. tostring(map))) or nil
+end
+
+-- The way from where the player stands to a step:
+--   { seconds, legs (from ns.Travel:Route, each end with its zone's name where known),
+--     zone = the step's zone name when it is not the zone we are in (else nil),
+--     rides = the fly and boat legs in order, first = rides[1],
+--     target = { loc, name } where the waypoint goes instead of the step: the flight master or
+--              harbour of the first ride (nil: the step itself),
+--     key = what tells one way from another: the rides' ends and the zone }
+-- nil when the position is unknown (inside an instance).
+local function evaluate(step, travel)
+    if not step or not step.loc or not step.loc.map then return nil end
+    local map, x, y = Game.GetPosition(Geo.HasMap)
+    if not map then return nil end
+    local here = Geo.Loc(map, x * 100, y * 100)
+    local route = travel and travel:Route(here, step.loc) or nil
+    local out = { seconds = route and route.seconds, legs = route and route.legs or {}, rides = {},
+        zone = step.loc.map ~= map and mapName(step.loc.map) or nil }
+    local parts = { out.zone or "" }
+    for _, leg in ipairs(out.legs) do
+        for _, point in ipairs({ leg.from, leg.to }) do
+            if point.name and not point.loc.map then point.loc = Geo.OnMap(point.loc) or point.loc end
+            if point.name and point.loc.map and not point.zone then point.zone = mapName(point.loc.map) end
+        end
+        if leg.kind ~= "walk" then
+            out.rides[#out.rides + 1] = leg
+            parts[#parts + 1] = leg.kind .. ":" .. tostring(leg.from.name) .. ">" .. tostring(leg.to.name)
+        end
+    end
+    out.first = out.rides[1]
+    if out.first and out.first.from.loc.map and out.first.from.loc.mx then out.target = out.first.from end
+    out.key = table.concat(parts, "|")
+    return out
+end
+
+local function point()
+    if not followed then return show(nil) end
+    if trip and trip.target then
+        return show({ loc = trip.target.loc }, ns.Format and ns.Format.TripTitle(trip) or followed.title)
+    end
+    return show(followed.step, followed.title)
+end
+
+--- The Engine's current step (nil: none), its waypoint title, and the ns.Travel object of the
+--- plan (nil: the way is not worked out; the waypoint is the step). Points the waypoint.
+function Guide.Follow(step, title, travel)
+    if not step then
+        followed, trip, pending, manual = nil, nil, nil, nil
+        return show(nil)
+    end
+    local was, loc = followed and followed.step.loc, step.loc
+    local same = was and loc and was.map == loc.map and was.mx == loc.mx and was.my == loc.my and followed.title == title
+    followed = { step = step, title = title, travel = travel }
+    manual = nil
+    if same and trip then
+        Guide.Tick() -- the same step as before: a different way has to settle first
+    else
+        trip, pending = evaluate(step, travel), nil
+    end
+    return point()
+end
+
+--- The player has moved: work out the way again. The waypoint and Guide.Trip() change only
+--- when a different way (other flight points, another harbour, no flight any more) has come
+--- out Guide.SETTLE times in a row; the times of the same way are refreshed at once.
+--- Nothing is worked out during a flight.
+function Guide.Tick()
+    if not followed or Game.OnTaxi() then return Guide.mode end
+    local now = evaluate(followed.step, followed.travel)
+    if not now or not trip or now.key == trip.key then
+        if now then trip = now end -- (no position: the last way stays)
+        pending = nil
+    elseif pending and pending.key == now.key and pending.count + 1 >= Guide.SETTLE then
+        trip, pending = now, nil
+    else
+        pending = { key = now.key, count = (pending and pending.key == now.key) and pending.count + 1 or 1 }
+    end
+    if manual then return Guide.mode end
+    return point()
+end
+
+--- The way to the Engine's current step as it stands (see `evaluate`), or nil.
+function Guide.Trip() return trip end
+
+function Guide.Clear()
+    followed, trip, pending, manual = nil, nil, nil, nil
+    clear()
+end
 
 --- Straight-line yards from the player to a step, or nil (instance, other continent).
 function Guide.Distance(step)

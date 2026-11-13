@@ -113,6 +113,28 @@ function Game.GetPosition(accept)
     return mapId, x, y
 end
 
+--- How the player is moving, for learning the travel speed (ns.Tracker.OnMove):
+--- { blocked = true when this is not travel on the ground under the player's own power (on a
+---   flight path, in combat, dead or a ghost, swimming, flying, falling, in a vehicle),
+---   mounted = true|false, or nil when the client does not say }.
+--- A check the client does not have counts as "no". (A flight is then still told apart by its speed.)
+function Game.GetMovement()
+    local function yes(name, ...)
+        return safe(rawget(_G, name), ...) and true or false
+    end
+    local blocked = yes("UnitOnTaxi", "player") or Game.InCombat() or yes("UnitAffectingCombat", "player")
+        or yes("UnitIsDeadOrGhost", "player") or yes("IsSwimming") or yes("IsFlying") or yes("IsFalling")
+        or yes("UnitInVehicle", "player")
+    local mounted
+    if type(rawget(_G, "IsMounted")) == "function" then mounted = yes("IsMounted") end
+    return { blocked = blocked, mounted = mounted }
+end
+
+--- True while the player is on a flight path (false when the client does not say).
+function Game.OnTaxi()
+    return safe(rawget(_G, "UnitOnTaxi"), "player") and true or false
+end
+
 --- Set of completed quest IDs: { [questId] = true }
 function Game.GetCompletedQuests()
     local ids = safe(api("C_QuestLog", "GetAllCompletedQuestIDs"))

@@ -115,6 +115,76 @@ function Format.StepDetail(step)
     return last, 1
 end
 
+local SEP = "  |cff5f646e·|r  "
+
+-- "fly Lakeshire to Darkshire", "boat Menethil Harbor to Theramore Isle", "take the Freewind Post lift"
+local function rideText(leg)
+    if leg.kind == "fly" then return string.format("fly %s to %s", leg.from.name or "?", leg.to.name or "?") end
+    if leg.from.name and leg.to.name then
+        return string.format("%s %s to %s", (leg.transport or "boat"):lower(), leg.from.name, leg.to.name)
+    end
+    return "take the " .. (leg.name or "boat")
+end
+
+--- The way to the current step in a line (trip: from ns.Guide.Trip), or nil when there is
+--- nothing to say: the step is in the zone we are in and no flight or boat is involved.
+---   "In Duskwood"                                              another zone, on foot
+---   "In Duskwood  ·  fly Lakeshire to Darkshire  ·  4 min"     the time is the whole way from here
+---   "fly Sentinel Hill to Moonbrook  ·  3 min"                 a flight inside the zone
+function Format.TripText(trip)
+    if not trip then return nil end
+    local bits, rides = {}, trip.rides or {}
+    if trip.zone then bits[#bits + 1] = "In " .. trip.zone end
+    for i, leg in ipairs(rides) do bits[#bits + 1] = (i > 1 and "then " or "") .. rideText(leg) end
+    if #bits == 0 then return nil end
+    if #rides > 0 and trip.seconds then bits[#bits + 1] = Format.Duration(trip.seconds) end
+    return table.concat(bits, SEP)
+end
+
+--- The waypoint's title while it points at where the way starts:
+---   "Flight master: Lakeshire, fly to Darkshire", "Boat: Menethil Harbor, ride to Theramore Isle"
+function Format.TripTitle(trip)
+    local leg = trip and trip.first
+    if not leg then return nil end
+    if leg.kind == "fly" then
+        return string.format("Flight master: %s, fly to %s", leg.from.name or "?", leg.to.name or "?")
+    end
+    if leg.from.name and leg.to.name then
+        return string.format("%s: %s, ride to %s", leg.transport or "Boat", leg.from.name, leg.to.name)
+    end
+    return leg.name or "Boat"
+end
+
+--- The legs of the way with their times, for the tooltip: { { text, seconds }, ... }, or nil
+--- when the way is a plain walk.
+---   "Walk to the flight master in Lakeshire (Redridge Mountains)", "Fly Lakeshire to Darkshire",
+---   "Walk to the boat in Menethil Harbor", "Boat Menethil Harbor to Theramore Isle", "Walk to the step"
+function Format.TripLegs(trip)
+    if not trip or #(trip.rides or {}) == 0 then return nil end
+    local out = {}
+    for i, leg in ipairs(trip.legs) do
+        local text
+        if leg.kind == "walk" then
+            local nextLeg = trip.legs[i + 1]
+            if leg.seconds >= 1 then
+                if nextLeg and nextLeg.kind == "fly" then
+                    text = "Walk to the flight master in " .. (leg.to.name or "?")
+                elseif nextLeg then
+                    text = leg.to.name and string.format("Walk to the %s in %s", (nextLeg.transport or "boat"):lower(), leg.to.name)
+                        or ("Walk to the " .. (nextLeg.name or "boat"))
+                else
+                    text = "Walk to the step"
+                end
+                if nextLeg and leg.to.zone and leg.to.zone ~= leg.to.name then text = text .. " (" .. leg.to.zone .. ")" end
+            end
+        else
+            text = rideText(leg):gsub("^%l", string.upper):gsub("^Take the ", "")
+        end
+        if text then out[#out + 1] = { text = text, seconds = leg.seconds } end
+    end
+    return out
+end
+
 --- One line for a whole plan: "12 steps  ·  48 min".
 function Format.PlanSummary(plan)
     local n = #plan.steps
