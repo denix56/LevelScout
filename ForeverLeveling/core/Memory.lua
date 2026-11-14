@@ -1,0 +1,3 @@
+-- core/Memory.lua: plan memory (reuse between re-rankings, warm start). Stub: filled in later.
+local _, ns = ...
+ns.Memory = {}

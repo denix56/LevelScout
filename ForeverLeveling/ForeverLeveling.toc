@@ -36,6 +36,9 @@ core\Learn.lua
 core\Travel.lua
 core\Model.lua
 core\Planner.lua
+core\Objective.lua
+core\Search.lua
+core\Memory.lua
 core\Zones.lua
 
 Async.lua

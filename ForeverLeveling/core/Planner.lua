@@ -63,6 +63,8 @@ local function newRoute(ctx)
     self.nodeCache = {}   -- key -> W node ever made (reused across trials)
     self.memo = {}        -- travel seconds between nodes
     self.count = 0
+    self.work = 0         -- deterministic CPU proxy: inner-loop steps taken so far (see Search budgets)
+    self.version = 0      -- bumped whenever the route's order or any stop's reqs change (R:touch)
     self.routed = {}      -- quest model -> true
     self.restedBonus = ctx.restedBonus or 0 -- bonus XP the rested pool still pays on kills
     self.level = ctx.level
@@ -81,13 +83,17 @@ local function newRoute(ctx)
     return self
 end
 
+-- The route class, route constructor and gate helper, for ns.Objective, ns.Search and tests.
+Planner.Route = R
+Planner.NewRoute = newRoute
+
 function R:node(kind, loc, key)
     self.count = self.count + 1
     return { kind = kind, loc = loc, key = key, n = self.count }
 end
 
 function R:tt(a, b)
-    local k = a.n * 4096 + b.n
+    local k = a.n * 65536 + b.n
     local v = self.memo[k]
     if v == nil then
         v = self.travel:Seconds(a.loc, b.loc) * self.travelFactor
@@ -96,8 +102,44 @@ function R:tt(a, b)
     return v
 end
 
+-- Version: bumped whenever the route's order or any stop's reqs change.
+function R:touch() self.version = (self.version or 0) + 1 end
+
+-- A stop's reqs are changed only through these three (each touches the version).
+function R:addReq(node, req)
+    node.reqs[#node.reqs + 1] = req
+    self:touch()
+end
+
+-- Remove the last req of `quest` from the stop (`all`: every req of it).
+function R:dropReq(node, quest, all)
+    local reqs = node.reqs
+    for k = #reqs, 1, -1 do
+        if reqs[k].quest == quest then
+            remove(reqs, k)
+            if not all then break end
+        end
+    end
+    self:touch()
+end
+
+function R:setReqs(node, list)
+    node.reqs = list
+    self:touch()
+end
+
+-- Empty the route (the start stop only) and forget every quest's stops.
+function R:clear(candidates)
+    for node in pairs(self.pos) do self.pos[node] = nil end
+    self.route, self.taskNodes, self.routed = { self.start }, {}, {}
+    self:reindex(1)
+    for _, m in ipairs(candidates) do m.P, m.T, m.W, m.dependents = nil, nil, nil, nil end
+end
+
 function R:reindex(from)
+    self:touch()
     local route, pos = self.route, self.pos
+    self.work = self.work + (#route - (from or 1) + 1)
     for i = from or 1, #route do pos[route[i]] = i end
 end
 
@@ -185,6 +227,7 @@ local function gateOf(node)
     end
     return node.quest and node.quest.gate or 0
 end
+Planner.GateOf = gateOf
 
 -- Seconds at a stop and the XP it pays, `d` level-ups into the route.
 function R:value(node, skip, d)
@@ -199,6 +242,7 @@ end
 -- Level-ups reached after each stop: after[i] for route index i.
 function R:profile()
     local route, ups, after = self.route, self.ups, { 0 }
+    self.work = self.work + #route
     local xp, d, nextUp, pool = 0, 0, self.ups[1], self.restedBonus
     for i = 2, #route do
         local node = route[i]
@@ -286,6 +330,7 @@ end
 function R:best(node, lo, hi)
     local route = self.route
     local bestP, bestD, second = nil, huge, huge
+    self.work = self.work + (hi - lo + 1)
     for p = lo, hi do
         local a, b = route[p], route[p + 1]
         local d = self:tt(a, node)
@@ -300,6 +345,8 @@ end
 function R:place(node, p)
     insert(self.route, p + 1, node)
     self:reindex(p + 1)
+    local t = self.touched -- repair log: the stops placed since a search round began
+    if t then t[#t + 1] = node end
 end
 
 function R:unplace(node)
@@ -346,7 +393,7 @@ function R:add(m, private, undo)
         end
         if node and self.pos[node] then
             local s0, x0 = taskTotals(node, nil, nil, self.fix)
-            node.reqs[#node.reqs + 1] = { quest = m, task = task }
+            self:addReq(node, { quest = m, task = task })
             local s1, x1 = taskTotals(node, nil, nil, self.fix)
             added, gain = added + s1 - s0, gain + x1 - x0
             undo[#undo + 1] = { "req", node }
@@ -355,7 +402,7 @@ function R:add(m, private, undo)
             node = self.nodeCache[j[1]] or self:node("W", task.loc, j[1])
             self.nodeCache[j[1]] = node
             node.mob = task.kills ~= nil
-            node.reqs = { { quest = m, task = task } }
+            self:setReqs(node, { { quest = m, task = task } })
             self.taskNodes[j[1]] = node
             if task.kind == "dungeon" then node.dungeon, self.runNode = true, node end
             local lo, hi = self:bounds(node)
@@ -386,10 +433,7 @@ function R:rollback(m, undo)
             if self.pos[u[2]] then self:unplace(u[2]) end
             if u[3] then self.taskNodes[u[3]] = nil end
         else
-            local reqs = u[2].reqs
-            for k = #reqs, 1, -1 do
-                if reqs[k].quest == m then remove(reqs, k); break end
-            end
+            self:dropReq(u[2], m)
         end
     end
     m.P, m.T, m.W = nil, nil, nil
@@ -421,9 +465,7 @@ function R:removeQuest(m)
     if m.P then self:unplace(m.P) end
     if m.T then self:unplace(m.T) end
     for _, w in ipairs(m.W or {}) do
-        for k = #w.reqs, 1, -1 do
-            if w.reqs[k].quest == m then remove(w.reqs, k) end
-        end
+        self:dropReq(w, m, true)
         if #w.reqs == 0 and self.pos[w] then
             self:unplace(w)
             self.taskNodes[w.key] = nil
@@ -441,6 +483,7 @@ end
 -- Seconds and XP of the whole route; with `skip`, as if that quest were not in it.
 function R:totals(skip)
     local route, t, xp = self.route, 0, 0
+    self.work = self.work + #route
     local prev, pool = route[1], self.restedBonus
     local ups, d, nextUp = self.ups, 0, self.ups[1]
     for i = 2, #route do
@@ -489,6 +532,7 @@ function R:improve(passes, checkpoint, maxLen, guard)
                     if h < hi then hi = h end
                 end
                 local bestP, bestD = nil, huge
+                self.work = self.work + (hi - lo + 1)
                 for p = lo, hi do
                     local x, y = route[p], route[p + 1]
                     local d = self:tt(x, first)
@@ -517,6 +561,7 @@ end
 -- MIN_HORIZON (the same rule `describe` reports). Used to compare two orders of one route.
 function R:score(overhead)
     local route, t, xp, best = self.route, overhead or 0, 0, 0
+    self.work = self.work + #route
     local pool = self.restedBonus
     local ups, d, nextUp, gated = self.ups, 0, self.ups[1], self.gated
     for i = 2, #route do
@@ -575,7 +620,7 @@ function R:restore(s, candidates)
         if node.kind == "W" then
             local copy = {}
             for k, req in ipairs(s.reqs[node]) do copy[k] = req end
-            node.reqs = copy
+            self:setReqs(node, copy)
             self.taskNodes[node.key] = node
         end
     end
@@ -723,6 +768,7 @@ function R:exactWindows(size, overhead, checkpoint)
                 end
             end
         end
+        self.work = self.work + 2 ^ k * k
         local dist, parent, bit, full = windowPaths(k, cost, startCost, preds)
         if checkpoint then checkpoint() end
         local orders = {}
@@ -764,6 +810,7 @@ function R:exactWindows(size, overhead, checkpoint)
         end
         if peakMask then
             local head = windowOrder(k, parent, bit, peakMask, peakLast, 0)
+            self.work = self.work + 2 ^ k * k
             local dist2, parent2 = windowPaths(k, cost, startCost, preds, { peakMask, peakLast, dist[peakMask * k + peakLast] })
             local last2, d2 = nil, huge
             for last = 0, k - 1 do
@@ -1269,160 +1316,29 @@ function Planner.Plan(zoneMap, ctx, opts)
         end
     end
 
-    -- Search (adaptive large-neighbourhood search). Each round takes a few quests out of the
-    -- route and puts them back, or leaves them out when they no longer pay. A round is kept
-    -- when the route is worth more; early on also when it is worth slightly less, so the
-    -- search can leave a dead end (the allowance shrinks to nothing). Ways to choose what to
-    -- take out, and how eagerly to put back quests with few good places, are picked by how
-    -- well each has worked so far. Random numbers are seeded by the input: the same situation
-    -- always gives the same plan.
-    local function search(rounds)
-        local seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1
-        local function rand(n)
-            seed = (seed * 16807) % 2147483647
-            if n then return seed % n + 1 end
-            return seed / 2147483647
-        end
-        local function pick(weights)
-            local total = 0
-            for i = 1, #weights do total = total + weights[i] end
-            local x = rand() * total
-            for i = 1, #weights do
-                x = x - weights[i]
-                if x <= 0 then return i end
-            end
-            return #weights
-        end
-        local removed
-        local function takeOut(m)
-            if not r.routed[m] then return end
-            if trace then
-                removed.names[#removed.names + 1] = m.name
-                for _, l in ipairs({ m.pickup or false, m.turnin or false }) do
-                    if l then removed.points[#removed.points + 1] = { l.map, l.mx, l.my } end
-                end
-                for _, w in ipairs(m.W or {}) do
-                    if w.loc then removed.points[#removed.points + 1] = { w.loc.map, w.loc.mx, w.loc.my } end
-                end
-            end
-            local after = {}
-            for _, d in ipairs(m.dependents or {}) do after[#after + 1] = d end
-            for _, d in ipairs(after) do takeOut(d) end -- follow-ups cannot stay without it
-            r:removeQuest(m)
-            remaining[m], routedIds[m.id] = true, nil
-        end
-        local function stopsOf(m)
-            local nodes = {}
-            if m.P then nodes[#nodes + 1] = m.P end
-            for _, w in ipairs(m.W or {}) do nodes[#nodes + 1] = w end
-            if m.T then nodes[#nodes + 1] = m.T end
-            return nodes
-        end
-        local DESTROY = {
-            function(list, k) -- any quests
-                for _ = 1, k do takeOut(list[rand(#list)]) end
-            end,
-            function(list, k) -- quests close to each other: they compete for the same places
-                local from = stopsOf(list[rand(#list)])
-                local near = {}
-                for _, m in ipairs(list) do
-                    local d = huge
-                    for _, a in ipairs(stopsOf(m)) do
-                        for _, b in ipairs(from) do
-                            local t = a == b and 0 or r:tt(a, b)
-                            if t < d then d = t end
-                        end
-                    end
-                    near[#near + 1] = { m, d }
-                end
-                table.sort(near, function(a, b) if a[2] ~= b[2] then return a[2] < b[2] end return a[1].id < b[1].id end)
-                for i = 1, min(k, #near) do takeOut(near[i][1]) end
-            end,
-            function(list, k) -- the quests that pay least for their time
-                local t0, x0 = r:totals()
-                local poor = {}
-                for _, m in ipairs(list) do
-                    local t1, x1 = r:totals(m)
-                    poor[#poor + 1] = { m, (x0 - x1) / max(t0 - t1, 1) }
-                    if checkpoint then checkpoint() end
-                end
-                table.sort(poor, function(a, b) if a[2] ~= b[2] then return a[2] < b[2] end return a[1].id < b[1].id end)
-                for _ = 1, k do
-                    local i = floor(rand() ^ 3 * #poor) + 1 -- mostly from the poor end
-                    takeOut(poor[i][1])
-                end
-            end,
-            function(_, k) -- everything on one stretch of the route
-                local route = r.route
-                local first = 1 + rand(max(1, #route - 1))
-                local hit = {}
-                for p = first, min(#route, first + 2 * k - 1) do
-                    local node = route[p]
-                    if node.kind == "W" then
-                        for _, req in ipairs(node.reqs) do hit[#hit + 1] = req.quest end
-                    elseif node.quest then
-                        hit[#hit + 1] = node.quest
-                    end
-                end
-                for _, m in ipairs(hit) do takeOut(m) end
-            end,
-        }
-        local DESTROY_NAME = { "any quests", "quests close together", "the lowest paying", "one stretch of the route" }
-        local REGRET = { 0, 1, 2.5 }
-        local dw, rw = { 1, 1, 1, 1 }, { 1, 1, 1 }
-        local overhead = opts.overhead
-        local cur, curWorth = r:snapshot(), r:worth(overhead)
-        local best, bestWorth = cur, curWorth
-        for round = 1, rounds do
-            if ctx.progress then ctx.progress("search", round, rounds) end
-            local list = {}
-            for _, m in ipairs(candidates) do
-                if r.routed[m] then list[#list + 1] = m end
-            end
-            if #list < 2 then break end
-            local k = min(8, 1 + rand(max(2, floor(#list * 0.3))))
-            local di, ri = pick(dw), pick(rw)
-            -- what a quest must pay to go back in: the same share of the route's rate under
-            -- which a quest is dropped anyway (the rate before anything was taken out)
-            local t, x = r:totals()
-            removed = { names = {}, points = {} }
-            DESTROY[di](list, k)
-            fill(REGRET[ri], Planner.PRUNE_RATIO * x / max(t, 1))
-            local worth = r:worth(overhead)
-            local reward = 0.05
-            if trace then
-                local kind = worth > bestWorth * (1 + 1e-9) and "best" or (worth > curWorth * (1 + 1e-9) and "better"
-                    or (worth >= curWorth * (1 - Planner.SEARCH_TEMPERATURE * (1 - round / rounds)) and "kept" or "rejected"))
-                frame(kind, { round = round, rounds = rounds, took = DESTROY_NAME[di], regret = REGRET[ri],
-                    out = removed.points, names = removed.names, best = math.max(bestWorth, worth) * 3600 })
-            end
-            if worth > bestWorth * (1 + 1e-9) then
-                cur, curWorth = r:snapshot(), worth
-                best, bestWorth, reward = cur, worth, 3
-            elseif worth > curWorth * (1 + 1e-9) then
-                cur, curWorth, reward = r:snapshot(), worth, 1
-            elseif worth >= curWorth * (1 - Planner.SEARCH_TEMPERATURE * (1 - round / rounds)) then
-                cur, curWorth, reward = r:snapshot(), worth, 0.3
-            else
-                r:restore(cur, candidates)
-                for _, m in ipairs(candidates) do
-                    remaining[m] = not r.routed[m] or nil
-                    routedIds[m.id] = r.routed[m] or nil
-                end
-            end
-            dw[di], rw[ri] = 0.8 * dw[di] + 0.2 * reward, 0.8 * rw[ri] + 0.2 * reward
-            if checkpoint then checkpoint() end
-        end
-        r:restore(best, candidates)
+    -- remaining / routedIds follow r.routed (after every restore)
+    local function sync()
         for _, m in ipairs(candidates) do
             remaining[m] = not r.routed[m] or nil
             routedIds[m.id] = r.routed[m] or nil
         end
     end
 
+    -- Take a quest out of the route, and what follows from it. `onOut(m)` (optional) sees each
+    -- quest before it goes (the debug trace records its stops).
+    local function takeOut(m, onOut)
+        if not r.routed[m] then return end
+        if onOut then onOut(m) end
+        local after = {}
+        for _, d in ipairs(m.dependents or {}) do after[#after + 1] = d end
+        for _, d in ipairs(after) do takeOut(d, onOut) end -- follow-ups cannot stay without it
+        r:removeQuest(m)
+        remaining[m], routedIds[m.id] = true, nil
+    end
+
     -- Keep a previous order: rebuild the route stop by stop from its keys, leaving out what
     -- is done or gone. Quests new since then are added by the greedy step below.
-    if opts.seed then
+    local function rebuild(order)
         local byId = {}
         for _, m in ipairs(candidates) do byId[m.id] = m end
         local open = {} -- quests whose P is placed (or that need none) and whose T is not
@@ -1437,15 +1353,16 @@ function Planner.Plan(zoneMap, ctx, opts)
             local node = r.taskNodes[key]
             if not node then
                 node = r:node("W", task.loc, key)
-                node.mob, node.reqs = task.kills ~= nil, {}
+                node.mob = task.kills ~= nil
+                r:setReqs(node, {})
                 r.taskNodes[key] = node
                 append(node)
             end
-            node.reqs[#node.reqs + 1] = { quest = m, task = task }
+            r:addReq(node, { quest = m, task = task })
             m.W[#m.W + 1] = node
             task.placed = true
         end
-        for _, key in ipairs(opts.seed) do
+        for _, key in ipairs(order) do
             local kind, rest = key:match("^(%a):(.+)$")
             if kind == "P" then
                 local m = byId[tonumber(rest)]
@@ -1493,16 +1410,30 @@ function Planner.Plan(zoneMap, ctx, opts)
         end
     end
 
+    if opts.seed then rebuild(opts.seed) end
+
     fill(0, nil, ctx.dungeon ~= nil)
-    local searched, unsearched = false, nil
+    local searched, unsearched, found = false, nil, nil
     if not opts.seed then
         r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
+        -- (the warm-start block goes here)
         frame("start")
         -- A dungeon plan is one run with its lead-up: there is little to search.
         local rounds = ctx.searchRounds or Planner.SEARCH_ITERATIONS
         if rounds > 0 and not ctx.dungeon then
             unsearched = r:snapshot() -- the route as it would be without the search (see the end)
-            search(rounds)
+            found = ns.Search.Run({
+                r = r, candidates = candidates, overhead = opts.overhead,
+                rounds = rounds, work = ctx.searchWork,       -- work: optional budget in work units
+                seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1,
+                weights = opts.weights,                       -- optional, from an earlier search
+                warm = nil,                                   -- true when started from an earlier plan
+                checkpoint = checkpoint, progress = ctx.progress,
+                fill = function(regretWeight, floorRatio) fill(regretWeight, floorRatio) end,
+                takeOut = takeOut,
+                restore = function(snap) r:restore(snap, candidates); sync() end,
+                frame = trace and frame or nil,
+            })
             searched = true
         end
     end
@@ -1623,10 +1554,7 @@ function Planner.Plan(zoneMap, ctx, opts)
     -- that scores higher is the answer: a searched plan is never worse than a plain one.
     if unsearched then
         r:restore(unsearched, candidates)
-        for _, m in ipairs(candidates) do
-            remaining[m] = not r.routed[m] or nil
-            routedIds[m.id] = r.routed[m] or nil
-        end
+        sync()
         local plain = finish(false)
         if plain.score > plan.score then
             plan = plain
@@ -1636,5 +1564,7 @@ function Planner.Plan(zoneMap, ctx, opts)
         end
     end
     plan.trace = trace
+    plan.search = found -- { rounds, work, weights, worth } or nil
+    plan.work = r.work  -- all work units of this plan (build, search, finish of both routes)
     return plan
 end

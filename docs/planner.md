@@ -53,6 +53,18 @@ Not searched: dungeon plans (one run with its lead-up). No beam search was built
 
 The search uses its own random numbers, seeded from the zone, the level and the number of quests, so the same situation always gives the same plan. Before this work the planner did not have that property: quests were walked in memory order, and plans for identical input differed by up to 9%. Quests are now always walked by id.
 
+### Objective and polish
+
+(`core/Objective.lua`. Filled in by the "cheaper rounds" work.)
+
+### Search loop: stopping, removals, acceptance
+
+(`core/Search.lua`. The loop itself: rounds, the four ways of taking quests out, three regret strengths, adaptive weights, annealing. Filled in by the "search loop" work.)
+
+### Plan memory: reuse and warm start
+
+(`core/Memory.lua`. Filled in by the "reuse" work.)
+
 ### Measured (`tests/bench.lua`)
 
 Eight imagined characters (levels 7 to 42, both sides), every shortlisted zone planned from scratch with all flight paths known. Score is XP per hour leaving at the best moment.
@@ -408,6 +420,9 @@ Zones tab). This reverses the original design, which left dungeons out.
 | `ForeverLeveling/core/Travel.lua` | Walking, known flight paths, boats and zeppelins: the seconds (`Seconds`) and the legs behind them (`Route`) |
 | `ForeverLeveling/core/Model.lua` | One quest as stops and tasks |
 | `ForeverLeveling/core/Planner.lua` | The route for one zone |
+| `ForeverLeveling/core/Objective.lua` | What the search maximises (the evaluator interface) |
+| `ForeverLeveling/core/Search.lua` | The search loop over a zone's route |
+| `ForeverLeveling/core/Memory.lua` | Plan memory between re-rankings |
 | `ForeverLeveling/core/Zones.lua` | Planning context, shortlist, ranking, move-on, order stability |
 | `ForeverLeveling/Engine.lua` | Reads game state, runs the planner in the background, publishes the view |
 | `ForeverLeveling/Tracker.lua` | Turns quest-log progress, kills, positions and finished steps into samples for `Learn`; keeps the step log |

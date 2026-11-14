@@ -7,7 +7,7 @@ package.path = root .. "/tests/?.lua;" .. package.path
 local H = require("harness")
 local M = require("mocks")
 
-for _, file in ipairs({ "test_import", "test_data", "test_core", "test_game", "test_realdata" }) do
+for _, file in ipairs({ "test_import", "test_data", "test_core", "test_game", "test_realdata", "test_objective", "test_search", "test_memory" }) do
     local chunk = assert(loadfile(root .. "/tests/" .. file .. ".lua"))
     chunk(H, M)
 end

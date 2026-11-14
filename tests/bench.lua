@@ -5,6 +5,21 @@
 --   .tools/bin/lua5.1 tests/bench.lua            compare the settings below
 --   REF=4000 .tools/bin/lua5.1 tests/bench.lua   also run a long search as the reference
 --   VERBOSE=1 ...                                one line per zone
+--   ROUNDS="40 250" ...                          more configs: searches of that many rounds
+--   ONLY=3 ...                                   one character only (its number in the list)
+-- More options:
+--   SET="name:Module.KEY=value,Module.KEY=value;name2:..."   add configs; Module is Planner,
+--        Search, Objective or Zones; a value is a number, true, false, nil or a string.
+--        Example: SET="dink:Objective.MODE=dinkelbach;rrt:Search.ACCEPT=rrt,Search.RRT_MARGIN=0.01"
+--   ONLYSET=1     skip the built-in configs except "old" and "search+exact" (shown as "base")
+--   BUDGET="0.25 0.5 1 2"   per config, one run per multiple of the search work "base" spent on
+--        each zone (a zone's plan.search.work), rounds capped at 100000; adds a curve table
+--   SALTS="0 1 2 3 4"       run every config once per Search.SEED_SALT; shows the mean over salts
+--        and the standard error of the mean-zone figure
+--   REPEAT=3      CPU ms = the minimum over repeats (scores are deterministic, time is noisy)
+--   ITIN=1        also run Zones.Itinerary per character: its XP and ms
+-- Columns: "work k" = thousand work units (plan.work, summed over zones, deterministic);
+-- "ms/kwork" = CPU ms per thousand work units, starred when it differs from base by over 20%.
 local root = (arg and arg[0] and arg[0]:match("^(.*)/tests/[^/]+$")) or "."
 package.path = root .. "/tests/?.lua;" .. package.path
 local print = function(...) io.write(table.concat({ ... }, " "), "\n") end
@@ -24,30 +39,79 @@ local CHARACTERS = {
     { 25, "Horde", "WARLOCK", 5, 1424, 62.0, 20.0, "Hillsbrad, Tarren Mill" },
 }
 
--- name, settings on ns.Planner
+-- A config is { name, overrides } with overrides = list of { Module, KEY, value } applied to the
+-- freshly loaded addon: { "Planner", "EXACT_WINDOW", 0 } sets ns.Planner.EXACT_WINDOW = 0.
+local function planner(t)
+    local list = {}
+    for k, v in pairs(t) do list[#list + 1] = { "Planner", k, v } end
+    table.sort(list, function(a, b) return a[2] < b[2] end)
+    return list
+end
+
+local ONLYSET = os.getenv("ONLYSET") and os.getenv("ONLYSET") ~= "" and os.getenv("ONLYSET") ~= "0"
 local CONFIGS = {
-    { "old", { SEARCH_ITERATIONS = 0, EXACT_WINDOW = 0 } },
-    { "search", { EXACT_WINDOW = 0 } },
-    { "search+exact", {} },
-    { "today's level", { LEVELS_AHEAD = 0 } }, -- as above, but valued without level-ups (scores are not comparable: see CPU)
+    { "old", planner({ SEARCH_ITERATIONS = 0, EXACT_WINDOW = 0 }) },
 }
-if os.getenv("ROUNDS") then -- compare search lengths: ROUNDS="40 250"
-    for n in os.getenv("ROUNDS"):gmatch("%d+") do
-        CONFIGS[#CONFIGS + 1] = { "search " .. n, { SEARCH_ITERATIONS = tonumber(n) } }
+local BASE -- index of the config the budgets and the cost calibration refer to
+if ONLYSET then
+    CONFIGS[2] = { "base", {} }
+    BASE = 2
+else
+    CONFIGS[2] = { "search", planner({ EXACT_WINDOW = 0 }) }
+    CONFIGS[3] = { "search+exact", {} }
+    CONFIGS[4] = { "today's level", planner({ LEVELS_AHEAD = 0 }) } -- as above, but valued without level-ups (scores are not comparable: see CPU)
+    BASE = 3
+    if os.getenv("ROUNDS") then -- compare search lengths: ROUNDS="40 250"
+        for n in os.getenv("ROUNDS"):gmatch("%d+") do
+            CONFIGS[#CONFIGS + 1] = { "search " .. n, planner({ SEARCH_ITERATIONS = tonumber(n) }) }
+        end
+    end
+    if os.getenv("REF") then
+        CONFIGS[#CONFIGS + 1] = { "reference", planner({ SEARCH_ITERATIONS = tonumber(os.getenv("REF")) }) }
     end
 end
-if os.getenv("REF") then
-    CONFIGS[#CONFIGS + 1] = { "reference", { SEARCH_ITERATIONS = tonumber(os.getenv("REF")) } }
+local REFERENCE
+for ci, c in ipairs(CONFIGS) do if c[1] == "reference" then REFERENCE = ci end end
+
+local function parseValue(v)
+    if v == "true" then return true elseif v == "false" then return false elseif v == "nil" then return nil end
+    return tonumber(v) or v
+end
+local MODULES = { Planner = true, Search = true, Objective = true, Zones = true }
+if os.getenv("SET") then
+    for spec in os.getenv("SET"):gmatch("[^;]+") do
+        local name, rest = spec:match("^%s*([^:]+):(.*)$")
+        assert(name, "SET: expected name:Module.KEY=value in '" .. spec .. "'")
+        local list = {}
+        for item in rest:gmatch("[^,]+") do
+            local mod, key, value = item:match("^%s*(%a+)%.([%w_]+)=(.*)$")
+            assert(mod and MODULES[mod], "SET: unknown module in '" .. item .. "'")
+            list[#list + 1] = { mod, key, parseValue(value) }
+        end
+        CONFIGS[#CONFIGS + 1] = { name, list }
+    end
+end
+
+local function numbers(name, default)
+    local out = {}
+    for n in (os.getenv(name) or default):gmatch("%-?[%d%.]+") do out[#out + 1] = tonumber(n) end
+    return out
 end
 local only = os.getenv("ONLY") and tonumber(os.getenv("ONLY"))
+local SALTS = numbers("SALTS", "0")
+local BUDGETS = os.getenv("BUDGET") and numbers("BUDGET", "") or {}
+local REPEAT = math.max(1, tonumber(os.getenv("REPEAT")) or 1)
+local ITIN = os.getenv("ITIN") and os.getenv("ITIN") ~= "" and os.getenv("ITIN") ~= "0"
 
-local function run(char, settings)
+-- salt: Search.SEED_SALT; budget: { [map] = work units } for one search per zone (rounds uncapped)
+local function run(char, overrides, salt, budget)
     M.reset(); M.install()
     local ns = H.loadAddon()
     local level, faction, class, race, map, x, y = unpack(char)
     ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build })
     ns.Data.BuildIndex()
-    for k, v in pairs(settings) do ns.Planner[k] = v end
+    for _, o in ipairs(overrides) do ns[o[1]][o[2]] = o[3] end
+    ns.Search.SEED_SALT = salt or 0
     local completed = {}
     for id in pairs(ns.data.quests) do
         local q = ns.Data.GetQuest(id)
@@ -64,62 +128,217 @@ local function run(char, settings)
         if now - last > longest then longest = now - last end
         last = now
     end
+    local origPlan
+    if budget then -- Rank plans every zone through ns.Zones.PlanZone: hand each its own search budget
+        origPlan = ns.Zones.PlanZone
+        local plan = origPlan
+        ns.Zones.PlanZone = function(zone, ctx, ...)
+            local was, wasWork = ctx.searchRounds, ctx.searchWork
+            if budget[zone] then ctx.searchRounds, ctx.searchWork = 100000, budget[zone] end
+            local result = plan(zone, ctx, ...)
+            ctx.searchRounds, ctx.searchWork = was, wasWork
+            return result
+        end
+    end
     local t0 = os.clock()
     last = t0
-    local ranked = ns.Zones.Rank(ns.Zones.Context(state))
-    local out = { ms = (os.clock() - t0) * 1000, longest = longest * 1000, zones = {}, order = {} }
+    local ctx = ns.Zones.Context(state)
+    local ranked = ns.Zones.Rank(ctx)
+    local out = { ms = (os.clock() - t0) * 1000, longest = longest * 1000, zones = {}, order = {}, work = 0, searchWork = {} }
+    if budget then ns.Zones.PlanZone = origPlan end -- (the itinerary below plans with its own settings)
     for _, z in ipairs(ranked) do
         out.zones[z.map] = { score = z.plan.score, full = z.plan.fullRate, quests = z.plan.quests, steps = #z.plan.steps }
         out.order[#out.order + 1] = z.map
+        out.work = out.work + (z.plan.work or 0)
+        if z.plan.search then out.searchWork[z.map] = z.plan.search.work end
+    end
+    if ITIN then
+        local t1 = os.clock()
+        local it = ns.Zones.Itinerary(state, ctx, ranked)
+        out.itinMs = (os.clock() - t1) * 1000
+        out.itinXP = it and it.xp or 0
     end
     return out
 end
 
+-- The minimum CPU time over REPEAT identical runs (scores and work are deterministic).
+local function measured(char, overrides, salt, budget)
+    local out = run(char, overrides, salt, budget)
+    for _ = 2, REPEAT do
+        local again = run(char, overrides, salt, budget)
+        out.ms, out.longest = math.min(out.ms, again.ms), math.min(out.longest, again.longest)
+        if out.itinMs then out.itinMs = math.min(out.itinMs, again.itinMs) end
+    end
+    return out
+end
+
+-- results[ci][i][si] = the plain run of config ci, character i, salt SALTS[si]
 local results = {}
 for ci, config in ipairs(CONFIGS) do
     results[ci] = {}
     for i, char in ipairs(CHARACTERS) do
-        if not only or only == i then results[ci][i] = run(char, config[2]) end
+        if not only or only == i then
+            results[ci][i] = {}
+            for si, salt in ipairs(SALTS) do
+                -- without a search (the first config) the salt changes nothing: run it once
+                results[ci][i][si] = (ci == 1 and si > 1) and results[ci][i][1] or measured(char, config[2], salt)
+            end
+        end
+    end
+end
+
+-- budgeted[ci][bi][i][si]: every config but "old", with a search budget of BUDGETS[bi] x what base spent
+local budgeted = {}
+if #BUDGETS > 0 then
+    for ci = 2, #CONFIGS do
+        budgeted[ci] = {}
+        for bi, mult in ipairs(BUDGETS) do
+            budgeted[ci][bi] = {}
+            for i, char in ipairs(CHARACTERS) do
+                if not only or only == i then
+                    budgeted[ci][bi][i] = {}
+                    local baseRun = results[BASE][i][1]
+                    local budget = {}
+                    for map, w in pairs(baseRun.searchWork) do budget[map] = math.max(1, mult * w) end
+                    for si, salt in ipairs(SALTS) do
+                        budgeted[ci][bi][i][si] = measured(char, CONFIGS[ci][2], salt, budget)
+                    end
+                end
+            end
+        end
     end
 end
 
 local function pct(a, b) return b > 0 and (a / b - 1) * 100 or 0 end
-print(string.format("%-28s %-13s %8s %8s %8s %9s %9s %8s", "character", "settings", "best", "mean", "worst", "top zone", "CPU ms", "stall ms"))
-local totals = {}
-for i, char in ipairs(CHARACTERS) do
-    local base = results[1][i]
-    for ci, config in ipairs(CONFIGS) do
-        local res = base and results[ci][i]
-        if res then
-            -- per zone: this setting's score against the first setting's
-            local sum, n, best, worst = 0, 0, -1e9, 1e9
-            for map, z in pairs(base.zones) do
-                local mine = res.zones[map]
-                if mine and z.score > 0 then
-                    local d = pct(mine.score, z.score)
-                    sum, n, best, worst = sum + d, n + 1, math.max(best, d), math.min(worst, d)
-                    if os.getenv("VERBOSE") then
-                        print(string.format("    map %5d  %-13s %7.0f XP/h (%+5.1f%%)  whole route %7.0f XP/h  %2d quests %3d steps",
-                            map, config[1], mine.score, d, mine.full, mine.quests, mine.steps))
-                    end
-                end
+local function sortedMaps(zones)
+    local maps = {}
+    for map in pairs(zones) do maps[#maps + 1] = map end
+    table.sort(maps)
+    return maps
+end
+
+-- One run against the "old" run of the same character: sum, count, best, worst, top-zone gain.
+local function compare(base, res, verbose, name)
+    local sum, n, best, worst = 0, 0, -1e9, 1e9
+    for _, map in ipairs(sortedMaps(base.zones)) do
+        local z, mine = base.zones[map], res.zones[map]
+        if mine and z.score > 0 then
+            local d = pct(mine.score, z.score)
+            sum, n, best, worst = sum + d, n + 1, math.max(best, d), math.min(worst, d)
+            if verbose then
+                print(string.format("    map %5d  %-13s %7.0f XP/h (%+5.1f%%)  whole route %7.0f XP/h  %2d quests %3d steps",
+                    map, name, mine.score, d, mine.full, mine.quests, mine.steps))
             end
-            local top = pct(res.zones[res.order[1]] and res.zones[res.order[1]].score or 0, base.zones[base.order[1]] and base.zones[base.order[1]].score or 0)
-            print(string.format("%-28s %-13s %+7.1f%% %+7.1f%% %+7.1f%% %+8.1f%% %9.0f %8.1f",
-                ci == 1 and (char[1] .. " " .. char[8]) or "", config[1], best, n > 0 and sum / n or 0, worst, top, res.ms, res.longest))
-            local t = totals[ci] or { sum = 0, n = 0, top = 0, chars = 0, ms = 0, longest = 0, worst = 1e9 }
-            totals[ci] = t
-            t.sum, t.n, t.top, t.chars, t.ms = t.sum + sum, t.n + n, t.top + top, t.chars + 1, t.ms + res.ms
-            t.longest, t.worst = math.max(t.longest, res.longest), math.min(t.worst, worst)
+        end
+    end
+    local top = pct(res.zones[res.order[1]] and res.zones[res.order[1]].score or 0, base.zones[base.order[1]] and base.zones[base.order[1]].score or 0)
+    return sum, n, best, worst, top
+end
+
+local function mean(list)
+    local s = 0
+    for _, v in ipairs(list) do s = s + v end
+    return #list > 0 and s / #list or 0
+end
+local function sem(list)
+    if #list < 2 then return nil end
+    local m, ss = mean(list), 0
+    for _, v in ipairs(list) do ss = ss + (v - m) ^ 2 end
+    return math.sqrt(ss / (#list - 1)) / math.sqrt(#list)
+end
+
+-- Per config: aggregates over characters (and per salt, for the standard error).
+local totals = {}
+local header = string.format("%-28s %-13s %8s %8s %8s %9s %9s %8s %8s %9s", "character", "settings", "best", "mean", "worst", "top zone", "CPU ms", "stall ms", "work k", "ms/kwork")
+if ITIN then header = header .. string.format(" %9s %8s", "itin XP", "itin ms") end
+print(header)
+-- ratio of CPU ms to work for base, per character: the calibration other configs are held to
+local calibration = {}
+for i in ipairs(CHARACTERS) do
+    local b = results[BASE][i]
+    if b and b[1].work > 0 then calibration[i] = b[1].ms / (b[1].work / 1000) end
+end
+for i, char in ipairs(CHARACTERS) do
+    for ci, config in ipairs(CONFIGS) do
+        local runs = results[ci][i]
+        if runs then
+            local bests, means, worsts, tops, mss, longs, works, itinXP, itinMs = {}, {}, {}, {}, {}, {}, {}, {}, {}
+            for si = 1, #SALTS do
+                local res = runs[si]
+                local sum, n, best, worst, top = compare(results[1][i][1], res, os.getenv("VERBOSE") and si == 1, config[1])
+                bests[si], means[si], worsts[si], tops[si] = best, n > 0 and sum / n or 0, worst, top
+                mss[si], longs[si], works[si] = res.ms, res.longest, res.work
+                itinXP[si], itinMs[si] = res.itinXP or 0, res.itinMs or 0
+                local t = totals[ci] or { sum = {}, n = {}, top = {}, chars = 0, ms = 0, longest = 0, worst = 1e9, work = 0, itinXP = 0, itinMs = 0 }
+                totals[ci] = t
+                t.sum[si], t.n[si], t.top[si] = (t.sum[si] or 0) + sum, (t.n[si] or 0) + n, (t.top[si] or 0) + top
+                t.worst = math.min(t.worst, worst)
+            end
+            local t = totals[ci]
+            t.chars, t.ms, t.longest = t.chars + 1, t.ms + mean(mss), math.max(t.longest, mean(longs))
+            t.work, t.itinXP, t.itinMs = t.work + mean(works), t.itinXP + mean(itinXP), t.itinMs + mean(itinMs)
+            local work = mean(works)
+            local ratio = work > 0 and mean(mss) / (work / 1000) or 0
+            local flag = (calibration[i] and ratio > 0 and math.abs(ratio / calibration[i] - 1) > 0.2) and "*" or " "
+            local line = string.format("%-28s %-13s %+7.1f%% %+7.1f%% %+7.1f%% %+8.1f%% %9.0f %8.1f %8.0f %8.2f%s",
+                ci == 1 and (char[1] .. " " .. char[8]) or "", config[1], mean(bests), mean(means), mean(worsts), mean(tops),
+                mean(mss), mean(longs), work / 1000, ratio, flag)
+            if ITIN then line = line .. string.format(" %9.0f %8.0f", mean(itinXP), mean(itinMs)) end
+            print(line)
         end
     end
 end
 print("")
-print(string.format("%-13s %12s %12s %12s %12s %10s", "settings", "mean zone", "worst zone", "top zone", "CPU ms/char", "stall ms"))
+print(string.format("%-13s %12s %12s %12s %12s %10s %9s %9s%s", "settings", "mean zone", "worst zone", "top zone", "CPU ms/char", "stall ms", "work k/ch", "ms/kwork",
+    (#SALTS > 1 and "   (mean zone: standard error)" or "") .. (REFERENCE and "   gap closed" or "")))
+local function meanZone(t, si) return t.n[si] > 0 and t.sum[si] / t.n[si] or 0 end
+local function overall(t)
+    local per = {}
+    for si = 1, #SALTS do per[si] = meanZone(t, si) end
+    return mean(per), sem(per)
+end
 for ci, config in ipairs(CONFIGS) do
     local t = totals[ci]
     if t then
-        print(string.format("%-13s %+11.1f%% %+11.1f%% %+11.1f%% %12.0f %10.1f", config[1], t.n > 0 and t.sum / t.n or 0, t.worst,
-            t.top / t.chars, t.ms / t.chars, t.longest))
+        local mz, se = overall(t)
+        local tops = {}
+        for si = 1, #SALTS do tops[si] = t.top[si] / t.chars end
+        local ratio = t.work > 0 and t.ms / (t.work / 1000) or 0
+        local line = string.format("%-13s %+11.1f%% %+11.1f%% %+11.1f%% %12.0f %10.1f %9.0f %9.2f", config[1], mz, t.worst, mean(tops),
+            t.ms / t.chars, t.longest, t.work / t.chars / 1000, ratio)
+        if se then line = line .. string.format("   +-%.2f", se) end
+        if REFERENCE and totals[BASE] then
+            local b, r = overall(totals[BASE]), overall(totals[REFERENCE])
+            if ci ~= 1 and r ~= b then line = line .. string.format("   %+.0f%%", (mz - b) / (r - b) * 100) end
+        end
+        print(line)
+        if ITIN then print(string.format("              itinerary: %.0f XP/char, %.0f ms/char", t.itinXP / t.chars, t.itinMs / t.chars)) end
+    end
+end
+
+if #BUDGETS > 0 then
+    print("")
+    print("Per-zone search budget as a multiple of base's search work: mean zone % vs old (worst zone % in parentheses)")
+    local line = string.format("%-13s", "settings")
+    for _, mult in ipairs(BUDGETS) do line = line .. string.format(" %17s", "x" .. mult) end
+    print(line)
+    for ci = 2, #CONFIGS do
+        line = string.format("%-13s", CONFIGS[ci][1])
+        for bi in ipairs(BUDGETS) do
+            local perSalt, worst = {}, 1e9
+            for si = 1, #SALTS do
+                local sum, n = 0, 0
+                for i in ipairs(CHARACTERS) do
+                    local res = budgeted[ci][bi][i] and budgeted[ci][bi][i][si]
+                    if res then
+                        local s, k, _, w = compare(results[1][i][1], res)
+                        sum, n, worst = sum + s, n + k, math.min(worst, w)
+                    end
+                end
+                perSalt[si] = n > 0 and sum / n or 0
+            end
+            line = line .. string.format(" %+8.1f%% (%+5.1f%%)", mean(perSalt), worst)
+        end
+        print(line)
     end
 end
