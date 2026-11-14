@@ -46,6 +46,7 @@ local ICON = {
 local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 local DUNGEON_ICON = "|TInterface\\Minimap\\Dungeon:16:16:0:0|t " -- drawn inside the text, before a dungeon's name
 local BAR = "Interface\\TargetingFrame\\UI-StatusBar"
+local DIVIDER = "Interface\\Common\\UI-TooltipDivider-Transparent"
 
 local root, rows, state = nil, {}, { tab = "route", scroll = 0, models = {} }
 UI.rows, UI.state = rows, state -- read by tests
@@ -639,10 +640,11 @@ local function newRow(parent)
     r.rule:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.rule:SetHeight(1)
     -- a divider row: a line across the list (between "Get before you go" and the route)
-    r.divider = tex(r, "ARTWORK", { C.warn[1], C.warn[2], C.warn[3], 0.85 })
+    -- (the game's own tooltip divider: a whitish line that fades out at both ends)
+    r.divider = art(r, "ARTWORK", DIVIDER, { 1, 1, 1, 0.9 })
     r.divider:SetPoint("LEFT", PAD, 0)
     r.divider:SetPoint("RIGHT", -PAD, 0)
-    r.divider:SetHeight(2)
+    r.divider:SetHeight(8)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
