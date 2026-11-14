@@ -457,8 +457,10 @@ Zones tab). This reverses the original design, which left dungeons out.
 - **The plan**: lead-up quests, then every dungeon quest accepted, then one "Run <dungeon>" step
   at the entrance for all of them, then the turn-ins. A quest given or turned in inside the
   dungeon is placed at the entrance.
-- **Shortlist**: up to 3 dungeons whose level range fits (from the bottom of its suggested range
-  to 2 above its top; the entrance's minimum level alone is not enough) and that still have quests to do, or that have a quest in your log.
+- **Shortlist**: up to 3 dungeons whose level range fits: from a quarter of the way into the
+  suggested range (`Zones.DUNGEON_FROM`; 29-38 is offered from 31), or from the highest level
+  one of its quests still to do asks for when that is more (`Zones.DungeonFrom`), to 2 above
+  its top and that still have quests to do, or that have a quest in your log.
 - **Assumptions, not measurements**: a run takes 15 minutes plus 6 per boss (30 minutes to 2
   hours); it has 20 kills plus 12 per boss, each paying an elite's XP at the dungeon's middle
   level shared by five. No time is charged for finding the group. Loot is not valued.

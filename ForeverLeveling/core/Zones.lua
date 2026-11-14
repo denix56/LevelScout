@@ -10,6 +10,7 @@ local Geo, Cost, Travel, Planner = ns.Geo, ns.Cost, ns.Travel, ns.Planner
 
 Zones.SHORTLIST = 6
 Zones.DUNGEON_SHORTLIST = 3
+Zones.DUNGEON_FROM = 0.25   -- a dungeon is offered from this far into its suggested level range
 Zones.MOVE_ON_ENTER = 1.20  -- suggest another zone when it beats this one by 20%...
 Zones.MOVE_ON_EXIT = 1.05   -- ...and keep suggesting until the lead falls under 5%
 Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% better
@@ -204,6 +205,30 @@ local function dungeonFor(d, ctx)
         xp = math.floor(kills * Cost.MobXP(ctx.level, mobLevel, false, Cost.DUNGEON_GROUP, true) * (1 + (ctx.xpBonus or 0)) + 0.5) }
 end
 
+--- The level a dungeon is offered from. The bottom of its suggested range is where a group can
+--- just about enter, so it is a quarter of the way into the range (Zones.DUNGEON_FROM), never
+--- under the entrance's minimum. A quest of the dungeon this character has still to do and that
+--- asks for a higher level moves it up to that level (one run then takes every quest), unless
+--- it asks for more than the top of the range.
+function Zones.DungeonFrom(d, ctx)
+    local from = d.lo + math.floor((d.hi - d.lo) * Zones.DUNGEON_FROM + 0.5)
+    from = math.min(math.max(from, d.min or 0), math.max(d.hi, d.min or 0))
+    local Data, avail = ns.Data, ctx and ctx.avail
+    if not avail then return from end
+    local completed = avail.completed or {}
+    for _, id in ipairs(d.quests) do
+        local q = Data.GetQuest(id)
+        if q and q.minLevel > from and q.minLevel <= d.hi and not completed[id] and not ctx.log[id]
+            and not (q.flags.repeatable or q.flags.daily or q.flags.weekly or q.flags.event)
+            and not (ns.Model.Unconfirmed(q) and not d.confirmed[id]) then
+            -- Open to this side, race and class; a quest that only waits for its lead-up counts.
+            local open, why = Data.IsAvailable(id, avail)
+            if open or (why and why:find("^prerequisite")) then from = q.minLevel end
+        end
+    end
+    return from
+end
+
 --- Dungeons worth planning at this level: those with a quest in the log, or with quests still
 --- to do. At most `max`, most quests first.
 function Zones.DungeonShortlist(ctx, always, max)
@@ -220,7 +245,7 @@ function Zones.DungeonShortlist(ctx, always, max)
                 n = n + 1
             end
         end
-        local fits = ctx.level >= d.lo and ctx.level <= d.hi + 2 -- not below its suggested range
+        local fits = ctx.level <= d.hi + 2 and ctx.level >= Zones.DungeonFrom(d, ctx)
         local forced = zone == always
         if n > 0 and (fits or forced or inLog > 0) then
             out[#out + 1] = { map = zone, quests = n, forced = forced, lo = d.lo, hi = d.hi, dungeon = true, name = d.name }
