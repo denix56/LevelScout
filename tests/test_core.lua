@@ -767,6 +767,25 @@ H.suite("Dungeons", function()
         ok(indexOf(plan(true), "T:40"), "finished: turned in")
     end)
 
+    test("a dungeon waits for the level its quests ask for", function()
+        local function from(min, extra)
+            local ns = load(function(data)
+                data.quests[15] = quest({ name = "Keep Secrets", xp = 1500, min = min, flags = "d", starts = "n101", ends = "n201",
+                    preAll = "16", objectives = "c201:1:C" })
+            end)
+            local ctx = ns.Zones.Context(state(extra))
+            local listed = false
+            for _, z in ipairs(ns.Zones.DungeonShortlist(ctx)) do listed = listed or z.map == -900 end
+            return ns.Zones.DungeonFrom(ns.Zones.Dungeon(-900), ctx), listed
+        end
+        eq({ from(10, { level = 9 }) }, { 10, false }, "a quest asks for level 10: no run at 9")
+        eq({ from(10, { level = 10 }) }, { 10, true })
+        eq({ from(10, { level = 9, completed = { [15] = true } }) }, { 8, true }, "that quest is done: nothing to wait for")
+        eq({ from(13, { level = 9 }) }, { 8, true }, "asks for more than the dungeon's top level: not waited for")
+        local _, inLog = from(10, { level = 9, log = { { id = 5, isComplete = false, objectives = {} } } })
+        ok(inLog, "a dungeon quest in the log: offered whatever the level")
+    end)
+
     test("dungeons are shortlisted by level and ranked with the zones", function()
         local ns = load()
         local function has(extra)
@@ -777,9 +796,9 @@ H.suite("Dungeons", function()
         local z = has()
         ok(z and z.dungeon and #z.plan.steps > 0)
         eq(has({ level = 4 }), nil, "below the dungeon's minimum level")
-        eq(has({ level = 6 }), nil, "may enter at 6, but its suggested range starts at 7: not offered")
+        eq(has({ level = 7 }), nil, "suggested 7-12: offered from a quarter of the way in, level 8")
         local picked = false
-        for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state({ level = 6 })), -900)) do picked = picked or z.map == -900 end
+        for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state({ level = 7 })), -900)) do picked = picked or z.map == -900 end
         ok(picked, "chosen by hand: still planned")
         eq(has({ completed = { [5] = true, [15] = true } }), nil, "nothing left to do there")
         local log = { { id = 5, isComplete = true, objectives = {} } }
