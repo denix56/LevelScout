@@ -261,6 +261,8 @@ H.suite("Engine and window (real data)", function()
         eq(ForeverLevelingFrame.title.text, "Map 1429", "no map names in the test client")
         contains(ForeverLevelingFrame.summaryText.text, "steps")
         ok(tonumber((ForeverLevelingFrame.rate.text:gsub("k", ""))), "XP per hour is shown")
+        eq(ForeverLevelingFrame.rate.text, ns.Format.Number(view.plan.score),
+            "the header shows the rate judged on at least an hour, not a short route's pace")
         local texts = rowTexts(ns)
         ok(#texts >= 5, "rows are drawn")
         ok(ns.UI.rows[1].model.current, "the first row is the current step")

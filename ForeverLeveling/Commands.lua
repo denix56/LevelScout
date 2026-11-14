@@ -160,7 +160,7 @@ SlashCmdList.FOREVERLEVELING = function(msg)
     elseif cmd == "plan" then
         local v = ns.Engine.view
         if not v.plan then ns.Print("no plan yet (%s)", tostring(v.status)); return end
-        ns.Print("%s: %s, %s XP/h", tostring(v.zoneName), ns.Format.PlanSummary(v.plan), ns.Format.Number(v.plan.rate))
+        ns.Print("%s: %s, %s XP/h", tostring(v.zoneName), ns.Format.PlanSummary(v.plan), ns.Format.Number(v.plan.score))
         for i, step in ipairs(v.plan.steps) do
             if i > 12 then ns.Print("  ... %d more", #v.plan.steps - 12); break end
             ns.Print("  %d. %s%s", i, ns.Format.StepTitle(step), step.loc and step.loc.mx and string.format(" (%.1f, %.1f)", step.loc.mx, step.loc.my) or "")

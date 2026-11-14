@@ -835,8 +835,10 @@ local function build()
     tooltip(summary, function()
         local plan = Engine.view.plan
         if not plan or #plan.steps == 0 then return nil end
+        local short = plan.seconds < ns.Planner.MIN_HORIZON -- the route ends before the hour it is judged on
         return { { "XP per hour" }, { "Following this route and leaving at the best moment. Travel, kills and quest rewards are counted." },
-            { "Whole route", right = Format.Number(plan.fullRate) .. " XP/h" },
+            { short and "The route is shorter than an hour: the time left over earns nothing here." or false },
+            { short and "Pace while it lasts" or "Whole route", right = Format.Number(short and plan.rate or plan.fullRate) .. " XP/h" },
             { (Engine.view.xpBonus or 0) > 0 and "XP buffs" or false, right = Format.Bonus(Engine.view) },
             { (Engine.view.restedPool or 0) > 0 and "Rested" or false,
                 right = Format.Number((Engine.view.restedPool or 0) / 2) .. " bonus XP on kills" },
@@ -1047,7 +1049,9 @@ function UI.Refresh()
     if ready and plan and #plan.steps > 0 then
         root.summaryText:SetText(paused and (hex(C.warn) .. (view.message or "Paused") .. "|r  |cff5f646e·|r  the route goes on outside")
             or Format.PlanSummary(plan))
-        root.rate:SetText(Format.Number(plan.rate))
+        -- the score, not plan.rate: a route shorter than an hour is still judged on an hour of play,
+        -- so four turn-ins in two minutes do not read as hundreds of thousands per hour
+        root.rate:SetText(Format.Number(plan.score))
         root.rate:Show(); root.rateSub:Show()
     else
         root.summaryText:SetText(ready and plan and Format.PlanSummary(plan) or (view.message or ""))
