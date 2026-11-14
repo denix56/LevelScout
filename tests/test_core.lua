@@ -822,6 +822,16 @@ H.suite("Dungeons", function()
         eq(ns.Zones.ZoneAt(ns.Geo.Loc(99, 25, 50)), 1, "the west half of the continent map is zone 1")
         eq(ns.Zones.ZoneAt(ns.Geo.Loc(99, 75, 50)), 2)
         eq(ns.Zones.ZoneAt(ns.Geo.WorldLoc(0, 99999, 99999)), nil, "outside every zone")
+        -- zone maps are rectangles and can overlap: a zone named in `prefer` wins over the smallest
+        local ns2 = load(function(data)
+            data.world.maps[99] = { c = 0, t = 0, l = 0, h = 1000, w = 2000 }
+            data.world.maps[2] = { c = 0, t = 0, l = -500, h = 500, w = 500 } -- small, inside zone 1's rectangle
+        end)
+        ns2.Geo.Init(ns2.data.world)
+        local spot = ns2.Geo.Loc(99, 35, 25) -- inside both
+        eq(ns2.Zones.ZoneAt(spot), 2, "the smallest")
+        eq(ns2.Zones.ZoneAt(spot, { 1 }), 1, "the zone being planned")
+        eq(ns2.Zones.ZoneAt(spot, { 3, 1 }), 1, "the first preferred zone that contains it")
         eq(ns.Zones.ZoneAt(nil), nil)
     end)
 

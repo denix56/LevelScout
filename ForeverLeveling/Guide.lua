@@ -80,8 +80,8 @@ local function evaluate(step, travel)
     -- the step's zone when it is not the one we are in (zones, not the maps the points were
     -- recorded on: a camp's spots can be on the continent map)
     local zoneOf = ns.Zones and ns.Zones.ZoneAt
-    local stepZone = zoneOf and zoneOf(step.loc) or step.loc.map
     local hereZone = zoneOf and zoneOf(here) or map
+    local stepZone = zoneOf and zoneOf(step.loc, { hereZone }) or step.loc.map
     if stepZone ~= hereZone then out.zone = mapName(stepZone) end
     local parts = { out.zone or "" }
     for _, leg in ipairs(out.legs) do

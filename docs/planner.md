@@ -552,7 +552,10 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
     Mountains  ·  ..."), on every such row; on the current row the way there starts with it.
     The zone is the one the step's spot lies in (`Zones.ZoneAt`), not the map the spot was
     recorded on: Forever-observed objective spots can be on the continent map, which made
-    camps in Stranglethorn read "In Eastern Kingdoms".
+    camps in Stranglethorn read "In Eastern Kingdoms". Zone maps are rectangles and
+    neighbours overlap (the north of Stranglethorn lies inside Westfall's rectangle), so the
+    zone being planned and the zone you stand in win when their map contains the spot; only
+    then the smallest map that does.
   - There was a "Get before you go" list: these quests named above the route, not weighed.
     Standing at the giver then moved the quest into the route, where it could be weighed out
     and vanish from both (Ansirem's Key). Removed: a quest is either in the route or left out.

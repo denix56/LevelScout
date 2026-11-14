@@ -373,7 +373,8 @@ local function routeRows(view)
         local here = step.loc
         -- (the zone the step is in, not the map its spots were recorded on: a camp can come
         -- from spots on the continent map)
-        local hereZone = here and (ns.Zones.ZoneAt(here) or here.map)
+        local prefer = { view.zone, view.here }
+        local hereZone = here and (ns.Zones.ZoneAt(here, prefer) or here.map)
         local outside = (view.zone or 0) > 0 and hereZone and hereZone ~= view.zone and zoneName(hereZone) or nil
         -- the step the waypoint follows: the first one, unless that is a quest started from an
         -- item in the bags (nothing to walk to), then the one after it
@@ -393,7 +394,7 @@ local function routeRows(view)
             -- later steps: a step outside the planned zone always names it, highlighted; inside
             -- it, the zone is named where it is not the zone of the step before (coming back)
             local before = groups[i - 1] and groups[i - 1].loc
-            local beforeZone = before and (ns.Zones.ZoneAt(before) or before.map)
+            local beforeZone = before and (ns.Zones.ZoneAt(before, prefer) or before.map)
             if outside then
                 detail = prefixed(detail, outsideTag(outside))
             elseif beforeZone and hereZone and beforeZone ~= hereZone then
