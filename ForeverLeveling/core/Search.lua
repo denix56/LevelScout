@@ -14,9 +14,11 @@ local max, min, floor, huge = math.max, math.min, math.floor, math.huge
 Search.SEED_SALT = 0       -- bench only: a different random sequence (0 = as before)
 Search.REGRET = { 0, 1, 2.5 }
 
--- Every new behaviour below is off (or neutral) by default; the bench turns them on with SET=.
+-- Defaults set from the bench (docs/planner.md, "Search loop"): "outsiders once" on; record-to-record
+-- acceptance, early stop, restarts and the extra removals off (rrt cost 1-2% of the itinerary's XP).
+-- The bench changes them with SET=.
 Search.ACCEPT = "anneal"      -- "anneal": allowance shrinking to nothing; "rrt": within RRT_MARGIN of the best
-Search.RRT_MARGIN = 0.01      -- record-to-record: a round is kept when within this share of the best
+Search.RRT_MARGIN = 0.005     -- record-to-record: a round is kept when within this share of the best
 Search.RESTART_AFTER = nil    -- go back to the best route after this many rounds without a new best
 Search.STALL_ROUNDS = nil     -- stop after this many rounds without a new best (nil = never)
 Search.STALL_ROUNDS_WARM = 25 -- the same for a search started from an earlier plan
@@ -26,7 +28,7 @@ Search.STALL_FROM = 0         -- no early stop before this share of the rounds (
 Search.EXTRA_OPS = false      -- more ways to take quests out: true = chain, camp, detours; "all" adds one place;
                               -- or a comma list of short names (chain,camp,detour,place)
 Search.WEIGHT_CARRY = 0.5     -- saved operator weights count this much, 1 - this towards 1
-Search.OUTSIDERS = false      -- "once": in a repair, quests that were already out are tried on the first pass only
+Search.OUTSIDERS = "once"     -- "once": in a repair, quests that were already out are tried on the first pass only
 
 local function stopsOf(m)
     local nodes = {}

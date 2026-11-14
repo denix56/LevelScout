@@ -208,7 +208,7 @@ H.suite("Search", function()
             eq(table.concat(a.order, " "), table.concat(b.order, " "))
             ok(#a.steps > 0)
         end
-        ok(ns.Search.OUTSIDERS == false and ns.Search.ACCEPT == "anneal", "settings restored")
+        ok(ns.Search.OUTSIDERS == "once" and ns.Search.ACCEPT == "anneal", "settings restored (the defaults)")
     end)
 
     test("saved weights: by name, blended towards 1, new operators start at 1", function()

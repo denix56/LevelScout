@@ -67,7 +67,7 @@ Measured (5 salts, equal work, mean zone vs the old planner): at x0.5 / x1 / x2 
 
 ### Search loop: stopping, removals, acceptance
 
-`core/Search.lua` holds the loop: rounds, ways of taking quests out, three regret strengths, adaptive weights, acceptance. Everything below is a setting on `ns.Search` and is off by default (plans are then identical to before); the numbers behind the defaults are in the integration notes.
+`core/Search.lua` holds the loop: rounds, ways of taking quests out, three regret strengths, adaptive weights, acceptance. Everything below is a setting on `ns.Search`. Only `OUTSIDERS` is on by default; the numbers behind the defaults are under "Defaults chosen" below.
 
 - Early stop: `STALL_ROUNDS` (stop after that many rounds without a new best), not before `MIN_ROUNDS`, or `STALL_FROM` of the rounds; a search that started from an earlier plan uses `STALL_ROUNDS_WARM` / `MIN_ROUNDS_WARM`. The result says `stopped`.
 - More removals (`EXTRA_OPS`): "a whole quest chain", "everything at one camp", "the longest detours", and with `"all"` "everything at one place". Weights are saved by operator name, so saved weights stay valid when operators are added or switched off.
@@ -81,7 +81,26 @@ Measured (5 salts, equal work, mean zone vs the old planner): at x0.5 / x1 / x2 
 
 Reuse: with a memory (Engine only), Rank hands out another zone's earlier plan while the discrete inputs are equal (level, side, class, race, flight paths, group, XP bonus, capacity, planner settings, start cell, quests the plan read incl. ignored), XP and rested pool moved under 10% of a level, learned figures under 2% (step-model weights 0.02), and the plan is under `Zones.REUSE_MAX_AGE` (300 s) old. The home zone is always planned. `Memory.Reusable` says why not (z.why).
 
-Warm start: a zone's search starts from the route the previous search of it ended on (`plan.searchOrder`), rebuilt, repaired with the usual price floor, kept when worth >= the greedy route, then at most `Planner.WARM_ROUNDS` rounds. Every 5th plan of a zone is cold (`Zones.REFRESH_EVERY`). The itinerary re-plans later zones warm from their ranked plans (`Zones.ITINERARY_WARM`). Without a memory nothing changes. Sequence bench: `tests/bench_replan.lua`. Numbers: see the stream report (not yet transcribed here).
+Warm start: a zone's search starts from the route the previous search of it ended on (`plan.searchOrder`), rebuilt, repaired with the usual price floor, kept when worth >= the greedy route, then at most `Planner.WARM_ROUNDS` rounds. Every 5th plan of a zone is cold (`Zones.REFRESH_EVERY`). The itinerary re-plans later zones warm from their ranked plans (`Zones.ITINERARY_WARM`), with 40 rounds (`Zones.ITINERARY_ROUNDS`). A quick re-plan of the shown zone is cold (`Zones.WARM_SHOWN`). Without a memory nothing changes. Sequence bench: `tests/bench_replan.lua`.
+
+Sequence bench (8 characters, re-plans 45 or 120 s of play apart): reuse cut the ranking work by 28% to 42%, but reused zones were 1.1% to 2.7% off a fresh plan on average (up to 31%), and the best-ranked zone differed from a fresh ranking in 14% to 21% of steps. That misses the keep rule (under 1%, 95% agreement), so reuse is off; part of the difference is the search's own noise, which was not measured separately. Zones planned warm in a ranking scored 0.4% to 0.6% above cold ones. A warm quick re-plan of the shown zone scored 0.6% to 1.6% below a cold one (worst case -12%), so the shown zone is re-planned cold. A quest-starting item in the bags is part of the reuse key.
+
+### Defaults chosen (all streams merged)
+
+`ONLYSET=1 SALTS="0 1 2" ITIN=1 tests/bench.lua`, mean of three seeds, against the old planner:
+
+| Settings | Mean zone | Worst | Best-ranked | Work per character | CPU per character | Itinerary XP | Itinerary time |
+|---|---|---|---|---|---|---|---|
+| Before this work (anneal, no outsiders rule, itinerary cold at 120 rounds) | +7.5% | 0.0% | +9.0% | 4038k | 1146 ms | 40,819 | 92 ms |
+| Chosen: outsiders once, caches, itinerary warm at 40 rounds | +7.7% | 0.0% | +9.8% | 3592k | 967 ms | 41,193 | 61 ms |
+| Chosen + record-to-record (0.5%) | +8.0% | 0.0% | +10.2% | 3630k | 985 ms | 40,044 | 63 ms |
+| Chosen + record-to-record + Dinkelbach + polish | +7.4% | 0.0% | +9.5% | 3922k | 1127 ms | 40,209 | 71 ms |
+
+- Kept: the caches (identical plans), "outsiders once", warm itinerary re-plans at 40 rounds (40,044 / 40,084 / 40,116 XP for warm 40 / warm 120 / cold 120 rounds with record-to-record on: the same within 0.2%).
+- Record-to-record acceptance is off: it raised the zone scores a little but took 1 to 2% off the itinerary's XP (on its own 1.2%, against 0.4% for "outsiders once").
+- Off: Dinkelbach and polish (no gain, and worse combined), early stop (loses 0.5 to 0.9 points), extra removals (worse at equal work), restarts (one zone below the unsearched route at half the work), reuse (see above).
+- The standard errors are 0.2 to 0.45 points, so differences under about half a point are not settled.
+
 
 ### Measured (`tests/bench.lua`)
 
@@ -398,6 +417,9 @@ Zones tab). This reverses the original design, which left dungeons out.
 - Zone plans still never include dungeon quests.
 
 ## How a quest is modelled (`core/Model.lua`)
+
+**Quests started by an item.** A quest that only an item starts (a dropped letter, a head, a deed) has no quest giver. The data's start spots for such a quest are where players happened to start it, so they are not used as a place to accept it: without the item it is listed with "starts from an item" and not planned. The addon looks at the bags (`Game.GetBagItems`, on `BAG_UPDATE_DELAYED`): while an item that starts a quest is there (the game names the quest where it can, otherwise the data does, `Data.QuestsStartedByItem`), the quest is planned with a "Start: <quest>" step where you stand, and the usual value check decides whether it stays. The first time such an item turns up, the chat says so once. The waypoint, the way there and the live distance go with the next step, since there is nowhere to walk for the Start step. Items already in the bags when the addon starts are not announced.
+
 
 - **Pickup and turn-in**: Forever-observed spots first, then the NPC's or object's spawns. A
   quest with no known turn-in is assumed to end at its giver (marked as a guess).

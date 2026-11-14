@@ -498,6 +498,57 @@ H.suite("Engine and window (real data)", function()
         ok(ns.UI.rows[1].model.pill ~= "UNDO")
     end)
 
+    test("an item in the bags that starts a quest: said once, then planned with a Start step", function()
+        local bag = {}
+        local ns = start()
+        M.set("C_Container", {
+            GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
+            GetContainerItemID = function(b, slot) return b == 0 and bag[slot] or nil end,
+            GetContainerItemQuestInfo = function(b, slot)
+                if b == 0 and bag[slot] == 1307 then return { isQuestItem = true, questID = 123, isActive = false } end
+                return { isQuestItem = false }
+            end,
+        })
+        local function listed(id)
+            for name, list in pairs(ns.Engine.view.plan.lists) do
+                for _, e in ipairs(list) do if e.id == id then return name, e.reason end end
+            end
+        end
+        local function inRoute(id)
+            for i, key in ipairs(ns.Engine.view.plan.order) do if key == "P:" .. id then return i end end
+        end
+        ok(not inRoute(123), "without the item: The Collector is not planned")
+        -- the item drops
+        bag[3] = 1307
+        M.fire("BAG_UPDATE_DELAYED")
+        ok(M.settle())
+        contains(table.concat(M.printed, "\n"), "Gold Pickup Schedule in your bags starts a quest: |cffffd100The Collector|r")
+        local at = inRoute(123)
+        ok(at or listed(123) == "skipped", "planned, or left out by the usual value check: " .. tostring((listed(123))))
+        if at then
+            local step = ns.Engine.view.plan.steps[at]
+            eq(step.fromBag, 1307)
+            eq(ns.Format.StepTitle(step), "Start: The Collector")
+            contains(ns.Format.StepDetail(step), "Gold Pickup Schedule in your bags")
+            if at == 1 then
+                local followed = ns.Engine.view.plan.steps[2]
+                ok(ns.UI.rows[2].model.guided and not ns.UI.rows[1].model.guided, "the next step carries the way and the distance")
+                ok(followed and not followed.fromBag)
+            end
+        end
+        -- said once: more bag changes do not repeat it
+        local n = #M.printed
+        M.fire("BAG_UPDATE_DELAYED")
+        bag[4] = 2589
+        M.fire("BAG_UPDATE_DELAYED")
+        ok(M.settle())
+        local again = 0
+        for i = n + 1, #M.printed do if M.printed[i]:find("Gold Pickup Schedule", 1, true) then again = again + 1 end end
+        eq(again, 0, "not said twice")
+        -- the quest data names the quest when the game does not
+        eq(ns.Data.QuestsStartedByItem(1307), { 123 })
+    end)
+
     test("the Skip button on the current step; a turned-in quest is no longer 'skipped'", function()
         local ns = start()
         local row = ns.UI.rows[1]
@@ -836,14 +887,21 @@ H.suite("Engine and window (real data)", function()
         for _ = 1, #trace.frames + 5 do ForeverLevelingDebugFrame.scripts.OnUpdate(ForeverLevelingDebugFrame, 0.2) end
         eq(st.index, #trace.frames)
         ok(not st.playing)
-        -- the shown route is the same as without recording
-        local order = table.concat(ns.Engine.view.plan.order, " ")
-        slash("debug")
-        ok(not ns.Debug.IsShown())
-        ok(not ns.Engine.view.trace, "closing stops the recording")
+        -- the shown route is the same as without recording: re-plan from the same shown plan
+        -- once with the recording on and once with it off
+        local view = ns.Engine.view
+        local shown, itinerary = view.plan, view.itinerary
         ns.Engine.Replan(true)
         ok(M.settle())
-        eq(table.concat(ns.Engine.view.plan.order, " "), order, "recording does not change the plan")
+        local with = table.concat(view.plan.order, " ")
+        ok(view.trace, "recorded")
+        slash("debug")
+        ok(not ns.Debug.IsShown())
+        ok(not view.trace, "closing stops the recording")
+        view.plan, view.itinerary = shown, itinerary
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        eq(table.concat(view.plan.order, " "), with, "recording does not change the plan")
     end)
 
     test("plan memory: forgotten on /fl learn reset and on entering the world; the search view writes none", function()
@@ -938,6 +996,7 @@ H.suite("Engine and window (real data)", function()
         local ns = start()
         local view = ns.Engine.view
         local before = view.ranked
+        local realClock = debugprofilestop
         M.set("debugprofilestop", function() M.clock = M.clock + 1; return M.clock end)
         ns.Engine.Replan(true)
         local early
@@ -973,9 +1032,13 @@ H.suite("Engine and window (real data)", function()
             if ns.Async.IsRunning("itinerary") then break end
         end
         ok(ns.Async.IsRunning("itinerary"), "the itinerary job runs")
+        -- the rest at the usual speed: the slow clock above makes the jobs take very many frames
+        M.set("debugprofilestop", realClock)
         ns.Engine.Replan()
-        ok(M.settle())
-        ok(not ns.Async.IsRunning("itinerary") and not view.busy and view.itinerary, "worked out again, for the newest plan")
+        ok(M.settle(), "planning settles")
+        ok(not ns.Async.IsRunning("itinerary") and not view.busy and view.itinerary, "worked out again, for the newest plan: running "
+            .. tostring(ns.Async.IsRunning("itinerary")) .. " busy " .. tostring(view.busy) .. " itinerary " .. tostring(view.itinerary)
+            .. " printed " .. tostring(M.printed[#M.printed]))
     end)
 
     test("planning shows its progress: a bar and what the planner is doing", function()

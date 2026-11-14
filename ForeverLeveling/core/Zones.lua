@@ -15,9 +15,10 @@ Zones.MOVE_ON_EXIT = 1.05   -- ...and keep suggesting until the lead falls under
 Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% better
 
 -- Plan memory (see ns.Memory)
-Zones.REUSE = true          -- hand out another zone's plan again at the next ranking while it still stands
+Zones.REUSE = false         -- hand out another zone's plan again at the next ranking while it still stands
 Zones.REUSE_MAX_AGE = 300   -- seconds: a plan is never reused for longer than this
 Zones.ITINERARY_WARM = true  -- the itinerary plans its later zones again starting from their ranked plans
+Zones.WARM_SHOWN = false   -- a quick re-plan of the shown zone starts from its last plan (measured worse: off)
 Zones.REFRESH_EVERY = 4     -- a zone's search starts from its last plan this many times in a row, then from scratch
 
 --- The planning context from plain facts about the character.
@@ -63,6 +64,7 @@ function Zones.Context(state)
         start = start, startMap = state.map,
         travel = Travel.New(world, { speed = state.speed or pace.r, side = side, knownNodes = state.knownNodes }),
         log = log, logCount = count, capacity = state.capacity,
+        bagQuests = state.bagQuests, -- { [questId] = itemId }: quests an item in the bags starts
         avail = { faction = state.faction, raceId = state.raceId, class = state.class,
             completed = state.completed or {}, inLog = inLog },
         ignored = state.ignored or {}, tagOf = state.tagOf, checkpoint = state.checkpoint,
@@ -407,7 +409,7 @@ Zones.MIN_STAY = 600           -- a zone is not visited for less than this
 -- Search rounds when a later zone is planned again (nil: as many as a full plan). Measured on
 -- six characters: 40, 60 or 80 rounds cut the time to a quarter or a third but gave two of them
 -- a worse itinerary (5% and 11% less XP), so the full search is kept.
-Zones.ITINERARY_ROUNDS = nil
+Zones.ITINERARY_ROUNDS = 40 -- with ITINERARY_WARM: the later zones start from their ranked plans
 Zones.KEEP_ITINERARY = 1.05    -- a different order of zones replaces the shown one only when 5% better
 
 -- Step indices after which a plan may be left: its best moment, the first turn-in after each

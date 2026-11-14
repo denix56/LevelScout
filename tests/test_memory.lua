@@ -30,6 +30,9 @@ H.suite("Plan memory (real data)", function()
     local completed0, known0
     local function init()
         ns = data()
+        -- these tests are about reusing plans; the default leaves it off (it did not pass the
+        -- bench's keep rule, see docs/planner.md), so it is switched on here
+        ns.Zones.REUSE = true
         ns.Data.Init({ faction = "Alliance", class = "PALADIN", clientBuild = ns.data.meta.build })
         raw = ns.data
         ns.Data.BuildIndex()
@@ -559,7 +562,7 @@ H.suite("Plan memory (real data)", function()
         ns.Zones.PlanZone(1431, ctxOf(state, mem, 0))
         local before = H.serialize(mem)
         local plan = ns.Zones.PlanZone(1431, ctxOf(state, mem, 1), nil, nil, { readOnly = true })
-        ok(plan.search.warm, "it did read the earlier plan")
+        ok(plan.warmSeed, "it did read the earlier plan")
         eq(H.serialize(mem), before)
         ns.Zones.PlanZone(1431, ctxOf(state, mem, 2))
         ok(H.serialize(mem) ~= before, "a normal plan writes it")

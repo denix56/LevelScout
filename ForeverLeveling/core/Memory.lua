@@ -134,6 +134,7 @@ function Memory.GlobalKey(ctx)
         "cap" .. tostring(ctx.capacity), "sp" .. tostring(ctx.speed),
         "sr" .. tostring(ctx.searchRounds) .. "/" .. tostring(ctx.searchWork),
         "f" .. idList(ctx.knownNodes),
+        "b" .. idList(ctx.bagQuests), -- quests an item in the bags starts
         table.concat(names, ","),
         settingsKey(),
     }, "|")

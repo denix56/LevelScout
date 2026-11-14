@@ -138,9 +138,23 @@ function Model.Build(questId, ctx)
 
     -- Pickup and turn-in.
     if not entry then
-        local itemStart = false
-        for _, g in ipairs(q.starters) do if g.kind == "item" then itemStart = true end end
-        m.pickup, m.pickupName = giverLoc(q.spots.start, q.starters, q.zone, ctx.near)
+        local itemStart, onlyItems = false, #q.starters > 0
+        for _, g in ipairs(q.starters) do
+            if g.kind == "item" then itemStart = true else onlyItems = false end
+        end
+        -- A quest that only an item starts has no giver to walk to. The data's start spots are
+        -- where players happened to start it (where the item dropped): not a place to accept it
+        -- without the item. It is planned only while the item is in the bags.
+        if not onlyItems then
+            m.pickup, m.pickupName = giverLoc(q.spots.start, q.starters, q.zone, ctx.near)
+        end
+        -- An item in the bags that starts the quest: it is started where we stand, any time.
+        local bagItem = itemStart and ctx.bagQuests and ctx.bagQuests[questId]
+        if bagItem and not m.pickup and (ctx.start or ctx.near) then
+            local item = Data.GetItem(bagItem)
+            m.pickup, m.fromBag = ctx.start or ctx.near, bagItem
+            m.pickupName = (item and item.name or "an item") .. " in your bags"
+        end
         if not m.pickup and inDungeon and not itemStart then
             m.pickup, m.pickupName, m.inside = D.loc, (m.pickupName or "inside") .. " (in " .. D.name .. ")", true
         end
