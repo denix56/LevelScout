@@ -18,7 +18,7 @@ Travel.DETOUR = 1.25          -- real paths are longer than straight lines
 Travel.FLIGHT_OVERHEAD = 20   -- talking to the flight master, take-off and landing
 Travel.MIN_WALK_FOR_FLIGHT = 240
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
-Travel.HUB_WALK_MIN = 1000    -- yards in a straight line: shorter walks are not checked against the walk table
+Travel.HUB_WALK_MIN = 300     -- yards in a straight line: shorter walks are not checked against the walk table
 Travel.HUB_SECOND_MAX = 1000  -- yards: a point's second-nearest hub counts only when it is this close
 Travel.HUB_WALK = true        -- use the walk table at all (off: every walk is the straight line times DETOUR)
 

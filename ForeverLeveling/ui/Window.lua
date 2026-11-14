@@ -232,7 +232,7 @@ end
 -- once we are.
 local function pickupRows(view, out)
     local list = view.plan and view.plan.lists.elsewhere or {}
-    if #list == 0 then return end
+    if #list == 0 then return false end
     local places, order = {}, {}
     for _, e in ipairs(list) do
         local map = e.loc and e.loc.map or 0
@@ -257,6 +257,8 @@ local function pickupRows(view, out)
         out[#out + 1] = {
             h = (pointed and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
             current = pointed or nil, pointedWay = pointed and (way or "") or nil,
+            -- told apart from the route's steps: the heading's colour on the title and down the left edge
+            warn = true,
             pill = "PICK UP", icon = ICON.accept,
             title = string.format("%s: %d quest%s", place.name, #place.quests, #place.quests == 1 and "" or "s"),
             detail = detail,
@@ -269,6 +271,7 @@ local function pickupRows(view, out)
             onClick = function() if first.loc then Guide.Show({ loc = first.loc }, "Accept: " .. first.name) end end,
         }
     end
+    return true
 end
 
 local function zoneName(map)
@@ -348,7 +351,10 @@ local function routeRows(view)
                 state.skipped = nil
             end }
     end
-    if not there then pickupRows(view, out) end
+    -- (above the route they are followed by a heading of its own, so the route's first step
+    -- does not read as one more quest to get)
+    local above = not there and pickupRows(view, out)
+    if above and #plan.steps > 0 then out[#out + 1] = { section = "Route", h = SECTION_H } end
     if #plan.steps == 0 then
         if there then pickupRows(view, out) end
         return out
@@ -598,6 +604,11 @@ local function newRow(parent)
     r.rule:SetPoint("BOTTOMLEFT", PAD, 0)
     r.rule:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.rule:SetHeight(1)
+    -- a "Get before you go" row: a stripe down its left edge
+    r.stripe = tex(r, "ARTWORK", C.warn)
+    r.stripe:SetPoint("TOPLEFT", 2, -3)
+    r.stripe:SetPoint("BOTTOMLEFT", 2, 3)
+    r.stripe:SetWidth(2)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
@@ -639,7 +650,7 @@ local function drawRow(r, m)
     r.model = m
     r:SetSize(WIDTH, m.h)
     local isSection = m.section ~= nil
-    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip }) do part:Hide() end
+    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.stripe }) do part:Hide() end
     r.section:Hide()
     r:EnableMouse(not isSection)
     if isSection then
@@ -651,6 +662,7 @@ local function drawRow(r, m)
     end
     r.rule:Show()
     if m.current then r.fill:Show() end
+    if m.warn then r.stripe:Show() end
     local alpha = m.dim and 0.55 or 1
     local left = PAD
     local top = m.current and -8 or -6
@@ -669,7 +681,7 @@ local function drawRow(r, m)
         left = TEXT_LEFT
     end
     local rightW = m.right and 58 or 0
-    local title = (m.current and m.step) and C.accent or C.text -- the current step reads like a quest title
+    local title = m.warn and C.warn or (m.current and m.step) and C.accent or C.text -- the current step reads like a quest title
     r.title:ClearAllPoints()
     r.title:SetPoint("TOPLEFT", left, top)
     r.title:SetWidth(WIDTH - left - PAD - rightW)

@@ -1600,7 +1600,7 @@ H.suite("Engine and window (real data)", function()
         contains(tip, "Walk to the step = ")
         -- walking towards the flight master changes the time, not the waypoint
         local n = #shown
-        stand(1429, 0.40, 0.60)
+        stand(1429, 0.38, 0.56)
         ns.Guide.Tick(); ns.Guide.Tick(); ns.Guide.Tick()
         eq(#shown, n, "the same target: the waypoint is not set again")
         ok(ns.Guide.Trip().seconds < trip.seconds)
