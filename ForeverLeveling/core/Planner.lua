@@ -1765,11 +1765,12 @@ function Planner.Plan(zoneMap, ctx, opts)
                 warm = warmUsed,                              -- true when started from an earlier plan
                 checkpoint = checkpoint, progress = ctx.progress,
                 fill = function(regretWeight, floorRatio, fresh)
-                    -- nearby places only for the repair inside a round; cleared on the way out
+                    -- nearby places only for the repair inside a round. No pcall here: the
+                    -- repair calls the checkpoint, which yields the coroutine, and the game's
+                    -- Lua cannot yield through a pcall. (An error ends the whole plan anyway.)
                     if Planner.NEAR_SCOPE ~= "all" then r.nearK = Planner.NEAR_K end
-                    local okf, err = pcall(fill, regretWeight, floorRatio, nil, fresh)
+                    fill(regretWeight, floorRatio, nil, fresh)
                     r.nearK = nil
-                    if not okf then error(err, 0) end
                 end,
                 takeOut = takeOut,
                 restore = function(snap) r:restore(snap, candidates); sync() end,

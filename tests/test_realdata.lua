@@ -623,3 +623,66 @@ H.suite("Itinerary (real data)", function()
         eq(ns.Zones.MoveOn(plan, ranked, nil, stay).suggest, false)
     end)
 end)
+
+-- In the game the planner runs in a coroutine that yields at its checkpoints, and the game's Lua
+-- cannot yield through pcall, a metamethod or a C function such as table.sort. Here the whole
+-- planning runs that way, with every option that changes the code path switched on in turn.
+H.suite("Planning yields (real data)", function()
+    test("ranking, a warm plan, the itinerary and the debug recording all yield cleanly", function()
+        local Data, raw = init("Alliance", "PALADIN")
+        local ns = data()
+        Data.BuildIndex()
+        local completed = {}
+        for id in pairs(raw.quests) do
+            local q = Data.GetQuest(id)
+            if q and q.level > 0 and q.level <= 18 then completed[id] = true end
+        end
+        local function run(settings)
+            local saved = {}
+            for path, v in pairs(settings) do
+                local mod, key = path:match("^(%a+)%.(.+)$")
+                saved[path] = ns[mod][key]
+                ns[mod][key] = v
+            end
+            local yields, calls = 0, 0
+            local co = coroutine.create(function()
+                local state = { level = 22, faction = "Alliance", class = "PALADIN", raceId = 1, map = 1433, x = 0.30, y = 0.44,
+                    log = {}, completed = completed, capacity = 40, memory = ns.Memory.New(), now = 0 }
+                state.checkpoint = function()
+                    calls = calls + 1
+                    if calls % 7 == 0 then yields = yields + 1; coroutine.yield() end
+                end
+                local ctx = ns.Zones.Context(state)
+                local ranked = ns.Zones.Rank(ctx)
+                local again = ns.Zones.PlanZone(1433, ctx) -- warm, from the memory the ranking filled
+                ns.Zones.Itinerary(state, ctx, ranked, { shown = 1433, plan = again })
+                ctx.trace = 1433
+                ns.Zones.PlanZone(1433, ctx, nil, nil, { readOnly = true })
+                ctx.trace = nil
+                return #ranked
+            end)
+            local ok, result
+            repeat ok, result = coroutine.resume(co) until not ok or coroutine.status(co) == "dead"
+            for path, v in pairs(saved) do
+                local mod, key = path:match("^(%a+)%.(.+)$")
+                ns[mod][key] = v
+            end
+            return ok, result, yields
+        end
+        for _, settings in ipairs({
+            {},
+            { ["Planner.NEAR_K"] = 6 },
+            { ["Planner.NEAR_K"] = 6, ["Planner.NEAR_SCOPE"] = "all" },
+            { ["Objective.MODE"] = "dinkelbach", ["Objective.POLISH"] = true },
+            { ["Search.ACCEPT"] = "rrt", ["Search.RESTART_AFTER"] = 10, ["Search.STALL_ROUNDS"] = 30, ["Search.EXTRA_OPS"] = "all" },
+            { ["Zones.REUSE"] = true },
+        }) do
+            local names = {}
+            for k, v in pairs(settings) do names[#names + 1] = k .. "=" .. tostring(v) end
+            table.sort(names)
+            local fine, result, yields = run(settings)
+            ok(fine, "planning ran to the end (" .. table.concat(names, ", ") .. "): " .. tostring(result))
+            ok(yields > 100, "and yielded along the way: " .. tostring(yields))
+        end
+    end)
+end)
