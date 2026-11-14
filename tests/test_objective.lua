@@ -432,12 +432,63 @@ H.suite("Objective", function()
         end
     end)
 
+    test("NEAR_SCOPE search: the unsearched route is built with every place; nearK only inside rounds", function()
+        local ns = data()
+        for _, kind in ipairs({ "redridge", "goldshire" }) do
+            local st = state(kind)
+            for _, map in ipairs(MAPS[kind]) do
+                local off, plain, searched
+                local noSearch = { { "Planner", "SEARCH_ITERATIONS", 0 }, { "Planner", "EXACT_WINDOW", 0 } }
+                with({ { "Planner", "NEAR_K", nil }, noSearch[1], noSearch[2] }, function()
+                    off = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                end)
+                with({ { "Planner", "NEAR_K", 6 }, { "Planner", "NEAR_SCOPE", "search" }, noSearch[1], noSearch[2] }, function()
+                    plain = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                end)
+                eq(order(plain), order(off), kind .. " " .. map .. " unsearched = K off")
+                eq(plain.score, off.score, kind .. " " .. map .. " unsearched score")
+                local inside, outside, fills = {}, nil, 0
+                local run, sc0 = ns.Search.Run, nil
+                ns.Search.Run = function(sc)
+                    local f = sc.fill
+                    sc.fill = function(...) fills = fills + 1; f(...); end
+                    local inner = sc.takeOut
+                    sc0 = sc
+                    local orig = sc.r.nearCandidates
+                    sc.r.nearCandidates = function(self, ...)
+                        inside[#inside + 1] = self.nearK or false
+                        return orig(self, ...)
+                    end
+                    local res = run(sc)
+                    sc.r.nearCandidates = nil
+                    outside = sc.r.nearK
+                    return res
+                end
+                local okay, err = pcall(function()
+                    with({ { "Planner", "NEAR_K", 6 }, { "Planner", "NEAR_SCOPE", "search" } }, function()
+                        searched = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                    end)
+                end)
+                ns.Search.Run = run
+                if not okay then error(err, 0) end
+                ok(searched.score >= plain.score, string.format("%s %d: %.0f against %.0f", kind, map, searched.score, plain.score))
+                eq(outside, nil, kind .. " " .. map .. " r.nearK cleared after the search")
+                if fills > 0 then
+                    local any = false
+                    for _, v in ipairs(inside) do if v == 6 then any = true end end
+                    ok(any, "nearby places used inside a round")
+                end
+            end
+        end
+    end)
+
     test("best with NEAR_K: a place from the candidate set, never cheaper than the exact best", function()
         local ns = data()
         local P = ns.Planner
         local sc = captured(state("redridge"), 1433)
         local r = sc.r
-        local old = P.NEAR_K
+        local old, oldScope = P.NEAR_K, P.NEAR_SCOPE
+        P.NEAR_SCOPE = "all"
         local same, checked = 0, 0
         for _ = 1, 200 do
             local i = 2 + rnd(#r.route - 1) - 1
@@ -469,7 +520,7 @@ H.suite("Objective", function()
                 r:place(node, i - 1)
             end
         end
-        P.NEAR_K = old
+        P.NEAR_K, P.NEAR_SCOPE = old, oldScope
         ok(checked > 100, "checked " .. checked)
         ok(same > 0)
     end)

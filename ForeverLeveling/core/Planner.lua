@@ -46,6 +46,7 @@ Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much 
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
 Planner.VALUE_CACHE = true     -- remember each stop's value and the route's level-up profile (a pure speed-up: same plans)
+Planner.NEAR_SCOPE = "search"  -- where NEAR_K applies: "search" = only the repairs inside the search's rounds, "all" = everywhere
 Planner.NEAR_K = nil           -- try only the places next to a stop's K nearest route stops (nil or 0 = every place)
 Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible order at a time (0 = none)
 
@@ -134,7 +135,7 @@ end
 -- Returns nil when every place is to be tried (NEAR_K off, or a short route).
 local candSeen, cand = {}, {}
 function R:nearCandidates(a, b, lo, hi)
-    local K = Planner.NEAR_K
+    local K = Planner.NEAR_SCOPE == "all" and Planner.NEAR_K or self.nearK
     local route, pos = self.route, self.pos
     if not K or K <= 0 or hi < lo or #route <= 2 * K + 2 then return nil end
     local n = 0
@@ -1763,7 +1764,13 @@ function Planner.Plan(zoneMap, ctx, opts)
                 weights = opts.weights,                       -- optional, from an earlier search
                 warm = warmUsed,                              -- true when started from an earlier plan
                 checkpoint = checkpoint, progress = ctx.progress,
-                fill = function(regretWeight, floorRatio, fresh) fill(regretWeight, floorRatio, nil, fresh) end,
+                fill = function(regretWeight, floorRatio, fresh)
+                    -- nearby places only for the repair inside a round; cleared on the way out
+                    if Planner.NEAR_SCOPE ~= "all" then r.nearK = Planner.NEAR_K end
+                    local okf, err = pcall(fill, regretWeight, floorRatio, nil, fresh)
+                    r.nearK = nil
+                    if not okf then error(err, 0) end
+                end,
                 takeOut = takeOut,
                 restore = function(snap) r:restore(snap, candidates); sync() end,
                 frame = trace and frame or nil,
