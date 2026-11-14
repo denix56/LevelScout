@@ -59,7 +59,13 @@ The search uses its own random numbers, seeded from the zone, the level and the 
 
 ### Search loop: stopping, removals, acceptance
 
-(`core/Search.lua`. The loop itself: rounds, the four ways of taking quests out, three regret strengths, adaptive weights, annealing. Filled in by the "search loop" work.)
+`core/Search.lua` holds the loop: rounds, ways of taking quests out, three regret strengths, adaptive weights, acceptance. Everything below is a setting on `ns.Search` and is off by default (plans are then identical to before); the numbers behind the defaults are in the integration notes.
+
+- Early stop: `STALL_ROUNDS` (stop after that many rounds without a new best), not before `MIN_ROUNDS`, or `STALL_FROM` of the rounds; a search that started from an earlier plan uses `STALL_ROUNDS_WARM` / `MIN_ROUNDS_WARM`. The result says `stopped`.
+- More removals (`EXTRA_OPS`): "a whole quest chain", "everything at one camp", "the longest detours", and with `"all"` "everything at one place". Weights are saved by operator name, so saved weights stay valid when operators are added or switched off.
+- Acceptance (`ACCEPT`): "anneal" (today) or "rrt" (a round is kept when within `RRT_MARGIN` of the best; no schedule, which suits a search that may stop early). `Search.Accept` is the pure rule. `RESTART_AFTER`: go back to the best route after that many rounds without a new best; the debug view says so on that round.
+- Saved weights are blended: `w = max(0.05, WEIGHT_CARRY * saved + (1 - WEIGHT_CARRY))`.
+- `OUTSIDERS = "once"`: in a search round's repair, quests that were already out before the round's removal are tried only on the first pass of the repair (Planner's `fill` takes the set of quests just taken out as a fourth argument).
 
 ### Plan memory: reuse and warm start
 
