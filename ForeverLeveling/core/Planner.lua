@@ -83,7 +83,7 @@ local function newRoute(ctx)
     return self
 end
 
--- The route class, route constructor and gate helper, for ns.Objective, ns.Search and tests.
+-- The route class and constructor, for ns.Objective, ns.Search and tests.
 Planner.Route = R
 Planner.NewRoute = newRoute
 
