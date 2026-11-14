@@ -731,7 +731,7 @@ local function listHeight() return settings.listH or (visibleRows() * ROW_H + (R
 local function applyWidth()
     WIDTH = math.max(MIN_W, math.min(MAX_W, settings.width or DEFAULT_W))
     root:SetWidth(WIDTH + 2 * INSET)
-    root.title:SetWidth(WIDTH - 124)
+    root.title:SetWidth(WIDTH - 148)
     root.summaryText:SetWidth(WIDTH - 120)
     root.banner:SetSize(WIDTH, BANNER_H)
     root.banner.label:SetWidth(WIDTH - 90)
@@ -849,7 +849,7 @@ local function build()
     header:SetScript("OnDragStop", function() root:StopMovingOrSizing(); savePosition() end)
     root.title = text(header, "GameFontNormal", C.accent)
     root.title:SetPoint("LEFT", PAD, -1)
-    root.title:SetWidth(WIDTH - 124)
+    root.title:SetWidth(WIDTH - 148)
     -- the game's own close button when the client has it
     local hasClose, close = pcall(CreateFrame, "Button", nil, header, "UIPanelCloseButton")
     if hasClose and close then
@@ -886,6 +886,18 @@ local function build()
         end
         root.searchButton = search
     end
+    -- re-plan: from scratch on a left click (the shown route is not kept), the usual way on a right click
+    local replan = button(header, 22, 22, function(_, mouse)
+        if mouse == "RightButton" then Engine.Replan(true) else Engine.ReplanFresh() end
+    end)
+    replan:SetPoint("RIGHT", root.searchButton or menu, "LEFT", -2, 0)
+    replan.icon = art(replan, "ARTWORK", "Interface\\Buttons\\UI-RefreshButton", C.accent)
+    replan.icon:SetSize(14, 14)
+    replan.icon:SetPoint("CENTER", 0, -1)
+    tooltip(replan, function()
+        return { { "Re-plan from scratch" }, { "Forgets the shown route and searches again." },
+            { "Right-click: re-plan and keep the shown route unless a new one is clearly better." } }
+    end)
     for _, b in ipairs({ close, fold, menu }) do
         b:HookScript("OnClick", function() UI.Refresh() end)
     end
