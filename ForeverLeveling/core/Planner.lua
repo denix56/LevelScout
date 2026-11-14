@@ -22,7 +22,7 @@ local Planner = {}
 ns.Planner = Planner
 
 local Cost, Model, Geo, Learn = ns.Cost, ns.Model, ns.Geo, ns.Learn
-local max, min, floor, huge = math.max, math.min, math.floor, math.huge
+local max, min, floor, huge, abs = math.max, math.min, math.floor, math.huge, math.abs
 local insert, remove, sort = table.insert, table.remove, table.sort
 
 Planner.MIN_HORIZON = 3600     -- seconds: a zone is judged on at least this much play (60 minutes),
@@ -49,6 +49,10 @@ Planner.VALUE_CACHE = true     -- remember each stop's value and the route's lev
 Planner.NEAR_SCOPE = "search"  -- where NEAR_K applies: "search" = only the repairs inside the search's rounds, "all" = everywhere
 Planner.NEAR_K = nil           -- try only the places next to a stop's K nearest route stops (nil or 0 = every place)
 Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible order at a time (0 = none)
+Planner.GOAL = "rate"          -- what a route is worth: "rate" = its best XP-so-far / time-so-far (time floored at MIN_HORIZON,
+                               -- plus a small tail term); "surplus" = its XP over what the next-best option would have made
+                               -- in the same time (max over leaving points of XP(k) - R * time(k); see ctx.altRate)
+Planner.ALT_SHARE = 1.0        -- surplus goal: R = ctx.altRate * ALT_SHARE (the share of the best zone's rate the player can get elsewhere)
 
 ---------------------------------------------------------------------------------------------
 -- Route state
@@ -820,7 +824,7 @@ function R:improve(passes, checkpoint, maxLen, guard)
                 local target = (bestP and bestP ~= i - 1 and bestD < saved - 1) and bestP or (i - 1)
                 for k = 1, len do self:place(seg[k], target + k - 1) end
                 if guard and target ~= i - 1 then
-                    local worth = self:score(guard.overhead)
+                    local worth = self:guardScore(guard.overhead)
                     if worth < guard.floor then
                         for k = len, 1, -1 do self:unplace(seg[k]) end
                         target = i - 1
@@ -869,6 +873,46 @@ end
 function R:worth(overhead)
     local best, t, xp = self:score(overhead)
     return best + Planner.TAIL_WEIGHT * (xp - Planner.PRUNE_RATIO * best * t) / Planner.MIN_HORIZON
+end
+
+-- The surplus goal (Planner.GOAL = "surplus"): with R = self.goalR (XP per second the player can
+-- get elsewhere), leaving after stop k is worth V(k) = XP(k) - R * T(k) (T includes the overhead).
+-- Leaving before the first stop is V = -R * overhead. Returns the best V (XP), the route index
+-- of the stop to leave after (nil when staying put is best), and the route's end time and XP.
+-- A stop before its level: returns nil (the route is worth nothing as it stands).
+function R:surplus(overhead, rate)
+    rate = rate or self.goalR
+    local c = self:prefix(overhead)
+    local n = c.n
+    if not c.OK[n] then return nil end
+    local T, X = c.T, c.X
+    local best, at = -rate * T[1], nil
+    for i = 2, n do
+        if X[i] > X[i - 1] then
+            local v = X[i] - rate * T[i]
+            if v > best then best, at = v, i end
+        end
+    end
+    return best, at, T[n], X[n]
+end
+
+-- What the tidy-up's guards hold on to (see `improve` and `finish`): today's score, or under the
+-- surplus goal the value V in XP (a route's V is a small difference of large numbers, so it is
+-- guarded as XP: a move may cost SCORE_GIVE of it, not of R + V / H). Broken: -huge.
+function R:guardScore(overhead)
+    if not self.goalR then return (self:score(overhead)) end
+    return self:surplus(overhead) or -huge
+end
+
+-- The number the search, the warm-start check, the exact windows and the tidy-up's guard compare
+-- routes by: today's worth, or under the surplus goal R + V / MIN_HORIZON (XP per second like
+-- worth, so the loop's relative margins mean the same). A route with a stop before its level is -1.
+function R:goalWorth(overhead)
+    local rate = self.goalR
+    if not rate then return self:worth(overhead) end
+    local v = self:surplus(overhead)
+    if not v then return -1 end
+    return rate + v / Planner.MIN_HORIZON
 end
 
 -- The whole route as it stands, to come back to later.
@@ -1103,12 +1147,12 @@ function R:exactWindows(size, overhead, checkpoint)
             if checkpoint then checkpoint() end
         end
         -- keep whichever order makes the route worth most (the present one unless clearly beaten)
-        local bestWorth, bestOrder = self:worth(overhead) * (1 + 1e-6), nil
+        local bestWorth, bestOrder = self:goalWorth(overhead) * (1 + 1e-6), nil
         for _, order in ipairs(orders) do
             if #order == k then
                 for j = 0, k - 1 do route[i + j] = nodes[order[j + 1]] end
                 self:reindex(i)
-                local worth = self:valid() and self:worth(overhead) or -1
+                local worth = self:valid() and self:goalWorth(overhead) or -1
                 if worth > bestWorth then bestWorth, bestOrder = worth, order end
             end
         end
@@ -1522,6 +1566,34 @@ local function describe(r, plan)
         sufXP, sufT = sufXP + steps[i].xp, sufT + steps[i].travel + steps[i].seconds
         if sufXP / max(sufT, 1) < peakRate * Planner.TAIL_RATIO then tailStart = i else break end
     end
+    -- The surplus goal: the plan's value is the best of leaving after stop k, XP(k) - R * time(k)
+    -- (in XP), or staying put (-R * overhead). The leaving point is the argmax (when staying put
+    -- is best, `stay` is set and `peak` is still the best stop to leave after, for the window);
+    -- the steps after it are the tail. `score` and `rate` stay what the window shows: XP per hour
+    -- up to the leaving point. `todayScore` is what "rate" would call the score (one-hour floor).
+    if r.goalR then
+        local R_ = r.goalR
+        local stay = -R_ * plan.overhead
+        local bestV, at = -huge, nil
+        for i, step in ipairs(steps) do
+            local v = step.cumXP - R_ * step.t
+            if v > bestV then bestV, at = v, i end
+        end
+        plan.todayScore = plan.score
+        plan.stay = (#steps == 0 or stay >= bestV) or nil
+        plan.value = (#steps > 0 and bestV > stay) and bestV or stay
+        plan.R = R_
+        plan.bestValue = #steps > 0 and bestV or stay -- the best leaving point after a step, even when below staying put (tie-break for ranking)
+        if at then
+            plan.peak = at
+            plan.rate = steps[at].cumXP / max(steps[at].t, 1) * 3600
+            plan.score = plan.rate
+            tailStart = at + 1
+        else
+            plan.rate, plan.score = 0, 0
+        end
+        if plan.stay then tailStart = 1 end
+    end
     plan.tailStart = tailStart
     for i, step in ipairs(steps) do step.tail = i >= tailStart end
     return plan
@@ -1718,6 +1790,11 @@ function Planner.Plan(zoneMap, ctx, opts)
     if opts.seed then rebuild(opts.seed) end
 
     fill(0, nil, ctx.dungeon ~= nil)
+    -- The surplus goal: R, the XP per second the player can get elsewhere. Given by the caller
+    -- (ctx.altRate: see Zones.Rank), else the greedy route's own score stands in for it.
+    if (ctx.goal or Planner.GOAL) == "surplus" then
+        r.goalR = (ctx.altRate or r:score(opts.overhead)) * Planner.ALT_SHARE
+    end
     local searched, unsearched, found, searchOrder = false, nil, nil, nil
     if not opts.seed then
         r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
@@ -1731,7 +1808,7 @@ function Planner.Plan(zoneMap, ctx, opts)
         local warmUsed = false
         if searching and opts.warm and Planner.WARM_START then
             local cold = unsearched
-            local coldWorth = r:worth(opts.overhead)
+            local coldWorth = r:goalWorth(opts.overhead)
             r:clear(candidates); sync()
             rebuild(opts.warm)
             -- a quest before the level it needs: out again, the greedy step places it after the level-up
@@ -1745,7 +1822,7 @@ function Planner.Plan(zoneMap, ctx, opts)
             local t, x = r:totals()
             fill(0, Planner.PRUNE_RATIO * x / max(t, 1), false)
             r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
-            if r:valid() and r:worth(opts.overhead) >= coldWorth then
+            if r:valid() and r:goalWorth(opts.overhead) >= coldWorth then
                 warmUsed = true
             else
                 r:restore(cold, candidates); sync()
@@ -1848,20 +1925,20 @@ function Planner.Plan(zoneMap, ctx, opts)
 
         if not opts.seed then
             if ctx.progress then ctx.progress("order") end
-            r:batchPickups()
+                r:batchPickups()
             -- Shorter is not always better: batching turn-ins saves walking but pays out later.
             -- Try shorter orders (runs of stops moved together). A move is kept unless it costs
             -- more than a few percent of the peak XP per hour: doing the work at a camp while we
             -- are there beats coming back for it, even if a turn-in then pays out a little later.
-            local before, order = r:score(opts.overhead), {}
+            local before, order = r:guardScore(opts.overhead), {}
             for i, node in ipairs(r.route) do order[i] = node end
-            local floor_ = before * (1 - Planner.SCORE_GIVE)
+            local floor_ = r.goalR and (before - Planner.SCORE_GIVE * abs(before)) or before * (1 - Planner.SCORE_GIVE)
             r:improve(Planner.IMPROVE_PASSES, checkpoint, Planner.SEGMENT_MOVES, { overhead = opts.overhead, floor = floor_ })
-            if Planner.EXACT_WINDOW >= 3 and not ctx.dungeon then
+                if Planner.EXACT_WINDOW >= 3 and not ctx.dungeon then
                 r:exactWindows(Planner.EXACT_WINDOW, opts.overhead, checkpoint)
             end
             r:batchPickups()
-            if r:score(opts.overhead) < floor_ - 1e-9 then -- cannot happen move by move; kept as a safeguard
+            if r:guardScore(opts.overhead) < floor_ - 1e-9 then -- cannot happen move by move; kept as a safeguard
                 for node in pairs(r.pos) do r.pos[node] = nil end
                 r.route = order
                 r:reindex(1)
@@ -1908,7 +1985,7 @@ function Planner.Plan(zoneMap, ctx, opts)
         r:restore(unsearched, candidates)
         sync()
         local plain = finish(false)
-        if plain.score > plan.score then
+        if (r.goalR and plain.value > plan.value) or (not r.goalR and plain.score > plan.score) then
             plan = plain
             if trace then remove(trace, #trace - 1) end -- the searched route's last frame goes
         elseif trace then

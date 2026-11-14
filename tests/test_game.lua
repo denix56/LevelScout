@@ -234,6 +234,7 @@ H.suite("Engine and window (real data)", function()
         -- it is off here unless a test asks for it (opts.search). The search has its own tests
         -- ("Planner search") and tests/bench.lua.
         if not (opts and opts.search) then ns.Planner.SEARCH_ITERATIONS = 0 end
+        if opts and opts.goal then ns.Planner.GOAL = opts.goal end
         M.login()
         ok(M.settle(), "planning finishes")
         return ns
@@ -268,6 +269,22 @@ H.suite("Engine and window (real data)", function()
         ok(ns.UI.rows[1].model.current, "the first row is the current step")
         eq(ForeverLevelingFrame.logText.text, "Log 2/40")
         eq(ForeverLevelingFrame.status.text, "TomTom arrow")
+    end)
+
+    test("the surplus goal: the first ranking works R out, the next one starts from the last ranking's best score", function()
+        local ns = start(nil, { goal = "surplus" })
+        local view = ns.Engine.view
+        eq(view.status, "ready")
+        local first = view.ranked[1].plan
+        ok(first.R and first.R > 0, "plans carry R")
+        local best = 0
+        for _, z in ipairs(view.ranked) do best = math.max(best, ns.Zones.AltScore(z.plan)) end
+        ns.Engine.Replan(true)
+        ok(M.settle(), "planning finishes")
+        for _, z in ipairs(view.ranked) do
+            near(z.plan.R, best / 3600, 1e-9, "the next ranking is planned against the last one's best score")
+        end
+        eq(view.ranked[1].plan.value >= view.ranked[#view.ranked].plan.value, true, "ranked by value")
     end)
 
     test("quests accepted in a row at one NPC are a single row", function()
