@@ -112,6 +112,31 @@ Sequence bench (8 characters, re-plans 45 or 120 s of play apart): reuse cut the
 - The standard errors are 0.2 to 0.45 points, so differences under about half a point are not settled.
 
 
+### Goal: surplus over the next-best option
+
+`Planner.GOAL` ("rate", the default, or "surplus"). Today's goal ("rate") values a zone's route by its best "XP so far / time so far" over leaving points, with time floored at one hour. It has an arbitrary floor, ignores what else the player could do, and disagrees with the 2-hour itinerary (three changes raised zone scores and lowered itinerary XP). "surplus" is the marginal value theorem: stay while the route pays more than the alternative.
+
+- **R**, XP per second to be had elsewhere, times `Planner.ALT_SHARE` (1.0). It is the best zone's today's score (`plan.score / 3600`, one-hour floor). Sources in order: `ctx.altRate` set by the caller (tests, bench); the Engine passes the last full ranking's best score (`Zones.AltScore`, kept as `plan.todayScore` under this goal) as `state.altRate`; otherwise `Zones.Rank` runs `Zones.Bootstrap`: every shortlisted zone planned once under "rate" with no search (memory untouched), best score / 3600, stored in `ctx.altRate` (and `ctx.bootstrapWork`). The itinerary re-plans later zones with the same R. `Planner.Plan` called without any R uses the greedy route's own score.
+- **Value** of leaving after stop k: V(k) = XP(k) - R * (overhead + T(k)); leaving before the first stop is V = -R * overhead. `R:surplus` computes the max over the route (level-ups, rested pool and gates as in `R:score`; a stop before its level is broken). `plan.value` is the best of those, `plan.peak` the argmax over the steps, `plan.stay` is set when staying put is better, `plan.bestValue` is the best V over the steps even then, `plan.tailStart` is after the peak. `plan.rate` and `plan.score` are XP per hour up to the peak (no floor): what the window shows. Deviation: when staying put wins, `peak` is still a step (the argmax over steps, usually the first), never 0.
+- **Search**: `Objective` mode "surplus" (automatic when the route has a goal R): the round's number is R + V / MIN_HORIZON, so the relative margins work (`ev:scale` = max(|ref|, R)). The best route is kept by the same number; `finish()` compares searched against unsearched by `plan.value`; the warm-start check, the exact windows and the tidy-up's guards use it too (the guard keeps `SCORE_GIVE` of V in XP; guarding R + V/H let the tidy-up throw the whole surplus away). Polish is not built for it (skipped). `Zones.Rank` sorts by value, then best value, then score, then map (zones below staying put tie on value).
+- **Under "rate"** nothing changes: a step dump of the 8 bench characters (all zones, steps, times, XP, work, itinerary XP) is byte-identical to main.
+- **Cost**: the bootstrap is one unsearched plan per zone: about 0.9M work units and 300 to 550 ms per character (a fifth of a ranking, +25% work).
+
+Measured (`ONLYSET=1 ITIN=1 SALTS="0 1 2" REPEAT=2`, 8 characters, summed over characters, mean of 3 salts; the "mean zone" column of the bench compares `plan.score`, which changes meaning, so it is not a judge; the XP columns follow the best-ranked zone's route for 60 / 120 minutes, stopping mid-step pro rata, and the itinerary):
+
+| Setting | XP 60 min | XP 120 min | Itinerary XP | Worst character (any of the three) | Best zone differs from rate | Work/char | CPU/char |
+|---|---|---|---|---|---|---|---|
+| rate (main) | 134,012 | 283,605 | 329,540 | - | - | 3592k | 2749 ms |
+| surplus, ALT_SHARE 1.0 | 149,074 (+11.2%) | 272,384 (-4.0%) | 305,176 (-7.4%) | -43% | 7 of 24 | 4419k | 3284 ms |
+| surplus, 0.9 | 144,357 (+7.7%) | 289,870 (+2.2%) | 323,369 (-1.9%) | -17.5% | 4 of 24 | 4435k | 2445 ms |
+| surplus, 1.1 | 126,951 (-5.3%) | 249,054 (-12.2%) | 317,157 (-3.8%) | -28.5% | 10 of 24 | 4413k | 2901 ms |
+
+CPU is noisy (shared machine, the test suite ran during part of it; ms/kwork varied from 0.37 to 0.77 between rows), work is exact. Per-character figures swing by 20% either way (the best zone is often a short dungeon run that ends before 120 minutes, which the 120-minute measure counts as it is).
+
+Decision: the bar (itinerary XP within 0.3%, top-zone 60/120-minute XP not lower, worst character at most 1% lower) is missed by a wide margin, so `Planner.GOAL` stays "rate". Zones below R, which is most of them (R is the best zone's own unsearched score), all read "stay put" and the search gets a flat signal for them; the itinerary then lost 2 to 7% of its XP.
+
+Faster settings retested under "surplus" (against the surplus row: itinerary 305,176 XP, 4419k work): `NEAR_K = 10` (scope "search"): 320,615 XP (+5.1%), 4459k work, 2420 ms; `Search.ACCEPT = "rrt"`, `RRT_MARGIN = 0.005`: 307,585 XP (+0.8%), 4412k work, 1628 ms (-50%, the same machine-load caveat). Against the 0.5% bar both are within or above the goal's own baseline, but the baseline itself is noisy per character (+-20%), so this is not a result to act on; the worst zone is not below the unsearched route for any setting (`finish` compares by value; tested). Neither is turned on.
+
 ### Measured (`tests/bench.lua`)
 
 Eight imagined characters (levels 7 to 42, both sides), every shortlisted zone planned from scratch with all flight paths known. Score is XP per hour leaving at the best moment.
