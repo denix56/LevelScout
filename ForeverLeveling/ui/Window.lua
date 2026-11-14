@@ -19,13 +19,12 @@ local HEADER_H, SUMMARY_H, BANNER_H, TABS_H, FOOTER_H = 30, 40, 30, 24, 20
 local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
 local DIVIDER_H = 12 -- a line across the list, with room above and below
--- The divider is the quest tracker's own section header art ("Profession", "Quests"), at its
--- own height, where the client has it; else a line drawn from colour textures.
-local DIVIDER_ATLAS, DIVIDER_ATLAS_H = "UI-QuestTracker-Secondary-Objective-Header", 30
-local function hasAtlas(name)
-    local T = rawget(_G, "C_Texture")
-    return T ~= nil and T.GetAtlasInfo ~= nil and T.GetAtlasInfo(name) ~= nil
-end
+-- The divider looks like the line under the quest tracker's headers: a thin cream line, full
+-- strength on the left and fading out over the right part, with a soft glow and a dark line
+-- under it. The fade is made of short pieces of falling alpha (no gradient call: those differ
+-- between clients, and one did not show here).
+local DIVIDER_PIECES, DIVIDER_SOLID = 12, 0.45 -- pieces in all; the share of the width at full strength
+local DIVIDER_COLOR = { 1.00, 0.93, 0.78 }
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
 local SIZES = { { "Compact", 4 }, { "Normal", 7 }, { "Tall", 12 } }
@@ -69,22 +68,6 @@ local function tex(parent, layer, color)
 end
 
 -- A texture from the game's own art, tinted.
--- A texture fading from one colour to another, left to right. The gradient call differs
--- between client versions (colour objects, or numbers with alpha); where neither works the
--- texture keeps a flat colour halfway between the two.
-local function fade(t, from, to)
-    local made = rawget(_G, "CreateColor")
-    if type(made) == "function" and pcall(t.SetGradient, t, "HORIZONTAL",
-            made(from[1], from[2], from[3], from[4]), made(to[1], to[2], to[3], to[4])) then
-        return
-    end
-    if t.SetGradientAlpha and pcall(t.SetGradientAlpha, t, "HORIZONTAL",
-            from[1], from[2], from[3], from[4], to[1], to[2], to[3], to[4]) then
-        return
-    end
-    t:SetColorTexture(from[1], from[2], from[3], (from[4] + to[4]) / 2)
-end
-
 local function art(parent, layer, file, color, blend)
     local t = parent:CreateTexture(nil, layer or "ARTWORK")
     t:SetTexture(file)
@@ -378,7 +361,7 @@ local function routeRows(view)
     -- does not read as one more quest to get)
     local above = not there and pickupRows(view, out)
     if above and #plan.steps > 0 then
-        out[#out + 1] = { divider = true, h = hasAtlas(DIVIDER_ATLAS) and DIVIDER_ATLAS_H or DIVIDER_H }
+        out[#out + 1] = { divider = true, h = DIVIDER_H }
     end
     if #plan.steps == 0 then
         if there then pickupRows(view, out) end
@@ -666,19 +649,17 @@ local function newRow(parent)
     -- a divider row: a line across the list (between "Get before you go" and the route), as
     -- under the quest tracker's headers: a thin pale line, bright on the left and fading out
     -- to the right, with a dark line under it
-    r.dividerArt = r:CreateTexture(nil, "ARTWORK")
-    r.dividerArt:SetPoint("TOPLEFT", PAD, 0)
-    r.dividerArt:SetPoint("BOTTOMRIGHT", -PAD, 0)
-    r.divider = tex(r, "ARTWORK", { 1, 1, 1, 1 })
-    r.divider:SetPoint("LEFT", PAD, 0)
-    r.divider:SetPoint("RIGHT", -PAD, 0)
-    r.divider:SetHeight(1)
-    fade(r.divider, { 1.00, 0.95, 0.85, 0.75 }, { 1.00, 0.95, 0.85, 0 })
-    r.dividerShade = tex(r, "ARTWORK", { 0, 0, 0, 1 })
-    r.dividerShade:SetPoint("TOPLEFT", r.divider, "BOTTOMLEFT", 0, 0)
-    r.dividerShade:SetPoint("TOPRIGHT", r.divider, "BOTTOMRIGHT", 0, 0)
-    r.dividerShade:SetHeight(1)
-    fade(r.dividerShade, { 0, 0, 0, 0.6 }, { 0, 0, 0, 0 })
+    -- (the pieces: per piece a glow 3 pixels high, the line, and a dark line under it; laid out
+    -- across the row's width when the divider is drawn, see layDivider)
+    r.divider = {}
+    for i = 1, DIVIDER_PIECES do
+        local c = DIVIDER_COLOR
+        r.divider[i] = {
+            glow = tex(r, "BORDER", { c[1], c[2], c[3], 1 }),
+            line = tex(r, "ARTWORK", { c[1], c[2], c[3], 1 }),
+            shade = tex(r, "ARTWORK", { 0, 0, 0, 1 }),
+        }
+    end
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
@@ -716,21 +697,39 @@ local function newRow(parent)
     return r
 end
 
+-- The divider's pieces across the row: full strength up to DIVIDER_SOLID of the width, then
+-- each piece fainter than the one before, down to nothing at the right end.
+local function layDivider(r)
+    local width = WIDTH - 2 * PAD
+    local n = #r.divider
+    local solid = math.max(1, math.floor(n * DIVIDER_SOLID + 0.5))
+    local x = PAD
+    for i, piece in ipairs(r.divider) do
+        local w = (i <= solid) and (width * DIVIDER_SOLID / solid) or (width * (1 - DIVIDER_SOLID) / (n - solid))
+        local strength = (i <= solid) and 1 or (1 - (i - solid) / (n - solid + 1))
+        local wide = math.max(1, math.floor(x + w + 0.5) - math.floor(x + 0.5))
+        local left = math.floor(x + 0.5)
+        piece.glow:ClearAllPoints(); piece.glow:SetPoint("LEFT", r, "LEFT", left, 0); piece.glow:SetSize(wide, 3)
+        piece.glow:SetAlpha(0.18 * strength)
+        piece.line:ClearAllPoints(); piece.line:SetPoint("LEFT", r, "LEFT", left, 0); piece.line:SetSize(wide, 1)
+        piece.line:SetAlpha(0.85 * strength)
+        piece.shade:ClearAllPoints(); piece.shade:SetPoint("TOPLEFT", piece.line, "BOTTOMLEFT", 0, 0); piece.shade:SetSize(wide, 1)
+        piece.shade:SetAlpha(0.55 * strength)
+        piece.glow:Show(); piece.line:Show(); piece.shade:Show()
+        x = x + w
+    end
+end
+
 local function drawRow(r, m)
     r.model = m
     r:SetSize(WIDTH, m.h)
     local isSection = m.section ~= nil or m.divider == true
-    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.divider, r.dividerShade, r.dividerArt }) do part:Hide() end
+    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip }) do part:Hide() end
+    for _, piece in ipairs(r.divider) do piece.glow:Hide(); piece.line:Hide(); piece.shade:Hide() end
     r.section:Hide()
     r:EnableMouse(not isSection)
     if m.divider then
-        if r.dividerArt.SetAtlas and hasAtlas(DIVIDER_ATLAS) then
-            r.dividerArt:SetAtlas(DIVIDER_ATLAS, false)
-            r.dividerArt:Show()
-        else
-            r.divider:Show()
-            r.dividerShade:Show()
-        end
+        layDivider(r)
         return
     end
     if isSection then
