@@ -502,8 +502,13 @@ local function run()
         end
         local plan = fresh
         phase(full and Engine.SHARE_RANK or 0.7, full and Engine.SHARE_CHECK or 1, "Checking the shown route", true)
-        if shown and shown.zone == zone and #shown.steps > 0 then
-            local kept = Zones.PlanZone(zone, ctx, shown.order)
+        -- The order to keep: the shown route's; before the first plan of a session (login,
+        -- /reload) the one saved with the character, so the route does not reshuffle over a relog.
+        local keep = shown and shown.zone == zone and #shown.steps > 0 and shown.order or nil
+        local saved = chardb.route
+        if not shown and saved and saved.zone == zone then keep = saved.order end
+        if keep then
+            local kept = Zones.PlanZone(zone, ctx, keep)
             if not Zones.PreferFresh(kept, fresh) then plan = kept end
         end
         return { ranked = ranked, plan = plan, fresh = fresh, zone = zone, state = state, full = full, travel = ctx.travel,
@@ -529,6 +534,8 @@ local function run()
             end
         end
         chardb.zone = result.zone
+        -- the shown route's order, for the first plan of the next session (see `keep` above)
+        chardb.route = #result.plan.steps > 0 and { zone = result.zone, order = result.plan.order } or nil
         view.ranked, view.plan, view.zone = result.ranked, result.plan, result.zone
         view.zoneName = Zones.Name(result.zone) or Game.MapName(result.zone) or ("Map " .. tostring(result.zone))
         view.level, view.here = result.state.level, result.state.map
@@ -573,7 +580,17 @@ end
 --- Show a zone (nil: let ForeverLeveling choose).
 function Engine.SetZone(map)
     chardb.zone = map
+    chardb.route = nil
     Engine.view.plan = nil
+    Engine.Replan(true)
+end
+
+--- Plan from scratch: the shown route (and the one saved with the character) and the kept
+--- plans are forgotten, so nothing holds the new plan to the old order.
+function Engine.ReplanFresh()
+    chardb.route = nil
+    Engine.view.plan = nil
+    Engine.ResetMemory()
     Engine.Replan(true)
 end
 
@@ -775,6 +792,13 @@ function Engine.Start()
         local zones = (Data.World() or {}).zones or {}
         return Game.ZoneAt(loc.map, loc.mx / 100, loc.my / 100, function(id) return zones[id] ~= nil end)
     end
+    -- the shown route's order as it was at logout: { zone, order = { "P:123", "W:...", "T:123" } }
+    local route = chardb.route
+    local valid = type(route) == "table" and type(route.zone) == "number" and type(route.order) == "table" and #route.order > 0
+    for _, key in ipairs(valid and route.order or {}) do
+        if type(key) ~= "string" then valid = false break end
+    end
+    chardb.route = valid and route or nil
     chardb.skippedNodes = type(chardb.skippedNodes) == "table" and chardb.skippedNodes or {}
     chardb.seenBuffs = type(chardb.seenBuffs) == "table" and chardb.seenBuffs or {}
     chardb.mutedBuffs = type(chardb.mutedBuffs) == "table" and chardb.mutedBuffs or {}

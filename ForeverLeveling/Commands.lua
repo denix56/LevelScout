@@ -155,8 +155,13 @@ SlashCmdList.FOREVERLEVELING = function(msg)
             for _, line in ipairs(ns.Tracker.Describe(ns.Game.GetPlayer().level)) do ns.Print("  %s", line) end
         end
     elseif cmd == "replan" then
-        ns.Engine.Replan(true)
-        ns.Print("re-planning")
+        if string.lower(arg or "") == "fresh" then
+            ns.Engine.ReplanFresh()
+            ns.Print("re-planning from scratch (the shown route is not kept)")
+        else
+            ns.Engine.Replan(true)
+            ns.Print("re-planning")
+        end
     elseif cmd == "plan" then
         local v = ns.Engine.view
         if not v.plan then ns.Print("no plan yet (%s)", tostring(v.status)); return end
@@ -187,7 +192,7 @@ SlashCmdList.FOREVERLEVELING = function(msg)
         local uiMapId, x, y = Game.GetPosition()
         ns.Print("uiMapID %s  x %s  y %s", tostring(uiMapId), tostring(x), tostring(y))
     else
-        ns.Print("commands: (none) show or hide the window, status, plan, replan, learn [reset], buffs, debug (search view), quest <id>, zone [uiMapID], log, pos, taxi (flight map highlight), about")
+        ns.Print("commands: (none) show or hide the window, status, plan, replan [fresh], learn [reset], buffs, debug (search view), quest <id>, zone [uiMapID], log, pos, taxi (flight map highlight), about")
     end
 end
 
