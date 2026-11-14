@@ -519,6 +519,85 @@ H.suite("Itinerary (real data)", function()
         ok(with.here and with.here > 0, "what starting in the shown zone is worth")
     end)
 
+    test("every zone of an itinerary carries the plan it is followed by", function()
+        for i, seg in ipairs(it.segments) do
+            ok(seg.plan and #seg.plan.steps > 0, "a plan for zone " .. seg.map)
+            if seg.leave then eq(seg.plan.order[seg.leave], seg.leaveKey) end
+            if i == 1 then
+                local plan
+                for _, z in ipairs(ranked) do if z.map == seg.map then plan = z.plan end end
+                ok(seg.plan == plan, "the first zone: the plan it was ranked with")
+            else
+                local before = it.segments[i - 1]
+                local from = before.plan.steps[before.leave].loc
+                ok(seg.plan.carried, "later zones: planned again from where the zone before is left")
+                H.near(seg.travel, ns.Planner.SWITCH_OVERHEAD + ctx.travel:Seconds(from, seg.plan.steps[1].loc), 1e-6)
+            end
+        end
+    end)
+
+    test("the zone in hand is finished and left for the next however little is left in it", function()
+        -- the shown zone with only the end of its route left: under MIN_STAY of it
+        local shown = ranked[1]
+        local full = shown.plan
+        local from = #full.steps
+        while from > 1 and full.steps[#full.steps].t - full.steps[from - 1].t + full.steps[from - 1].seconds < ns.Zones.MIN_STAY * 0.8 do
+            from = from - 1
+        end
+        local base = full.steps[from]
+        local t0, xp0 = base.t - base.seconds - base.travel, from > 1 and full.steps[from - 1].cumXP or 0
+        local rest = {}
+        for k, v in pairs(full) do rest[k] = v end
+        rest.steps, rest.order = {}, {}
+        for i = from, #full.steps do
+            local step = {}
+            for k, v in pairs(full.steps[i]) do step[k] = v end
+            step.t, step.cumXP = step.t - t0, step.cumXP - xp0
+            rest.steps[#rest.steps + 1], rest.order[#rest.order + 1] = step, full.order[i]
+        end
+        rest.peak = #rest.steps
+        local left = rest.steps[#rest.steps].t
+        ok(#rest.steps >= 2 and left < ns.Zones.MIN_STAY and rest.steps[#rest.steps].cumXP > 0,
+            string.format("%d steps and %d s left", #rest.steps, left))
+        local with = ns.Zones.Itinerary(state, ctx, ranked, { shown = shown.map, plan = rest })
+        eq(with.segments[1].map, shown.map, "what is left here is done first")
+        ok(#with.segments >= 2, "then the next zone")
+        ok(with.segments[1].seconds < ns.Zones.MIN_STAY and with.segments[1].leaveKey, "a short stay, left at a step")
+        ok(with.segments[2].seconds >= ns.Zones.MIN_STAY, "a zone that takes a trip is still a real stay")
+        ok(with.segments[2].plan and #with.segments[2].plan.steps > 0, "with its route")
+        eq(with.here, with.xp)
+        eq(ns.Zones.MoveOn(rest, ranked, nil, with).suggest, false, "no banner: finishing here is the plan")
+        eq(ns.Zones.NextZone(with, shown.map), with.segments[2].map)
+        -- only for the zone on screen: the same short plan under another zone's name must stay MIN_STAY
+        local other = ns.Zones.Itinerary(state, ctx, ranked, { plan = rest })
+        for i, seg in ipairs(other.segments) do
+            ok(seg.seconds >= ns.Zones.MIN_STAY or i == #other.segments, "no short stays without a zone in hand")
+        end
+    end)
+
+    test("a finished zone at the front of the shown order is passed over: the rest of the order stands", function()
+        local order = { { map = 999999 } }
+        for _, seg in ipairs(it.segments) do order[#order + 1] = { map = seg.map } end
+        local again = ns.Zones.Itinerary(state, ctx, ranked, { was = { segments = order } })
+        eq(#again.segments, #it.segments)
+        for i, seg in ipairs(it.segments) do eq(again.segments[i].map, seg.map) end
+        -- the order after it is kept as an order is: the worst zone first is not what comes out by itself
+        local last = ranked[#ranked]
+        local stuck = ns.Zones.Itinerary(state, ctx, ranked, { was = { segments = { { map = 999999 }, { map = last.map } } } })
+        ok(stuck.xp >= it.xp * 0.99, "a poor rest of the order is dropped as before")
+    end)
+
+    test("the next zone after a finished one is the itinerary's, when it was made for that zone", function()
+        local next = ns.Zones.NextZone
+        local made = { shown = 1, segments = { { map = 1 }, { map = 2 }, { map = 3 } } }
+        eq(next(made, 1), 2)
+        eq(next({ shown = 1, segments = { { map = 1 } } }, 1), nil, "it ends here")
+        eq(next({ shown = 1, segments = { { map = 5 }, { map = 6 } } }, 1), 5, "it wanted us elsewhere already")
+        eq(next(made, 2), nil, "made for another zone")
+        eq(next(nil, 1), nil)
+        eq(next(made, nil), nil)
+    end)
+
     test("leaving a zone: quests still held go along in the log, with what is done so far", function()
         local plan = ranked[1].plan
         -- a turn-in after which a quest is held whose work is all done, and one with work left

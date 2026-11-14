@@ -426,26 +426,50 @@ local function run()
         -- The bar: ranking the zones is most of a full re-plan, then the check of the shown
         -- route, then the itinerary. A quick re-plan is the shown zone's plan and that check.
         phase(0, full and Engine.SHARE_RANK or 0.7, full and "Ranking zones" or "Planning the route")
-        if full then
+        local function rank()
             ranked = Zones.Rank(ctx, chardb.zone)
             state.altRate = ctx.altRate -- (worked out by the ranking when there was none) for the itinerary
         end
-        -- Which zone is shown: the chosen one while it has steps, else where we stand, else the best.
+        if full then rank() end
         local function planOf(map)
             for _, z in ipairs(ranked) do if z.map == map then return z.plan end end
         end
-        local zone = chardb.zone
-        if zone and full then
-            local p = planOf(zone)
-            if not p or #p.steps == 0 then zone = nil end
+        local function open(map) -- a ranked zone with something to do
+            local p = map and planOf(map)
+            return p ~= nil and #p.steps > 0
         end
-        if not zone then
-            local here = planOf(state.map)
-            zone = (here and #here.steps > 0) and state.map or (ranked[1] and ranked[1].map) or state.map
-        end
-        local fresh = (full and planOf(zone)) or Zones.PlanZone(zone, ctx, nil, nil, { warm = Zones.WARM_SHOWN and nil or false })
-        local plan = fresh
         local shown = view.plan
+        local zone, fresh, finished = chardb.zone, nil, nil
+        -- A quick re-plan that finds the shown zone's route used up: the zones are ranked at
+        -- once, so the next zone follows without waiting for the next ranking.
+        if zone and not full then
+            fresh = Zones.PlanZone(zone, ctx, nil, nil, { warm = Zones.WARM_SHOWN and nil or false })
+            if #fresh.steps == 0 and shown and shown.zone == zone and #shown.steps > 0 then
+                full, fresh = true, nil
+                phase(0.1, Engine.SHARE_RANK, "Ranking zones")
+                rank()
+            end
+        end
+        -- Which zone is shown: the chosen one while it has steps. When it has none left, the
+        -- zone its itinerary goes to next; else where we stand, else the best.
+        if zone and full and not open(zone) then zone, finished = nil, zone end
+        if not zone then
+            local onward = Zones.NextZone(view.itinerary, finished)
+            if open(onward) then
+                zone = onward
+            else
+                zone = open(state.map) and state.map or (ranked[1] and ranked[1].map) or state.map
+            end
+            fresh = nil
+        end
+        if not fresh then
+            -- (a zone taken over from the finished zone we stand in was ranked as if left from
+            -- that zone's main town, see Zones.Rank: its route is made from where we stand)
+            local handed = full and finished ~= nil and finished == state.map
+            fresh = (full and not handed and planOf(zone))
+                or Zones.PlanZone(zone, ctx, nil, nil, { warm = (handed or Zones.WARM_SHOWN) and nil or false })
+        end
+        local plan = fresh
         phase(full and Engine.SHARE_RANK or 0.7, full and Engine.SHARE_CHECK or 1, "Checking the shown route", true)
         if shown and shown.zone == zone and #shown.steps > 0 then
             local kept = Zones.PlanZone(zone, ctx, shown.order)

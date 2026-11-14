@@ -276,6 +276,44 @@ local function tripLines(text)
     return math.max(1, math.ceil(#plain * TRIP_CHAR_W / math.max(width, 60)))
 end
 
+-- The zones the itinerary goes to after the shown one: for each a heading and the first steps
+-- of its route there (as planned from where the zone before is left), dimmed: what comes next
+-- is on screen before the zone in hand runs out. `from` is where the shown zone is left.
+UI.AHEAD_STEPS = 6 -- rows per zone
+local function onwardRows(it, out, from)
+    for n = 2, #it.segments do
+        local seg = it.segments[n]
+        out[#out + 1] = { section = string.format("Then: %s  %s(about %s there)|r", seg.name or "the next zone", hex(C.faint),
+            Format.Duration(seg.seconds)), h = SECTION_H }
+        local steps = seg.plan and seg.plan.steps or {}
+        local upto = math.min(seg.leave or #steps, #steps)
+        local shown = 0
+        for _, step in ipairs(grouped(steps)) do
+            if step.first > upto or shown >= UI.AHEAD_STEPS then break end
+            shown = shown + 1
+            local detail, lines = Format.StepDetail(step)
+            if from and step.loc and from.map and step.loc.map and from.map ~= step.loc.map then
+                detail = prefixed(detail, "In " .. zoneName(step.loc.map) .. "  |cff5f646e·|r  ")
+            end
+            from = step.loc or from
+            out[#out + 1] = {
+                h = ROW_H + (lines - 1) * LINE_H, lines = lines, dim = true, ahead = step,
+                pill = Format.LABEL[step.action] or "DO", icon = ICON[step.action] or ICON["do"],
+                title = Format.StepTitle(step):gsub("^Accept: ", ""):gsub("^Turn in: ", ""),
+                detail = detail,
+                right = (step.xp or 0) > 0 and ("+" .. Format.Number(step.xp)) or nil,
+                tip = stepTip(step, shown + 1),
+                onClick = function(mouse)
+                    if mouse == "RightButton" then skipQuest(step)
+                    elseif not step.fromBag then Guide.Show(step, Format.StepTitle(step)) end
+                end,
+            }
+        end
+        local last = steps[upto]
+        from = last and last.loc or from
+    end
+end
+
 local function routeRows(view)
     local out = {}
     local plan = view.plan
@@ -298,10 +336,13 @@ local function routeRows(view)
         return out
     end
     -- Where the itinerary leaves this zone for the next one.
-    local it, leaveAt, nextSeg = view.itinerary, nil, nil
-    if it and it.segments[1].map == view.zone and it.segments[2] and it.segments[1].leaveKey then
+    -- (`onward`: it goes on from this zone. A leave step that is not in the route any more:
+    -- the next zone follows the route's end.)
+    local it, leaveAt = view.itinerary, nil
+    local onward = it and it.segments[1] and it.segments[1].map == view.zone and it.segments[2] ~= nil
+    if onward and it.segments[1].leaveKey then
         for i, key in ipairs(plan.order or {}) do
-            if key == it.segments[1].leaveKey then leaveAt, nextSeg = i, it.segments[2] end
+            if key == it.segments[1].leaveKey then leaveAt = i end
         end
     end
     local tailShown, left, guided = false, false, nil
@@ -346,13 +387,15 @@ local function routeRows(view)
         if step.levelUp then
             out[#out + 1] = { section = string.format("Level %d from here", step.levelUp), h = SECTION_H }
         end
-        -- the itinerary moves on after this step: what follows here is left for later
-        if leaveAt and not left and leaveAt >= step.first and (not groups[i + 1] or groups[i + 1].first > leaveAt) and groups[i + 1] then
+        -- the itinerary moves on after this step: the next zones' first steps, then what is
+        -- left for later here
+        if leaveAt and not left and leaveAt >= step.first and (not groups[i + 1] or groups[i + 1].first > leaveAt) then
             left, tailShown = true, true
-            out[#out + 1] = { section = string.format("Then: %s  %s(about %s there)|r", nextSeg.name or "the next zone", hex(C.faint),
-                Format.Duration(nextSeg.seconds)), h = SECTION_H }
+            onwardRows(it, out, step.loc)
+            if groups[i + 1] then out[#out + 1] = { section = "Left for later here", h = SECTION_H } end
         end
     end
+    if onward and not left then onwardRows(it, out, groups[#groups] and groups[#groups].loc) end
     if there then pickupRows(view, out) end
     return out
 end
