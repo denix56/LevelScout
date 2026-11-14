@@ -1681,7 +1681,13 @@ H.suite("Engine and window (real data)", function()
         -- a step close by, pointed at by hand: no flight, the step at once
         ns.Guide.Show({ loc = ns.Geo.Loc(1429, 45, 65) }, "Accept: Next Door")
         eq(shown[#shown].title, "Accept: Next Door")
+        -- a new plan while it is still there (the Engine says so): the arrow stays on it
+        ns.Guide.Follow(step, "Turn in: Test", travel, true)
+        eq(shown[#shown].title, "Accept: Next Door")
+        eq(ns.Guide.Pointed().title, "Accept: Next Door")
+        -- a new plan without it: back to the route
         ns.Guide.Follow(step, "Turn in: Test", travel)
+        eq(ns.Guide.Pointed(), nil)
         eq(shown[#shown].title, "Flight master: Stormwind, fly to Sentinel Hill")
         -- flight points the character does not know are not suggested
         ns.Guide.Follow(step, "Turn in: Test", ns.Travel.New(ns.Data.World(), { speed = 7, side = "a", knownNodes = { [2] = true } }))

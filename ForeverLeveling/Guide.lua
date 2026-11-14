@@ -149,7 +149,7 @@ end
 
 --- The Engine's current step (nil: none), its waypoint title, and the ns.Travel object of the
 --- plan (nil: the way is not worked out; the waypoint is the step). Points the waypoint.
-function Guide.Follow(step, title, travel)
+function Guide.Follow(step, title, travel, keepPointed)
     if not step then
         followed, trip, pending, manual = nil, nil, nil, nil
         return show(nil)
@@ -158,7 +158,10 @@ function Guide.Follow(step, title, travel)
     local same = was and loc and was.map == loc.map and was.mx == loc.mx and was.my == loc.my and followed.title == title
     followed = { step = step, title = title, travel = travel }
     lastTravel = travel or lastTravel
-    manual = nil
+    -- A step pointed at by hand stays pointed at through a new plan as long as the Engine says
+    -- it is still there (a flight, a zone change and quest events all plan again; the player is
+    -- still on the way to it). Otherwise the arrow goes back to the route.
+    if not keepPointed then manual = nil end
     if same and trip then
         Guide.Tick() -- the same step as before: a different way has to settle first
     else

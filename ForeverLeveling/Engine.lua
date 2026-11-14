@@ -183,6 +183,31 @@ local function note(stage, done, total, what)
     end
 end
 
+-- Is what the arrow was pointed at by hand (a click in the window, Guide.Pointed) still in the
+-- new plan: the same step, the same quest to get elsewhere, the same flight point? Matched by
+-- its title and its map (a giver's spot can move a little from one plan to the next).
+local function pointedStillThere(view)
+    local p = Guide.Pointed and Guide.Pointed() or nil
+    local at = p and p.step and p.step.loc
+    if not (p and at and view.plan) then return false end
+    local function same(title, loc) return title == p.title and loc ~= nil and loc.map == at.map end
+    for _, e in ipairs(view.plan.lists and view.plan.lists.elsewhere or {}) do
+        if same("Accept: " .. tostring(e.name), e.loc) then return true end
+    end
+    for _, stop in ipairs(view.flightStops or {}) do
+        if same("New flight point: " .. tostring(stop.name), stop.loc) then return true end
+    end
+    for _, s in ipairs(view.plan.steps or {}) do
+        local loc = s.loc
+        if loc and loc.map == at.map then
+            if ns.StepTitle and same(ns.StepTitle(s), loc) then return true end
+            -- (several steps at one spot are one row in the window, under a joint title)
+            if loc.mx and at.mx and math.abs(loc.mx - at.mx) < 0.6 and math.abs(loc.my - at.my) < 0.6 then return true end
+        end
+    end
+    return false
+end
+
 publish = function()
     local view = Engine.view
     local step = view.plan and view.plan.steps[1] or nil
@@ -195,11 +220,12 @@ publish = function()
     -- a flight point to unlock before the first step: the waypoint goes there first
     local stop = view.plan and view.flightStops and view.flightStops[1]
     if stop and stop.at ~= 1 then stop = nil end
+    local keep = pointedStillThere(view)
     if (view.status == "ready" or view.status == "planning") and stop then
-        Guide.Follow({ loc = stop.loc }, "New flight point: " .. stop.name, travel)
+        Guide.Follow({ loc = stop.loc }, "New flight point: " .. stop.name, travel, keep)
     elseif view.status == "ready" or view.status == "planning" then
         -- the waypoint: the step, or the flight master or harbour the way to it starts at
-        Guide.Follow(step, step and ns.StepTitle and ns.StepTitle(step) or nil, travel)
+        Guide.Follow(step, step and ns.StepTitle and ns.StepTitle(step) or nil, travel, keep)
     else
         Guide.Follow(nil)
     end

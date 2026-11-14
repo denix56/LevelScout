@@ -229,8 +229,8 @@ local tripLines -- (defined below: how many lines a way's text takes on a row)
 local function pointedAt(title, loc)
     local p = Guide.Pointed()
     local at = p and p.step and p.step.loc
-    return p ~= nil and at ~= nil and loc ~= nil and p.title == title
-        and at.map == loc.map and at.mx == loc.mx and at.my == loc.my
+    -- (the same title on the same map: a giver's spot can move a little from one plan to the next)
+    return p ~= nil and at ~= nil and loc ~= nil and p.title == title and at.map == loc.map
 end
 
 -- Quests for this zone whose giver stands in another zone or city: one row per place, so it

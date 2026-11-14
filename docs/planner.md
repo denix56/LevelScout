@@ -621,9 +621,13 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
   waypoint goes to the flight master or harbour first, and to the step once the ride has
   begun. That row is the highlighted one while the arrow is on it (`Guide.Pointed`), not the
   route's first step, and a "Get before you go" row shows the way on a line of its own
-  ("In Hillsbrad Foothills  ·  fly Ironforge to Southshore  ·  6 min"). The next published
-  plan puts the arrow and the highlight back on the route's first step, as before.
-  - `Guide.Follow(step, title, travel)`: the Engine names the current step on every publish.
+  ("In Hillsbrad Foothills  ·  fly Ironforge to Southshore  ·  6 min"). It stays so through
+  new plans (a flight, a zone change and quest events all plan again) as long as what was
+  clicked is still in the plan: the same quest to get elsewhere, the same flight point, a
+  step with the same title or at the same spot, on the same map. Once it is gone (the quest
+  was accepted) the arrow and the highlight go back to the route's first step.
+  - `Guide.Follow(step, title, travel, keepPointed)`: the Engine names the current step on
+    every publish, and says whether the step pointed at by hand is still in the plan.
   - `Guide.Tick()`: once a second (the Engine's frame timer, the one that samples the travel
     speed) the way is worked out again. `Guide.Trip()` is the result, for the window.
 - **Waypoint**: when the way has a flight or boat leg, the waypoint points at where the first
