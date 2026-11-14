@@ -786,6 +786,33 @@ H.suite("Dungeons", function()
         ok(inLog, "a dungeon quest in the log: offered whatever the level")
     end)
 
+    test("flight points to unlock: an unknown one close to the route is a stop where the detour is smallest", function()
+        local ns = load()
+        local function stops(extra, skip)
+            local ctx = ns.Zones.Context(state(extra))
+            return ns.Zones.FlightStops(ns.Zones.PlanZone(1, ctx), ctx, skip)
+        end
+        -- standing at the West flight master (map 1, 10,50), knowing only East: West comes first
+        local at = { x = 0.10, y = 0.50, knownNodes = { [2] = true } }
+        local list = stops(at)
+        eq(#list, 1)
+        eq({ list[1].id, list[1].name, list[1].at, list[1].loc.map }, { 1, "West", 1, 1 })
+        near(list[1].detour, ns.Travel.FLIGHT_OVERHEAD, 0.01, "no walk at all: only the talk")
+        eq(#stops(at, { [1] = true }), 0, "the player left it out")
+        eq(#stops({ x = 0.10, y = 0.50, knownNodes = { [1] = true, [2] = true } }), 0, "known already")
+        eq(#stops({ x = 0.10, y = 0.50 }), 0, "no flight point known at all: the flight map has not been read")
+        eq(#stops({ x = 0.10, y = 0.50, knownNodes = {} }), 0)
+        -- East is on another map, far from this zone's route: not worth the detour
+        eq(#stops({ knownNodes = { [1] = true } }), 0)
+        -- ...unless any detour is fine: then it is placed where it costs least
+        local saved = ns.Zones.FLIGHT_DETOUR
+        ns.Zones.FLIGHT_DETOUR = math.huge
+        local far = stops({ knownNodes = { [1] = true } })
+        ns.Zones.FLIGHT_DETOUR = saved
+        eq({ #far, far[1].id }, { 1, 2 })
+        ok(far[1].at >= 1 and far[1].detour > 180)
+    end)
+
     test("dungeons are shortlisted by level and ranked with the zones", function()
         local ns = load()
         local function has(extra)

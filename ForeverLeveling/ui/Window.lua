@@ -39,6 +39,7 @@ local ICON = {
     accept = "Interface\\GossipFrame\\AvailableQuestIcon", turnin = "Interface\\GossipFrame\\ActiveQuestIcon",
     kill = "Interface\\CURSOR\\Attack", collect = "Interface\\CURSOR\\Pickup", use = "Interface\\CURSOR\\Interact",
     buy = "Interface\\CURSOR\\Buy", ["do"] = "Interface\\CURSOR\\Interact", run = "Interface\\CURSOR\\Attack",
+    flight = "Interface\\TaxiFrame\\UI-Taxi-Icon-Green",
     tip = "Interface\\GossipFrame\\DailyQuestIcon", shown = "Interface\\Buttons\\UI-CheckBox-Check",
 }
 local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
@@ -371,7 +372,40 @@ local function routeRows(view)
     end
     local tailShown, left, guided = false, false, nil
     local groups = grouped(plan.steps)
+    -- Flight points to unlock on the way (view.flightStops): a row each, where the route passes
+    -- closest. One before the first step is where the waypoint goes (see the Engine's publish):
+    -- it is the highlighted row then, and no step is "the current one".
+    local stops, nextStop = view.flightStops or {}, 1
+    local flightFirst = stops[1] ~= nil and stops[1].at == 1
+    if flightFirst then guided = -1 end
+    local function flightRows(upTo)
+        while stops[nextStop] and stops[nextStop].at <= upTo do
+            local stop = stops[nextStop]
+            local title = "New flight point: " .. stop.name
+            local followed = flightFirst and nextStop == 1
+            local cur = (followed and Guide.Pointed() == nil) or pointedAt(title, stop.loc)
+            local detail, lines = "Talk to the flight master  |cff5f646e·|r  " .. Format.Duration(stop.detour) .. " out of the way", 1
+            local way = followed and Format.TripText(Guide.Trip()) or nil
+            if way then detail, lines = way .. "\n" .. detail, lines + tripLines(way) end
+            out[#out + 1] = {
+                h = (cur and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
+                current = cur or nil, pill = Format.LABEL.flight, icon = ICON.flight,
+                title = "Flight point: " .. stop.name, detail = detail,
+                tip = function()
+                    return { { "Flight point: " .. stop.name }, { "You do not have this flight point yet, and the route passes close to it." },
+                        { "Detour", right = Format.Duration(stop.detour) },
+                        { "Click: point the arrow at it", color = C.faint }, { "Right-click: leave it out", color = C.faint } }
+                end,
+                onClick = function(mouse)
+                    if mouse == "RightButton" then Engine.SkipFlightPoint(stop.id, true)
+                    else Guide.Show({ loc = stop.loc }, title) end
+                end,
+            }
+            nextStop = nextStop + 1
+        end
+    end
     for i, step in ipairs(groups) do
+        flightRows(step.first)
         if step.tail and not tailShown and i > 1 then
             tailShown = true
             out[#out + 1] = { section = "Low value from here", h = SECTION_H, warn = true }
@@ -395,7 +429,7 @@ local function routeRows(view)
         end
         -- highlighted: the first step, unless the arrow was pointed elsewhere by hand (then the
         -- row it was pointed at)
-        local highlighted = (i == 1 and Guide.Pointed() == nil) or (not step.fromBag and pointedAt(Format.StepTitle(step), step.loc))
+        local highlighted = (i == 1 and Guide.Pointed() == nil and not flightFirst) or (not step.fromBag and pointedAt(Format.StepTitle(step), step.loc))
         out[#out + 1] = {
             h = ((i == 1 or highlighted) and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
             base = base, trip = trip,
@@ -422,6 +456,7 @@ local function routeRows(view)
             if groups[i + 1] then out[#out + 1] = { section = "Left for later here", h = SECTION_H } end
         end
     end
+    flightRows(math.huge)
     if onward and not left then onwardRows(it, out, groups[#groups] and groups[#groups].loc) end
     if there then pickupRows(view, out) end
     return out

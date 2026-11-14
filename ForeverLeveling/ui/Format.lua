@@ -34,7 +34,7 @@ end
 
 local VERB = { kill = "Kill", collect = "Collect", use = "Use", buy = "Buy", ["do"] = "Do", run = "Run" }
 Format.LABEL = { accept = "ACCEPT", turnin = "TURN IN", kill = "KILL", collect = "COLLECT", use = "USE", buy = "BUY", ["do"] = "DO",
-    run = "DUNGEON" }
+    run = "DUNGEON", flight = "FLIGHT" }
 
 -- "Kobold Candles", "Kobold Candles, Gold Dust Exchange", "Kobold Candles +2 more"
 local function questNames(step)

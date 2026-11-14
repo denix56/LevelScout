@@ -316,6 +316,63 @@ function Zones.PlanOne(map, ctx, seed, warm, weights)
     return plan
 end
 
+Zones.FLIGHT_DETOUR = 180 -- seconds: a flight point this little out of the way is worth unlocking
+Zones.FLIGHT_SOON = 30    -- seconds: the first place in the route within this of the smallest detour is taken
+
+--- Flight points of our side the character does not know yet that are close to the route:
+--- { { id, name, loc, at, detour }, ... }, in route order. `at`: the stop comes before
+--- plan.steps[at] (#steps + 1: after the last). `detour`: the extra seconds on foot, the
+--- talk with the flight master included. A point is listed when the smallest detour anywhere
+--- in the route is at most FLIGHT_DETOUR, at the first place that is within FLIGHT_SOON of
+--- that (a route often passes a flight master several times: the sooner it is unlocked, the
+--- sooner it can be used). `skip` = { [nodeId] = true }:
+--- points the player does not want. Nothing is listed while no flight point is known at all
+--- (the flight map has not been read yet: every point would look new).
+function Zones.FlightStops(plan, ctx, skip)
+    local out = {}
+    local world = ns.Data.World() or {}
+    local nodes = world.travel and world.travel.nodes
+    local known, travel = ctx.knownNodes, ctx.travel
+    if not nodes or not plan or not travel or not ctx.start or type(known) ~= "table" or not next(known) then return out end
+    local points = { ctx.start }
+    for i, step in ipairs(plan.steps) do points[i + 1] = step.loc or points[i] end
+    for id, n in pairs(nodes) do
+        if not known[id] and not (skip and skip[id]) and (n[7] == "n" or n[7] == ctx.side) and n[4] and n[5] and n[6] then
+            local loc = { c = n[1], x = n[2], y = n[3], map = n[4], mx = n[5], my = n[6] }
+            local best, detours = nil, {}
+            for i = 1, #points do
+                local prev, nxt = points[i], points[i + 1]
+                local there = travel:Walk(prev, loc)
+                if there and there <= Zones.FLIGHT_DETOUR then
+                    local d = there
+                    if nxt then
+                        local on, direct = travel:Walk(loc, nxt), (travel:Seconds(prev, nxt))
+                        d = on and (there + on - direct) or nil
+                    end
+                    detours[i] = d
+                    if d and (not best or d < best) then best = d end
+                end
+            end
+            if best and best + Travel.FLIGHT_OVERHEAD <= Zones.FLIGHT_DETOUR then
+                for i = 1, #points do
+                    local d = detours[i]
+                    if d and d <= best + Zones.FLIGHT_SOON then
+                        out[#out + 1] = { id = id, name = n[9] or "Flight master", loc = loc, at = i,
+                            detour = math.max(0, d) + Travel.FLIGHT_OVERHEAD }
+                        break
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.at ~= b.at then return a.at < b.at end
+        if a.detour ~= b.detour then return a.detour < b.detour end
+        return a.id < b.id
+    end)
+    return out
+end
+
 --- Plan every shortlisted zone and rank them by score (XP per hour including the trip).
 --- `always` is the zone being worked in (it is always planned, from the real position).
 --- Returns { {map, plan, quests, lo, hi}, ... } best first.

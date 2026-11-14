@@ -563,7 +563,7 @@ shows a direction; the window also says which zone the step is in and, when the 
 uses a flight path, a boat or a zeppelin, where to board and where to get off.
 
 - **How long a walk is** (`Travel:WalkYards`): the straight line times `DETOUR` (1.25), and for
-  a walk of 300 yards or more in a straight line (`HUB_WALK_MIN`) also what ForeverDB's walk
+  a walk of 1,000 yards or more in a straight line (`HUB_WALK_MIN`) also what ForeverDB's walk
   table says, when that is more. The table (`world.travel.hubs` and `world.travel.walk`) has
   the yards on foot along the terrain between pairs of nearby hubs: flight masters, quest hubs
   and transport ends, 291 hubs and 1,225 pairs; far hubs are joined by the shortest chain of
@@ -577,10 +577,11 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     table it is 1,765 seconds on foot, and the flight is taken.
   - It only ever makes a walk longer, and changes nothing inside one area (Ironforge to that
     door is the straight line as before). The danger tiers in the table are not used.
-  - The limit was 1,000 yards at first. From the north of Ironforge, Menethil Harbor's flight
-    master is under 1,000 yards away in a straight line and a long way on foot: the way to
-    Hillsbrad came out as "fly Menethil Harbor to Southshore". At 300 it is the Ironforge
-    flight master.
+  - The walk to a flight master is checked against the table whatever its length. From the
+    north of Ironforge, Menethil Harbor's flight master is under 1,000 yards away in a
+    straight line and a long way on foot: the way to Hillsbrad came out as "fly Menethil
+    Harbor to Southshore". Now it is the Ironforge flight master. (Checking every walk from
+    300 yards was tried: it moved enough routes to break five real-data tests, for one case.)
   - `Travel.HUB_WALK = false` gives the straight line everywhere, as before.
   - Not done: the tram and the lifts are still not taken (see below), so Stormwind to
     Ironforge is always the flight.
@@ -599,6 +600,22 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     but `Seconds` never takes them).
 - The way is worked out for the current step, from the player's live position, with the
   travel object of the shown plan. It is not stored in the plan.
+- **Flight points to unlock** (`Zones.FlightStops`, shown by the window, not part of the plan):
+  a flight point of your side that the character does not know and that the route passes
+  close to gets a row of its own in the route, "Flight point: Thelsamar". It is listed when
+  the smallest detour anywhere in the route (on foot, the 20 seconds with the flight master
+  included) is at most 3 minutes (`Zones.FLIGHT_DETOUR`), at the first place within 30
+  seconds of that smallest detour (`FLIGHT_SOON`): a route often passes a flight master
+  several times, and the sooner it is unlocked the sooner it is used.
+  - A stop before the first step is where the waypoint goes ("New flight point: Thelsamar"),
+    and its row is the highlighted one. Once the point is learned the route is planned again
+    and the row is gone.
+  - Click: point the arrow at it. Right-click: leave it out (`ForeverLevelingCharDB.skippedNodes`).
+  - Nothing is listed while no flight point is known at all (the flight map has not been
+    read: every point would look new).
+  - Limits: it earns no XP and is not weighed by the planner, so the route's times and XP per
+    hour do not include the detour. It is worked out when the route is planned, from where
+    you stood then.
 - **A row clicked in the window** (`Guide.Show`: a "Get before you go" row, a later step) gets
   the same treatment: the way to it is worked out with the last plan's travel object, the
   waypoint goes to the flight master or harbour first, and to the step once the ride has

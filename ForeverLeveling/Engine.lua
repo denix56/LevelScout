@@ -192,7 +192,12 @@ publish = function()
         end
         if step.fromBag then step = nil end
     end
-    if view.status == "ready" or view.status == "planning" then
+    -- a flight point to unlock before the first step: the waypoint goes there first
+    local stop = view.plan and view.flightStops and view.flightStops[1]
+    if stop and stop.at ~= 1 then stop = nil end
+    if (view.status == "ready" or view.status == "planning") and stop then
+        Guide.Follow({ loc = stop.loc }, "New flight point: " .. stop.name, travel)
+    elseif view.status == "ready" or view.status == "planning" then
         -- the waypoint: the step, or the flight master or harbour the way to it starts at
         Guide.Follow(step, step and ns.StepTitle and ns.StepTitle(step) or nil, travel)
     else
@@ -478,7 +483,8 @@ local function run()
             local kept = Zones.PlanZone(zone, ctx, shown.order)
             if not Zones.PreferFresh(kept, fresh) then plan = kept end
         end
-        return { ranked = ranked, plan = plan, fresh = fresh, zone = zone, state = state, full = full, travel = ctx.travel }
+        return { ranked = ranked, plan = plan, fresh = fresh, zone = zone, state = state, full = full, travel = ctx.travel,
+            flightStops = Zones.FlightStops(plan, ctx, chardb.skippedNodes) }
     end, function(ok, result)
         -- The zones and the route are shown now; the itinerary follows in a job of its own.
         local more = ok and (result.full or itineraryOwed)
@@ -511,6 +517,7 @@ local function run()
         moveOn(result.plan, result.ranked, view.itinerary)
         view.updated = Game.Now()
         travel = result.travel
+        view.flightStops = result.flightStops -- unknown flight points close to the route (Zones.FlightStops)
         -- the step log: how long the step that was first really took (see ns.Tracker)
         Tracker.OnPlan(result.plan, { now = view.updated, level = result.state.level, group = result.state.groupSize,
             log = result.state.log, completed = completed })
@@ -566,6 +573,12 @@ function Engine.SetTrace(on)
 end
 
 function Engine.RoutesElite() return chardb == nil or chardb.routeElite ~= false end
+
+--- Leave a flight point out of the route (the player does not want the detour), or put it back.
+function Engine.SkipFlightPoint(nodeId, skip)
+    chardb.skippedNodes[nodeId] = skip and true or nil
+    Engine.Replan()
+end
 
 function Engine.IsIgnored(questId) return chardb and chardb.ignored[questId] == true end
 
@@ -733,6 +746,7 @@ function Engine.Start()
     db, chardb = ForeverLevelingDB, ForeverLevelingCharDB
     chardb.ignored = type(chardb.ignored) == "table" and chardb.ignored or {}
     chardb.knownNodes = type(chardb.knownNodes) == "table" and chardb.knownNodes or {}
+    chardb.skippedNodes = type(chardb.skippedNodes) == "table" and chardb.skippedNodes or {}
     chardb.seenBuffs = type(chardb.seenBuffs) == "table" and chardb.seenBuffs or {}
     chardb.mutedBuffs = type(chardb.mutedBuffs) == "table" and chardb.mutedBuffs or {}
     chardb.pace = type(chardb.pace) == "table" and chardb.pace or {}  -- this character's pace

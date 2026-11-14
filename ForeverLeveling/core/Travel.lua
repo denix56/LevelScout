@@ -18,7 +18,8 @@ Travel.DETOUR = 1.25          -- real paths are longer than straight lines
 Travel.FLIGHT_OVERHEAD = 20   -- talking to the flight master, take-off and landing
 Travel.MIN_WALK_FOR_FLIGHT = 240
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
-Travel.HUB_WALK_MIN = 300     -- yards in a straight line: shorter walks are not checked against the walk table
+Travel.HUB_WALK_MIN = 1000    -- yards in a straight line: shorter walks are not checked against the walk table
+                              -- (walks to a flight master always are: see NearestNodes)
 Travel.HUB_SECOND_MAX = 1000  -- yards: a point's second-nearest hub counts only when it is this close
 Travel.HUB_WALK = true        -- use the walk table at all (off: every walk is the straight line times DETOUR)
 
@@ -165,16 +166,16 @@ function T:NearHubs(loc)
 end
 
 --- Yards on foot from a to b, or nil (another continent). The straight line times DETOUR; for
---- a long walk also what the walk table says, when that is more. The table gives the walk
+--- a long walk (or with `always`, any walk) also what the walk table says, when that is more. The table gives the walk
 --- between the hubs near both ends; our ends are at most their distance to those hubs closer
 --- to each other than that. Where an end has two hubs close by, the pair that says least is
 --- believed, so a hub behind a ridge does not make a walk look long.
-function T:WalkYards(a, b)
+function T:WalkYards(a, b, always)
     local d = Geo.Dist(a, b)
     if not d then return nil end
     local yards = d * Travel.DETOUR
     local t = self.terrain
-    if t and d >= Travel.HUB_WALK_MIN then
+    if t and (always or d >= Travel.HUB_WALK_MIN) then
         local ha, hb = self:NearHubs(a), self:NearHubs(b)
         local low
         for i = 1, #ha, 2 do
@@ -191,8 +192,8 @@ function T:WalkYards(a, b)
     return yards
 end
 
-function T:Walk(a, b)
-    local yards = self:WalkYards(a, b)
+function T:Walk(a, b, always)
+    local yards = self:WalkYards(a, b, always)
     return yards and yards / self.speed or nil
 end
 
@@ -226,7 +227,9 @@ function T:NearestNodes(loc)
     if hit then return hit[1], hit[2] end
     local a, b
     for id, nloc in pairs(self.nodes) do
-        local w = self:Walk(loc, nloc)
+        -- (always against the walk table: a flight master close by in a straight line can be
+        -- a long way on foot, as Menethil Harbor is from the north of Ironforge)
+        local w = self:Walk(loc, nloc, true)
         if w then
             if not a or w < a[2] then a, b = { id, w }, a
             elseif not b or w < b[2] then b = { id, w } end
