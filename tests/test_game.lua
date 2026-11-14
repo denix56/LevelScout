@@ -328,7 +328,7 @@ H.suite("Engine and window (real data)", function()
         for _, z in ipairs(view.ranked) do
             if z.map > 0 then
                 for _, st in ipairs(z.plan.steps) do
-                    local at = st.loc and (ns.Zones.ZoneAt(st.loc) or st.loc.map)
+                    local at = st.loc and (ns.Zones.ZoneAt(st.loc, { z.map, view.here }) or st.loc.map)
                     if at and at ~= z.map then zone, outside = z.map, at; break end
                 end
             end
@@ -344,7 +344,7 @@ H.suite("Engine and window (real data)", function()
             ok(m.section ~= "Get before you go" and m.pill ~= "PICK UP", "no pick-up rows")
             if m.step and m.step.loc then
                 -- (by zone: a camp's spots can be on the continent map, and that is no other zone)
-                local at = ns.Zones.ZoneAt(m.step.loc) or m.step.loc.map
+                local at = ns.Zones.ZoneAt(m.step.loc, { zone, ns.Engine.view.here }) or m.step.loc.map
                 local tagged = (m.detail or ""):find("In Map " .. at, 1, true) ~= nil
                 if at ~= zone and not m.guided then
                     ok(tagged, "a later step outside the zone names it: " .. tostring(m.title))
