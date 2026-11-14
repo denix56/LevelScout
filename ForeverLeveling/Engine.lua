@@ -18,6 +18,9 @@ Engine.PROGRESS_EVERY = 0.15 -- seconds between two progress notices to the wind
 Engine.SHARE_RANK, Engine.SHARE_CHECK = 0.75, 0.8
 Engine.MOVE_EVERY = 1        -- seconds between two looks at where the player is (travel speed, see ns.Tracker.OnMove)
 
+--- Forget the kept plans: the next plans start from scratch and nothing is reused.
+function Engine.ResetMemory() ns.Memory.Reset(memory) end
+
 --- What the UI shows. status: "starting" | "planning" | "ready" | "paused" | "error".
 Engine.view = { status = "starting", message = "Loading", ranked = {}, moveOn = { suggest = false } }
 
@@ -31,6 +34,7 @@ local started = false
 local publish                    -- defined below; used by the buff reminders
 local xpBonus, xpBuffs = 0, {}   -- last XP buffs read out of combat
 local plannedRested = 0          -- rested pool the shown plan was made with
+local memory = ns.Memory.New()   -- plans kept between rankings (reused) and as warm starts (ns.Memory); never saved
 local travel                     -- the ns.Travel object of the shown plan: the way to the current step (ns.Guide)
 
 Engine.REMIND_SLEEPING_BAG = 600 -- seconds before the sleeping-bag buff ends
@@ -241,6 +245,7 @@ local function gather()
         routeElite = chardb.routeElite ~= false,
         partyOn = function(id) return Game.PartyOnQuest(id) end,
         knownNodes = chardb.knownNodes, ignored = chardb.ignored,
+        memory = memory, now = Game.Now(),
         -- learned from play (ns.Learn, ns.Tracker)
         pace = frozen(chardb.pace), drops = frozen(db.drops),
         stepModel = { v = chardb.stepModel.v, n = chardb.stepModel.n, w = frozen(chardb.stepModel.w) },
@@ -280,12 +285,16 @@ startItinerary = function(result)
         for _, seg in ipairs(itinerary and itinerary.segments or {}) do
             seg.name = seg.name or Game.MapName(seg.map) or ("Map " .. tostring(seg.map))
         end
-        -- Debug view: plan the shown zone once more from scratch, recording the search.
+        -- Debug view: plan the shown zone once more from scratch, recording the search. It
+        -- starts from the same earlier plan the shown one did (so the same route comes out) and
+        -- leaves the memory as it is.
         local trace
         phase(1, 1, nil, true)
         if Engine.trace then
             ctx.trace = zone
-            local traced = Zones.PlanZone(zone, ctx)
+            local fresh = result.fresh
+            local traced = Zones.PlanZone(zone, ctx, nil, nil, { readOnly = true,
+                warm = fresh and fresh.warmSeed or false, weights = fresh and fresh.warmWeights or nil })
             ctx.trace = nil
             if traced.trace then trace = { zone = zone, frames = traced.trace } end
         end
@@ -365,7 +374,7 @@ local function run()
             local kept = Zones.PlanZone(zone, ctx, shown.order)
             if not Zones.PreferFresh(kept, fresh) then plan = kept end
         end
-        return { ranked = ranked, plan = plan, zone = zone, state = state, full = full, travel = ctx.travel }
+        return { ranked = ranked, plan = plan, fresh = fresh, zone = zone, state = state, full = full, travel = ctx.travel }
     end, function(ok, result)
         -- The zones and the route are shown now; the itinerary follows in a job of its own.
         local more = ok and (result.full or itineraryOwed)
@@ -516,6 +525,7 @@ end
 function handlers.ZONE_CHANGED_NEW_AREA() Engine.Replan(true) end
 function handlers.PLAYER_ENTERING_WORLD()
     completed = Game.GetCompletedQuests()
+    Engine.ResetMemory()
     Engine.Replan(true)
 end
 function handlers.TAXIMAP_OPENED()
