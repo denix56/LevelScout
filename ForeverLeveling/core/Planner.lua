@@ -1466,13 +1466,15 @@ function Planner.Plan(zoneMap, ctx, opts)
     -- taken) goes earlier. With `floorRatio`, quests paying less than that stay out. For a
     -- dungeon (`leadUp`), the quests leading up to it are placed first, then the dungeon's own
     -- quests around the one run.
-    local function fill(regretWeight, floorRatio, leadUp)
-        local parked, retried = {}, false
+    local function fill(regretWeight, floorRatio, leadUp, fresh)
+        local parked, retried, scans = {}, false, 0
         while true do
             local best, bestKey
+            scans = scans + 1
             for _, m in ipairs(candidates) do
-                if remaining[m] and not parked[m] and not exclusiveWith(m, routedIds) and ready(r, m)
-                    and not (leadUp and m.dungeon) then
+                -- (`fresh` = quests a search round just took out: the others that are out are tried on the first pass only)
+                if remaining[m] and not parked[m] and not (fresh and not fresh[m] and scans > 1)
+                    and not exclusiveWith(m, routedIds) and ready(r, m) and not (leadUp and m.dungeon) then
                     local added, gain, regret = r:try(m, false)
                     if added then
                         local ratio = gain / max(added, 1)
@@ -1615,7 +1617,7 @@ function Planner.Plan(zoneMap, ctx, opts)
                 weights = opts.weights,                       -- optional, from an earlier search
                 warm = nil,                                   -- true when started from an earlier plan
                 checkpoint = checkpoint, progress = ctx.progress,
-                fill = function(regretWeight, floorRatio) fill(regretWeight, floorRatio) end,
+                fill = function(regretWeight, floorRatio, fresh) fill(regretWeight, floorRatio, nil, fresh) end,
                 takeOut = takeOut,
                 restore = function(snap) r:restore(snap, candidates); sync() end,
                 frame = trace and frame or nil,
