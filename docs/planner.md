@@ -611,6 +611,11 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     flight between them, and are used inside a continent too when the way without them takes
     `Travel.MIN_FOR_LINK` seconds or more (`Travel.CHAIN`; off: one crossing between continents).
     The times between the links are worked out once per set of flight points (`hops` in Travel.lua).
+  - Land masses (`world.travel.comps`, a grid of land-mass ids per continent): there is no walk
+    between two land masses that links of our side join, directly or through a third (the
+    mainland, Rut'theran Village and Teldrassil; for the Alliance the mainland and Feathermoon's
+    island). `Walk` is `math.huge` there and only flights and links make the trip
+    (`Travel.LAND_MASSES`, `T:Apart`). An island nothing goes to is still walked (swum) to.
   - The Deeprun Tram is a setting (`chardb.tram`, the window's menu): on, off, or auto, which
     takes it only while the flight between Stormwind and Ironforge is not known (`Travel.New`'s `tram`).
   - A boat leg's kind and ends come from the link's name ("Boat between Menethil Harbor and

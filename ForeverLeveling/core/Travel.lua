@@ -14,6 +14,7 @@ ns.Travel = Travel
 
 local Geo = ns.Geo
 local huge = math.huge
+local floor = math.floor
 
 Travel.DETOUR = 1.25          -- real paths are longer than straight lines
 Travel.FLIGHT_OVERHEAD = 20   -- talking to the flight master, take-off and landing
@@ -21,6 +22,8 @@ Travel.MIN_WALK_FOR_FLIGHT = 240
 Travel.CHAIN = true            -- boats, ferries and lifts can follow one another, and are used inside a
                               -- continent too (off: one crossing between continents, none inside one)
 Travel.MIN_FOR_LINK = 240     -- seconds: a shorter trip inside a continent never takes a boat or a lift
+Travel.LAND_MASSES = true     -- no walking between two land masses that a boat, a ferry or a portal joins
+                              -- (off: every walk on a continent is possible, over water too)
 Travel.TRAM_NAME = "Deeprun Tram"              -- the link's name starts with this
 Travel.TRAM_CITIES = { "Stormwind", "Ironforge" } -- its ends, by the names of their flight points
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
@@ -96,8 +99,68 @@ local function hubWalk(t, i, j)
     return dist[j]
 end
 
+---------------------------------------------------------------------------------------------
+-- Land masses: world.travel.comps, per continent a grid of cells (x0, y0: its corner in world
+-- yards; `cell` yards; cols over x, rows over y; s: a character per cell, column by column, the
+-- id of the land mass there, 0 where none is known). An island and the mainland have different
+-- ids. A spot on a cell without one (a dock over the water) takes the mass of the cell next to it.
+---------------------------------------------------------------------------------------------
+
+local function cellMass(g, col, row)
+    if col < 0 or row < 0 or col >= g.cols or row >= g.rows then return 0 end
+    local b = g.s:byte(col * g.rows + row + 1)
+    return b and D64[b] or 0
+end
+
+-- The land mass at a location as one number over all continents (0: none known).
+local function massAt(comps, loc)
+    local g = comps and loc.c and comps[loc.c]
+    if not (g and loc.x and loc.y) then return 0 end
+    local fx, fy = (loc.x - g.x0) / g.cell, (loc.y - g.y0) / g.cell
+    local col, row = floor(fx), floor(fy)
+    local m = cellMass(g, col, row)
+    if m == 0 then
+        local best
+        for dc = -1, 1 do
+            for dr = -1, 1 do
+                local near = cellMass(g, col + dc, row + dr)
+                if near ~= 0 then
+                    local dx, dy = col + dc + 0.5 - fx, row + dr + 0.5 - fy
+                    local d = dx * dx + dy * dy
+                    if not best or d < best then best, m = d, near end
+                end
+            end
+        end
+    end
+    return m ~= 0 and (loc.c * 64 + m) or 0
+end
+
 local T = {}
 T.__index = T
+
+--- The land mass a location is on (0: none known). Remembered per location table.
+function T:Mass(loc)
+    local m = self.massCache[loc]
+    if m == nil then
+        m = massAt(self.comps, loc)
+        self.massCache[loc] = m
+    end
+    return m
+end
+
+--- Is there no way on foot between a and b? True when they are on two land masses that links
+--- join (the mainland and an island with a boat to it, an island and the city its portal goes
+--- to): the link is there because the walk is not. An island nothing goes to can be swum to.
+function T:Apart(a, b)
+    local groups = self.massGroup
+    if not groups then return false end
+    local ma = self:Mass(a)
+    if ma == 0 then return false end
+    local mb = self:Mass(b)
+    if mb == 0 or ma == mb then return false end
+    local ga = groups[ma]
+    return ga ~= nil and ga == groups[mb]
+end
 
 --- world = ns.data.world; opts = { speed = yards per second, side = "a"|"h",
 --- knownNodes = { [flightNodeId] = true } or nil (nil: no flight paths known),
@@ -147,6 +210,26 @@ function Travel.New(world, opts)
         end
     end
     self.hasFlights = next(self.edges) ~= nil
+    -- land masses joined by links of this side: no walking between them (see T:Apart)
+    self.comps = Travel.LAND_MASSES and travel and type(travel.comps) == "table" and travel.comps or nil
+    self.massCache = setmetatable({}, { __mode = "k" }) -- location -> its land mass
+    if self.comps then
+        local group = {}
+        local function root(m)
+            while group[m] and group[m] ~= m do m = group[m] end
+            return m
+        end
+        for _, l in ipairs(self.links) do
+            local ma, mb = massAt(self.comps, l.a), massAt(self.comps, l.b)
+            if l.a.c == l.b.c and ma ~= 0 and mb ~= 0 and ma ~= mb then
+                local ra, rb = root(ma), root(mb)
+                group[ra], group[rb] = ra, ra
+                group[ma], group[mb] = group[ma] or ra, group[mb] or ra
+            end
+        end
+        for m in pairs(group) do group[m] = root(m) end
+        self.massGroup = next(group) and group or nil
+    end
     -- the Deeprun Tram: on, off, or (auto) only while its two cities are not joined by a known flight
     for i, l in ipairs(self.links) do
         if (l.name or ""):find(Travel.TRAM_NAME, 1, true) == 1 then
@@ -177,7 +260,7 @@ function Travel.New(world, opts)
     end
     -- what the times between the links depend on (see `hops`)
     self.chainKey = table.concat({ tostring(self.speed), tostring(self.side), table.concat(known, ","), tostring(self.tramUsed),
-        tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.FLIGHT_OVERHEAD),
+        tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.LAND_MASSES), tostring(Travel.FLIGHT_OVERHEAD),
         tostring(Travel.MIN_WALK_FOR_FLIGHT), tostring(Travel.HUB_WALK_MIN), tostring(Travel.HUB_SECOND_MAX) }, "|")
     self.terrain = Travel.HUB_WALK and terrain(travel) or nil
     self.hubCache = setmetatable({}, { __mode = "k" }) -- location -> its two nearest hubs
@@ -207,7 +290,8 @@ function T:NearHubs(loc)
     return out
 end
 
---- Yards on foot from a to b, or nil (another continent). The straight line times DETOUR; for
+--- Yards on foot from a to b, nil (another continent) or math.huge (no way on foot: two land
+--- masses that a link joins, see T:Apart). The straight line times DETOUR; for
 --- a long walk (or with `always`, any walk) also what the walk table says, when that is more. The table gives the walk
 --- between the hubs near both ends; our ends are at most their distance to those hubs closer
 --- to each other than that. Where an end has two hubs close by, the pair that says least is
@@ -215,6 +299,7 @@ end
 function T:WalkYards(a, b, always)
     local d = Geo.Dist(a, b)
     if not d then return nil end
+    if self.massGroup and self:Apart(a, b) then return huge end -- no way on foot
     local yards = d * Travel.DETOUR
     local t = self.terrain
     if t and (always or d >= Travel.HUB_WALK_MIN) then
@@ -272,7 +357,7 @@ function T:NearestNodes(loc)
         -- (always against the walk table: a flight master close by in a straight line can be
         -- a long way on foot, as Menethil Harbor is from the north of Ironforge)
         local w = self:Walk(loc, nloc, true)
-        if w then
+        if w and w < huge then
             if not a or w < a[2] then a, b = { id, w }, a
             elseif not b or w < b[2] then b = { id, w } end
         end
@@ -341,7 +426,7 @@ local function hops(self)
                 -- (never straight back on the link we came with)
                 if k ~= i and k ~= list[i].rev and list[i].r.c == list[k].p.c then
                     local t = self:Land(list[i].r, list[k].p)
-                    if t then row[k], next_[k] = t + list[k].secs, k end
+                    if t and t < huge then row[k], next_[k] = t + list[k].secs, k end
                 end
             end
             between[i], via[i] = row, next_
@@ -421,12 +506,14 @@ local function way(self, a, b)
     local direct, mode
     if a.c == b.c then
         direct, mode = self:Land(a, b)
-        if not direct or not Travel.CHAIN or direct < Travel.MIN_FOR_LINK then return direct, mode end
+        if not direct then return nil end
+        -- (math.huge: no way on foot and no flight; only links can do it)
+        if direct < huge and (not Travel.CHAIN or direct < Travel.MIN_FOR_LINK) then return direct, mode end
     end
     local best, first, last = chain(self, a, b, direct or huge, not Travel.CHAIN)
     if first then return best, "boat", first, last end
-    if direct then return direct, mode end
-    return Travel.NO_ROUTE, "unknown"
+    if direct and direct < huge then return direct, mode end
+    return Travel.NO_ROUTE, "unknown" -- (another continent or land mass, and no link to it)
 end
 
 --- Seconds from a to b and how: "walk", "fly", "boat" (any link or chain of links) or "unknown".
