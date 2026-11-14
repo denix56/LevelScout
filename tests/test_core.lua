@@ -828,12 +828,17 @@ H.suite("Dungeons", function()
         eq(#stops({ x = 0.10, y = 0.50, knownNodes = { [1] = true, [2] = true } }), 0, "known already")
         eq(#stops({ x = 0.10, y = 0.50 }), 0, "no flight point known at all: the flight map has not been read")
         eq(#stops({ x = 0.10, y = 0.50, knownNodes = {} }), 0)
-        -- East is on another map, far from this zone's route: not worth the detour
-        eq(#stops({ knownNodes = { [1] = true } }), 0)
+        -- East is on another map. The route goes there for Far Giver (quest 8, accepted on map 2),
+        -- so East is on the way...
+        local east = stops({ knownNodes = { [1] = true } })
+        eq({ #east, east[1].id }, { 1, 2 })
+        -- ...and without that quest it is far from this zone's route: not worth the detour
+        local home = { knownNodes = { [1] = true }, ignored = { [8] = true } }
+        eq(#stops(home), 0)
         -- ...unless any detour is fine: then it is placed where it costs least
         local saved = ns.Zones.FLIGHT_DETOUR
         ns.Zones.FLIGHT_DETOUR = math.huge
-        local far = stops({ knownNodes = { [1] = true } })
+        local far = stops(home)
         ns.Zones.FLIGHT_DETOUR = saved
         eq({ #far, far[1].id }, { 1, 2 })
         ok(far[1].at >= 1 and far[1].detour > 180)
@@ -1343,7 +1348,10 @@ H.suite("Learning", function()
             local s = state()
             s.stepModel = m
             local kept = ns.Zones.PlanZone(1, ns.Zones.Context(s), base.order)
-            eq(keys(kept), keys(base))
+            -- the uncorrected order, as it stands by the corrected times: Far Giver (quest 8, a trip
+            -- to another map) is weighed like any other quest and may be left out as slow
+            local function home(p) return (keys(p):gsub(" [PT]:8%f[%D]", "")) end
+            eq(home(kept), home(base))
             ok(found.score >= kept.score * (1 - ns.Planner.SCORE_GIVE) - 1e-6, "not worse than the uncorrected order")
         end
         -- a model that has seen nothing is not used at all

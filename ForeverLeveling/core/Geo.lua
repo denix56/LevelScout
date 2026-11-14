@@ -59,6 +59,8 @@ end
 
 Geo.CELL = 150 -- yards; a camp is a cell plus its eight neighbours
 
+local scratchCells, scratchOrder = {}, {} -- Geo.Cluster's working tables, empty between calls
+
 --- The best place to work on a set of spawn points: dense, and close to `near` when given.
 --- spots = { {map, x, y}, ... } (0-100). Returns loc, pointsInCamp, pointsInTotal; nil if empty.
 function Geo.Cluster(spots, near)
@@ -69,7 +71,9 @@ function Geo.Cluster(spots, near)
         return Geo.Loc(s.map, s.x, s.y), 1, 1
     end
     local CELL = Geo.CELL
-    local cells, order = {}, {}
+    -- The cells are scratch tables kept between calls (a planning run clusters hundreds of
+    -- spawn lists; a fresh table per cell was megabytes of garbage each time).
+    local cells, order, used = scratchCells, scratchOrder, 0
     for i = 1, n do
         local s = spots[i]
         local m = maps[s.map]
@@ -79,15 +83,17 @@ function Geo.Cluster(spots, near)
         local key = c * 1e8 + (floor(x / CELL) + 5000) * 1e4 + (floor(y / CELL) + 5000)
         local cell = cells[key]
         if not cell then
-            cell = { key = key, n = 0, sx = 0, sy = 0, c = c, map = s.map, smx = 0, smy = 0, nm = 0 }
+            used = used + 1
+            cell = order[used]
+            if not cell then cell = {}; order[used] = cell end
+            cell.key, cell.n, cell.sx, cell.sy, cell.c, cell.map, cell.smx, cell.smy, cell.nm = key, 0, 0, 0, c, s.map, 0, 0, 0
             cells[key] = cell
-            order[#order + 1] = cell
         end
         cell.n, cell.sx, cell.sy = cell.n + 1, cell.sx + x, cell.sy + y
         if s.map == cell.map then cell.smx, cell.smy, cell.nm = cell.smx + s.x, cell.smy + s.y, cell.nm + 1 end
     end
     local best, bestScore, bestCount
-    for i = 1, #order do
+    for i = 1, used do
         local cell = order[i]
         local count = 0
         for dx = -1, 1 do
@@ -107,6 +113,8 @@ function Geo.Cluster(spots, near)
         end
         if not best or score > bestScore then best, bestScore, bestCount = cell, score, count end
     end
-    return { c = best.c, x = best.sx / best.n, y = best.sy / best.n, map = best.map,
-        mx = best.smx / best.nm, my = best.smy / best.nm }, bestCount, n
+    local loc = { c = best.c, x = best.sx / best.n, y = best.sy / best.n, map = best.map,
+        mx = best.smx / best.nm, my = best.smy / best.nm }
+    for i = 1, used do cells[order[i].key] = nil end
+    return loc, bestCount, n
 end

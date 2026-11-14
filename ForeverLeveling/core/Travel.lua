@@ -249,15 +249,20 @@ function T:Land(a, b)
     local best, mode, from, to, air = walk, "walk", nil, nil, nil
     local a1, a2 = self:NearestNodes(a)
     local b1, b2 = self:NearestNodes(b)
-    for _, na in ipairs({ a1, a2 }) do
+    -- (as `for na in {a1, a2}`, `for nb in {b1, b2}`, without the tables: this runs for every pair of stops)
+    local na = a1
+    while na do
         local flights = self:FlightsFrom(na[1])
-        for _, nb in ipairs({ b1, b2 }) do
+        local nb = b1
+        while nb do
             local fly = flights[nb[1]]
             if fly and nb[1] ~= na[1] then
                 local t = na[2] + Travel.FLIGHT_OVERHEAD + fly + nb[2]
                 if t < best then best, mode, from, to, air = t, "fly", na, nb, fly end
             end
+            nb = nb == b1 and b2 or nil
         end
+        na = na == a1 and a2 or nil
     end
     return best, mode, from, to, air
 end

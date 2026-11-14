@@ -475,38 +475,65 @@ end
 
 -- The order rules' range for a node: it may go after route index lo..hi. With `i, len`, as
 -- if the run route[i .. i + len - 1] were not in the route (indices as they would then be).
+-- (No closures in here: it runs tens of thousands of times per plan, and each one was garbage.)
+local function orderAt(pos, n, i, len)
+    local p = n and pos[n]
+    if p and i then
+        if p >= i + len then p = p - len elseif p >= i then p = nil end
+    end
+    return p
+end
 local function orderRange(self, node, i, len)
     local pos, lo, hi = self.pos, 1, #self.route
-    local function at(n)
-        local p = n and pos[n]
-        if p and i then
-            if p >= i + len then p = p - len elseif p >= i then p = nil end
-        end
-        return p
-    end
+    local p
     if i then hi = hi - len end
-    local function after(n) local p = at(n); if p and p > lo then lo = p end end
-    local function before(n) local p = at(n); if p and p - 1 < hi then hi = p - 1 end end
     if node.kind == "P" then
         local m = node.quest
-        for _, d in ipairs(m.deps or {}) do after(d.T) end
-        for _, w in ipairs(m.W or {}) do before(w) end
-        before(m.T)
+        local deps, W = m.deps, m.W
+        if deps then
+            for k = 1, #deps do
+                p = orderAt(pos, deps[k].T, i, len); if p and p > lo then lo = p end
+            end
+        end
+        if W then
+            for k = 1, #W do
+                p = orderAt(pos, W[k], i, len); if p and p - 1 < hi then hi = p - 1 end
+            end
+        end
+        p = orderAt(pos, m.T, i, len); if p and p - 1 < hi then hi = p - 1 end
     elseif node.kind == "W" then
-        for _, r in ipairs(node.reqs) do after(r.quest.P); before(r.quest.T) end
+        local reqs = node.reqs
+        for k = 1, #reqs do
+            local q = reqs[k].quest
+            p = orderAt(pos, q.P, i, len); if p and p > lo then lo = p end
+            p = orderAt(pos, q.T, i, len); if p and p - 1 < hi then hi = p - 1 end
+        end
         -- The dungeon run comes after everything that leads up to it is turned in, so every
         -- dungeon quest can still be accepted before the one run.
         if node.dungeon then
             for m in pairs(self.routed) do
-                if not m.dungeon then after(m.T) end
+                if not m.dungeon then
+                    p = orderAt(pos, m.T, i, len); if p and p > lo then lo = p end
+                end
             end
         end
     else
         local m = node.quest
-        if not m.dungeon then before(self.runNode) end
-        after(m.P)
-        for _, w in ipairs(m.W or {}) do after(w) end
-        for _, d in ipairs(m.dependents or {}) do before(d.P) end
+        if not m.dungeon then
+            p = orderAt(pos, self.runNode, i, len); if p and p - 1 < hi then hi = p - 1 end
+        end
+        p = orderAt(pos, m.P, i, len); if p and p > lo then lo = p end
+        local W, dependents = m.W, m.dependents
+        if W then
+            for k = 1, #W do
+                p = orderAt(pos, W[k], i, len); if p and p > lo then lo = p end
+            end
+        end
+        if dependents then
+            for k = 1, #dependents do
+                p = orderAt(pos, dependents[k].P, i, len); if p and p - 1 < hi then hi = p - 1 end
+            end
+        end
     end
     return lo, hi
 end
@@ -635,11 +662,16 @@ end
 function R:add(m, private, undo)
     local added, gain, regret = 0, m.xp or 0, 0
     m.W = {}
-    local joins = {}
-    for _, task in ipairs(m.tasks) do
+    -- Where each task goes: a stop already in the route (a table) or the key of one to make.
+    -- (Two lists of the route's own, used again by every trial: this runs thousands of times a plan.)
+    local joinAt, tasks = self.joinAt, m.tasks
+    if not joinAt then joinAt = {}; self.joinAt = joinAt end
+    local nJoins = #tasks
+    for k = 1, nJoins do
+        local task = tasks[k]
         local key = private and (task.key .. "#" .. m.id) or task.key
         local node = self.taskNodes[key]
-        if node and self.pos[node] then joins[#joins + 1] = { node, task } else joins[#joins + 1] = { key, task } end
+        joinAt[k] = (node and self.pos[node]) and node or key
     end
     -- Stops are created once per quest and reused by every trial, so travel times between
     -- stops are computed once.
@@ -648,8 +680,9 @@ function R:add(m, private, undo)
         m.P = m.nodeP
         m.P.quest = m
         local lo, hi = self:bounds(m.P)
-        for _, j in ipairs(joins) do
-            if type(j[1]) == "table" and self.pos[j[1]] - 1 < hi then hi = self.pos[j[1]] - 1 end
+        for k = 1, nJoins do
+            local at = joinAt[k]
+            if type(at) == "table" and self.pos[at] - 1 < hi then hi = self.pos[at] - 1 end
         end
         if lo > hi then m.P = nil; return nil end
         local p, d, g = self:best(m.P, lo, hi)
@@ -657,33 +690,36 @@ function R:add(m, private, undo)
         undo[#undo + 1] = { "node", m.P }
         added, regret = added + d + Cost.INTERACT_SECONDS * self.talk, regret + g
     end
-    for _, j in ipairs(joins) do
-        local task = j[2]
-        local node = type(j[1]) == "table" and j[1] or self.taskNodes[j[1]]
+    for k = 1, nJoins do
+        local task, at = tasks[k], joinAt[k]
+        local node = type(at) == "table" and at or self.taskNodes[at]
+        -- (a task's requirement record is never changed: one per task, made once)
+        local req = task.req
+        if not req or req.quest ~= m then req = { quest = m, task = task }; task.req = req end
         if node and self.pos[node] and m.gate then
             -- the camp is already in the route: too early for a quest that needs a later level?
-            local at = self:gateIndex(m.gate)
-            if not at or self.pos[node] <= at then return nil end
+            local gateAt = self:gateIndex(m.gate)
+            if not gateAt or self.pos[node] <= gateAt then return nil end
         end
         if node and self.pos[node] then
             local s0, x0 = self:value(node, nil, 0)
-            self:addReq(node, { quest = m, task = task })
+            self:addReq(node, req)
             local s1, x1 = self:value(node, nil, 0)
             added, gain = added + s1 - s0, gain + x1 - x0
             undo[#undo + 1] = { "req", node }
             -- a T of this quest must come after this node: checked when T is placed
         else
-            node = self.nodeCache[j[1]] or self:node("W", task.loc, j[1])
-            self.nodeCache[j[1]] = node
+            node = self.nodeCache[at] or self:node("W", task.loc, at)
+            self.nodeCache[at] = node
             node.mob = task.kills ~= nil
-            self:setReqs(node, { { quest = m, task = task } })
-            self.taskNodes[j[1]] = node
+            self:setReqs(node, { req })
+            self.taskNodes[at] = node
             if task.kind == "dungeon" then node.dungeon, self.runNode = true, node end
             local lo, hi = self:bounds(node)
             if lo > hi then return nil end
             local p, d, g = self:best(node, lo, hi)
             self:place(node, p)
-            undo[#undo + 1] = { "node", node, j[1] }
+            undo[#undo + 1] = { "node", node, at }
             local s, x = self:value(node, nil, 0)
             added, gain, regret = added + d + s, gain + x, regret + g
         end
@@ -1009,8 +1045,12 @@ end
 
 -- Quickest paths over the window's stops. `from` = { mask, last, seconds } starts midway.
 -- Returns dist and parent, both indexed by mask * k + last (stops are 0..k-1).
-local function windowPaths(k, cost, startCost, preds, from)
-    local dist, parent, bit = {}, {}, {}
+-- `dist` and `parent` may be handed in to be used again (they are emptied first).
+local function windowPaths(k, cost, startCost, preds, from, dist, parent)
+    dist, parent = dist or {}, parent or {}
+    for key in pairs(dist) do dist[key] = nil end
+    for key in pairs(parent) do parent[key] = nil end
+    local bit = {}
     for j = 0, k - 1 do bit[j] = 2 ^ j end
     local full = 2 ^ k - 1
     if from then
@@ -1091,7 +1131,10 @@ function R:exactWindows(size, overhead, checkpoint)
             end
         end
         self.work = self.work + 2 ^ k * k
-        local dist, parent, bit, full = windowPaths(k, cost, startCost, preds)
+        -- (the path tables are this route's own, used again by every window: a few kB each time otherwise)
+        local ws = self.windowScratch
+        if not ws then ws = { {}, {}, {}, {} }; self.windowScratch = ws end
+        local dist, parent, bit, full = windowPaths(k, cost, startCost, preds, nil, ws[1], ws[2])
         if checkpoint then checkpoint() end
         local orders = {}
         -- 1. the quickest way through
@@ -1133,7 +1176,7 @@ function R:exactWindows(size, overhead, checkpoint)
         if peakMask then
             local head = windowOrder(k, parent, bit, peakMask, peakLast, 0)
             self.work = self.work + 2 ^ k * k
-            local dist2, parent2 = windowPaths(k, cost, startCost, preds, { peakMask, peakLast, dist[peakMask * k + peakLast] })
+            local dist2, parent2 = windowPaths(k, cost, startCost, preds, { peakMask, peakLast, dist[peakMask * k + peakLast] }, ws[3], ws[4])
             local last2, d2 = nil, huge
             for last = 0, k - 1 do
                 local d = dist2[full * k + last]
