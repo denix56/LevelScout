@@ -952,6 +952,21 @@ local function collect(zoneMap, ctx, lists)
             if here then consider(id, m) end
         end
     end
+    -- Quests an item in the bags starts, when their work or turn-in is on this map.
+    local bagIds = {}
+    for id in pairs(ctx.bagQuests or {}) do bagIds[#bagIds + 1] = id end
+    table.sort(bagIds)
+    for _, id in ipairs(bagIds) do
+        if not seen[id] and not ctx.log[id] and not ctx.dungeon and Data.IsAvailable(id, ctx.avail) then
+            seen[id] = true
+            local m = Model.Build(id, ctx)
+            local here = m and m.zone == zoneMap or (m and m.turnin and m.turnin.map == zoneMap)
+            for _, t in ipairs(m and m.tasks or {}) do
+                if t.loc and t.loc.map == zoneMap then here = true end
+            end
+            if here then consider(id, m) end
+        end
+    end
     -- A red quest normally waits. But when everything it asks for is in a camp another quest
     -- takes us to anyway (the same mobs, or the same spot), it comes along: the mobs are being
     -- fought either way.
@@ -1128,6 +1143,7 @@ local function describe(r, plan)
             step.xp = node.kind == "T" and (lv and Model.QuestXPAt(m, lv) or (m.xp or 0)) or 0
             step.needLevel = m.gate and (r.level + m.gate) or nil
             step.target = node.kind == "P" and m.pickupName or m.turninName
+            step.fromBag = node.kind == "P" and m.fromBag or nil -- started from an item in the bags: no place to go
             step.guessed = node.kind == "T" and m.turninGuessed or nil
             step.quests = { { id = m.id, name = m.name, level = m.level } }
             step.group = m.elite or nil

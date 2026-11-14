@@ -304,7 +304,7 @@ local function routeRows(view)
             if key == it.segments[1].leaveKey then leaveAt, nextSeg = i, it.segments[2] end
         end
     end
-    local tailShown, left = false, false
+    local tailShown, left, guided = false, false, nil
     local groups = grouped(plan.steps)
     for i, step in ipairs(groups) do
         if step.tail and not tailShown and i > 1 then
@@ -313,14 +313,17 @@ local function routeRows(view)
         end
         local detail, lines = Format.StepDetail(step)
         local base, trip = detail, nil
-        if i == 1 then
+        -- the step the waypoint follows: the first one, unless that is a quest started from an
+        -- item in the bags (nothing to walk to), then the one after it
+        if not guided and not step.fromBag then guided = i end
+        if guided == i then
             -- the current step: the way from where we stand, on a line of its own (its zone
             -- when that is not the one we are in, the flight or boat to take; see UI.Tick)
             trip = Format.TripText(Guide.Trip())
             if trip then detail, lines = trip .. "\n" .. detail, lines + tripLines(trip) end
         else
             -- later steps: only the zone, where it is not the zone of the step before
-            local before, here = groups[i - 1].loc, step.loc
+            local before, here = groups[i - 1] and groups[i - 1].loc, step.loc
             if before and here and before.map and here.map and before.map ~= here.map then
                 detail = prefixed(detail, "In " .. zoneName(here.map) .. "  |cff5f646e·|r  ")
             end
@@ -333,9 +336,10 @@ local function routeRows(view)
             title = Format.StepTitle(step):gsub("^Accept: ", ""):gsub("^Turn in: ", ""),
             detail = detail,
             right = (step.xp or 0) > 0 and ("+" .. Format.Number(step.xp)) or nil,
-            tip = stepTip(step, i),
+            tip = stepTip(step, guided == i and 1 or i + 1), guided = guided == i or nil,
             onClick = function(mouse)
-                if mouse == "RightButton" then skipQuest(step) else Guide.Show(step, Format.StepTitle(step)) end
+                if mouse == "RightButton" then skipQuest(step)
+                elseif not step.fromBag then Guide.Show(step, Format.StepTitle(step)) end -- nothing to walk to
             end,
         }
         -- the route levels us up here: what follows is planned at the new level
@@ -1151,7 +1155,7 @@ function UI.Tick()
     if state.tab ~= "route" and not settings.collapsed then return end
     local r, m
     for _, row in ipairs(rows) do
-        if row:IsShown() and row.model and row.model.current and row.model.step then r, m = row, row.model; break end
+        if row:IsShown() and row.model and row.model.guided and row.model.step then r, m = row, row.model; break end
     end
     if not r then return end
     -- The way to the step (ns.Guide.Trip), as it stands now. Its line coming or going changes
@@ -1161,7 +1165,7 @@ function UI.Tick()
         if (trip ~= nil) ~= (m.trip ~= nil) or (trip and tripLines(trip) ~= tripLines(m.trip)) then return UI.Refresh() end
         if trip ~= m.trip then m.trip, m.detail = trip, trip .. "\n" .. m.base end
     end
-    local d = Format.Distance(Guide.Distance(m.step))
+    local d = not m.step.fromBag and Format.Distance(Guide.Distance(m.step)) or nil
     if not d then
         r.detail:SetText(m.detail)
         return

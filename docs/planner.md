@@ -369,6 +369,9 @@ Zones tab). This reverses the original design, which left dungeons out.
 
 ## How a quest is modelled (`core/Model.lua`)
 
+**Quests started by an item.** A quest that only an item starts (a dropped letter, a head, a deed) has no quest giver. The data's start spots for such a quest are where players happened to start it, so they are not used as a place to accept it: without the item it is listed with "starts from an item" and not planned. The addon looks at the bags (`Game.GetBagItems`, on `BAG_UPDATE_DELAYED`): while an item that starts a quest is there (the game names the quest where it can, otherwise the data does, `Data.QuestsStartedByItem`), the quest is planned with a "Start: <quest>" step where you stand, and the usual value check decides whether it stays. The first time such an item turns up, the chat says so once. The waypoint, the way there and the live distance go with the next step, since there is nowhere to walk for the Start step. Items already in the bags when the addon starts are not announced.
+
+
 - **Pickup and turn-in**: Forever-observed spots first, then the NPC's or object's spawns. A
   quest with no known turn-in is assumed to end at its giver (marked as a guess).
 - **Objectives**: for a quest in the log, remaining counts and finished objectives come from the

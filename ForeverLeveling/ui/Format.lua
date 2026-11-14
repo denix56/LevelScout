@@ -64,6 +64,7 @@ end
 
 --- The headline of a step: what to do. Also the waypoint's title.
 function Format.StepTitle(step)
+    if step.kind == "accept" and step.fromBag then return "Start: " .. questNames(step) end
     if step.kind == "accept" then return "Accept: " .. questNames(step) end
     if step.kind == "turnin" then return "Turn in: " .. questNames(step) end
     local verb = VERB[step.action] or "Do"

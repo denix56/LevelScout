@@ -55,6 +55,7 @@ function Zones.Context(state)
         start = start, startMap = state.map,
         travel = Travel.New(world, { speed = state.speed or pace.r, side = side, knownNodes = state.knownNodes }),
         log = log, logCount = count, capacity = state.capacity,
+        bagQuests = state.bagQuests, -- { [questId] = itemId }: quests an item in the bags starts
         avail = { faction = state.faction, raceId = state.raceId, class = state.class,
             completed = state.completed or {}, inLog = inLog },
         ignored = state.ignored or {}, tagOf = state.tagOf, checkpoint = state.checkpoint,

@@ -27,6 +27,7 @@ local completed            -- { [questId] = true }, kept between plans
 local pending, pendingFull -- a replan is scheduled; it must re-rank all zones
 local lastRank, lastRun = -1e9, -1e9
 local lastSignature
+local bagSignature, bagNoticed = nil, {} -- quests the bags can start, as last seen; items already pointed out
 local started = false
 local publish                    -- defined below; used by the buff reminders
 local xpBonus, xpBuffs = 0, {}   -- last XP buffs read out of combat
@@ -178,6 +179,12 @@ end
 publish = function()
     local view = Engine.view
     local step = view.plan and view.plan.steps[1] or nil
+    if step and step.fromBag then
+        for _, s in ipairs(view.plan.steps) do
+            if not s.fromBag then step = s; break end
+        end
+        if step.fromBag then step = nil end
+    end
     if view.status == "ready" or view.status == "planning" then
         -- the waypoint: the step, or the flight master or harbour the way to it starts at
         Guide.Follow(step, step and ns.StepTitle and ns.StepTitle(step) or nil, travel)
@@ -222,6 +229,26 @@ local function frozen(t)
     return out
 end
 
+-- Quests an item in the bags would start, not yet in the log or done: { [questId] = itemId }.
+-- The game names the quest where it can; otherwise the data does (an item may start several).
+local function bagQuests(inLog)
+    local out = {}
+    for _, item in ipairs(Game.GetBagItems()) do
+        local ids = item[2] and { item[2] } or Data.QuestsStartedByItem(item[1])
+        for _, id in ipairs(ids) do
+            if not inLog[id] and not (completed and completed[id]) and not out[id] then out[id] = item[1] end
+        end
+    end
+    return out
+end
+
+local function bagKey(quests)
+    local ids = {}
+    for id, item in pairs(quests) do ids[#ids + 1] = id .. ":" .. item end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
 local function gather()
     local player = Game.GetPlayer()
     local pctx = Game.GetPlayerContext()
@@ -231,6 +258,11 @@ local function gather()
     local log = Game.GetQuestLog()
     local inLog = {}
     for _, q in ipairs(log) do inLog[q.id] = true end
+    local bags = bagQuests(inLog)
+    if bagSignature == nil then -- what the bags held when we started is not news
+        bagSignature = bagKey(bags)
+        for _, item in pairs(bags) do bagNoticed[item] = true end
+    end
     return {
         level = player.level, restedPool = player.rested or 0, xpBonus = Engine.XPBonus(),
         xp = player.xp, xpMax = player.xpMax, maxLevel = player.maxLevel,
@@ -241,6 +273,7 @@ local function gather()
         routeElite = chardb.routeElite ~= false,
         partyOn = function(id) return Game.PartyOnQuest(id) end,
         knownNodes = chardb.knownNodes, ignored = chardb.ignored,
+        bagQuests = bags,
         -- learned from play (ns.Learn, ns.Tracker)
         pace = frozen(chardb.pace), drops = frozen(db.drops),
         stepModel = { v = chardb.stepModel.v, n = chardb.stepModel.n, w = frozen(chardb.stepModel.w) },
@@ -464,6 +497,30 @@ local function trackInfo(withPlace)
     end
     return info
 end
+-- The bags changed: a dropped item may start a quest. Said once per item, and planned anew.
+function handlers.BAG_UPDATE_DELAYED()
+    if not Data.IsIndexBuilt() then return end
+    local inLog = {}
+    for _, q in ipairs(Game.GetQuestLog()) do inLog[q.id] = true end
+    local quests = bagQuests(inLog)
+    local key = bagKey(quests)
+    if key == bagSignature then return end
+    bagSignature = key
+    local ids = {}
+    for id in pairs(quests) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local item = quests[id]
+        if not bagNoticed[item] then
+            local q, i = Data.GetQuest(id), Data.GetItem(item)
+            ns.Print("%s in your bags starts a quest: |cffffd100%s|r. Right-click it to start it.",
+                i and i.name or ("Item " .. item), q and q.name or ("Quest " .. id))
+        end
+        bagNoticed[item] = true
+    end
+    Engine.Replan(true)
+end
+
 function handlers.QUEST_LOG_UPDATE()
     local log = Game.GetQuestLog()
     Tracker.OnLog(log, trackInfo(true)) -- it compares with the log it saw last

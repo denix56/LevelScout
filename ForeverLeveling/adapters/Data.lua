@@ -439,7 +439,7 @@ local VIA_ZONE, VIA_GIVER = 1, 2
 --- and the reverse prerequisite index. `checkpoint()` lets a coroutine runner yield.
 function Data.BuildIndex(checkpoint)
     if not Data.usable then return nil end
-    local byMap, followUps, n = {}, {}, 0
+    local byMap, followUps, byItem, n = {}, {}, {}, 0
     local function put(map, questId, via)
         if not map or map <= 0 then return end
         local t = byMap[map]
@@ -462,6 +462,13 @@ function Data.BuildIndex(checkpoint)
                     end
                 end
             end
+            for _, g in ipairs(q.starters) do
+                if g.kind == "item" then
+                    local t = byItem[g.id]
+                    if not t then t = {}; byItem[g.id] = t end
+                    t[#t + 1] = questId
+                end
+            end
             for _, list in ipairs({ q.preAll, q.preAny }) do
                 for _, pre in ipairs(list) do
                     local t = followUps[pre]
@@ -473,7 +480,8 @@ function Data.BuildIndex(checkpoint)
         if checkpoint and n % 50 == 0 then checkpoint() end
     end
     for _, t in pairs(followUps) do table.sort(t) end
-    Data._index = { byMap = byMap, followUps = followUps, questCount = n }
+    for _, t in pairs(byItem) do table.sort(t) end
+    Data._index = { byMap = byMap, followUps = followUps, byItem = byItem, questCount = n }
     return Data._index
 end
 
@@ -488,6 +496,15 @@ function Data.QuestsInZone(uiMapId)
         out[#out + 1] = { id = questId, inZone = hasBit(via, VIA_ZONE), giverInZone = hasBit(via, VIA_GIVER) }
     end
     table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+
+--- Quests that start from this item (needs BuildIndex), sorted.
+function Data.QuestsStartedByItem(itemId)
+    local index = Data._index
+    local t = index and index.byItem and index.byItem[itemId] or {}
+    local out = {}
+    for i, v in ipairs(t) do out[i] = v end
     return out
 end
 

@@ -184,6 +184,33 @@ function Game.GetQuestLog()
 end
 
 --- The client's name for a map, or nil.
+--- Items in the backpack and the four bags: { { itemId, questId (the quest this item starts,
+--- as the game says; nil when it does not or cannot say) }, ... }, in bag and slot order.
+function Game.GetBagItems()
+    local out = {}
+    local C = rawget(_G, "C_Container")
+    local numSlots = (C and C.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
+    local itemId = (C and C.GetContainerItemID) or rawget(_G, "GetContainerItemID")
+    local questInfo = (C and C.GetContainerItemQuestInfo) or rawget(_G, "GetContainerItemQuestInfo")
+    if not numSlots or not itemId then return out end
+    for bag = 0, 4 do
+        local ok, n = pcall(numSlots, bag)
+        for slot = 1, (ok and type(n) == "number") and n or 0 do
+            local okId, id = pcall(itemId, bag, slot)
+            if okId and type(id) == "number" then
+                local quest
+                if questInfo then
+                    local okQ, a, b, c = pcall(questInfo, bag, slot)
+                    if okQ and type(a) == "table" then a, b, c = a.isQuestItem, a.questID, a.isActive end
+                    if okQ and type(b) == "number" and b > 0 and not c then quest = b end
+                end
+                out[#out + 1] = { id, quest }
+            end
+        end
+    end
+    return out
+end
+
 function Game.MapName(mapId)
     local info = safe(api("C_Map", "GetMapInfo"), mapId)
     return type(info) == "table" and info.name or nil
