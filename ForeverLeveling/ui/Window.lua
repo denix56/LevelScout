@@ -20,10 +20,10 @@ local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
 local DIVIDER_H = 12 -- a line across the list, with room above and below
 -- The divider looks like the line under the quest tracker's headers: a thin cream line, full
--- strength on the left and fading out over the right part, with a soft glow and a dark line
+-- strength in the middle and fading out towards both ends, with a soft glow and a dark line
 -- under it. The fade is made of short pieces of falling alpha (no gradient call: those differ
 -- between clients, and one did not show here).
-local DIVIDER_PIECES, DIVIDER_SOLID = 12, 0.45 -- pieces in all; the share of the width at full strength
+local DIVIDER_PIECES, DIVIDER_RAMP = 16, 5 -- pieces in all; pieces over which each end fades in
 local DIVIDER_COLOR = { 1.00, 0.93, 0.78 }
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
@@ -697,16 +697,15 @@ local function newRow(parent)
     return r
 end
 
--- The divider's pieces across the row: full strength up to DIVIDER_SOLID of the width, then
--- each piece fainter than the one before, down to nothing at the right end.
+-- The divider's pieces across the row, all as wide: full strength in the middle, each of the
+-- DIVIDER_RAMP pieces at either end fainter towards the edge, the same on both sides.
 local function layDivider(r)
     local width = WIDTH - 2 * PAD
     local n = #r.divider
-    local solid = math.max(1, math.floor(n * DIVIDER_SOLID + 0.5))
     local x = PAD
     for i, piece in ipairs(r.divider) do
-        local w = (i <= solid) and (width * DIVIDER_SOLID / solid) or (width * (1 - DIVIDER_SOLID) / (n - solid))
-        local strength = (i <= solid) and 1 or (1 - (i - solid) / (n - solid + 1))
+        local w = width / n
+        local strength = math.min(1, (i - 0.5) / DIVIDER_RAMP, (n - i + 0.5) / DIVIDER_RAMP)
         local wide = math.max(1, math.floor(x + w + 0.5) - math.floor(x + 0.5))
         local left = math.floor(x + 0.5)
         piece.glow:ClearAllPoints(); piece.glow:SetPoint("LEFT", r, "LEFT", left, 0); piece.glow:SetSize(wide, 3)
