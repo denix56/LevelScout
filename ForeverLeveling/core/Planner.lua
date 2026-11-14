@@ -40,6 +40,8 @@ Planner.PREREQ_DEPTH = 8       -- how far back a dungeon quest's prerequisite ch
 Planner.LEVELS_AHEAD = 3        -- level-ups the route is followed through (kills pay less after each;
                                 -- quests that need the next level can be planned after it)
 Planner.SEARCH_ITERATIONS = 120 -- take-out-and-put-back rounds on a fresh plan (0 = none)
+Planner.WARM_START = true      -- start a zone's search from an earlier plan of it when one is given (opts.warm)
+Planner.WARM_ROUNDS = 60       -- rounds at most in a search that started warm
 Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much worse, to get out of a dead end
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
@@ -1074,6 +1076,11 @@ local function collect(zoneMap, ctx, lists)
     local Data = ns.Data
     local models, order, undecided, reds = {}, {}, {}, {}
     ctx.campKeys = {} -- camps (mob kinds, objects) the plan's quests use so far
+    -- What the plan reads about quests (for ns.Memory): `ids` = every quest asked about (is it
+    -- available? build its model), `used` = those of them in the log, `logSeen` = the whole log.
+    -- Log quests looked at and found to belong elsewhere are in `logSeen` only.
+    local inputs = { ids = {}, used = {}, logSeen = {} }
+    for id in pairs(ctx.log) do inputs.logSeen[id] = true end
     -- A quest that only needs a level the route will reach: it is built as it will be at that
     -- level and planned after the level-up (`gate` = level-ups from now).
     local function gatedModel(m)
@@ -1110,6 +1117,8 @@ local function collect(zoneMap, ctx, lists)
     local function consider(id, m)
         if not m then return end
         models[id] = m
+        inputs.ids[id] = true
+        if ctx.log[id] then inputs.used[id] = true end
         local entry = ctx.log[id]
         -- A skipped quest stays out of the route, unless it got done anyway: then only the
         -- turn-in is left, and that is worth planning.
@@ -1158,6 +1167,7 @@ local function collect(zoneMap, ctx, lists)
         if ctx.checkpoint then ctx.checkpoint() end
         local id = e.id
         seen[id] = true
+        inputs.ids[id] = true
         if ctx.log[id] then
             consider(id, Model.Build(id, ctx))
         else
@@ -1241,6 +1251,7 @@ local function collect(zoneMap, ctx, lists)
         for map in pairs(maps) do
             for _, e in ipairs(Data.QuestsInZone(map) or {}) do
                 local id = e.id
+                if e.giverInZone and not seen[id] and not models[id] then inputs.ids[id] = true end -- (skipped below when in the log or ignored)
                 if e.giverInZone and not seen[id] and not models[id] and not ctx.log[id] and not (ctx.ignored and ctx.ignored[id]) then
                     seen[id] = true
                     if Data.IsAvailable(id, ctx.avail) then
@@ -1298,7 +1309,7 @@ local function collect(zoneMap, ctx, lists)
         if not progress then break end
     end
     ctx.campKeys = nil
-    return order, models
+    return order, models, inputs
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1424,7 +1435,7 @@ function Planner.Plan(zoneMap, ctx, opts)
     local checkpoint = ctx.checkpoint
     local lists = { elsewhere = {}, later = {}, group = {}, skipped = {}, unlocated = {}, ignored = {}, unconfirmed = {} }
     ctx.near = ctx.near or ctx.start
-    local candidates, _ = collect(zoneMap, ctx, lists)
+    local candidates, _, inputs = collect(zoneMap, ctx, lists)
     -- Always in the same order: a table keyed by quest models is walked in memory order, which
     -- differs from one run to the next, and the first quest tried at a camp decides where
     -- that camp's stop is.
@@ -1601,21 +1612,51 @@ function Planner.Plan(zoneMap, ctx, opts)
     if opts.seed then rebuild(opts.seed) end
 
     fill(0, nil, ctx.dungeon ~= nil)
-    local searched, unsearched, found = false, nil, nil
+    local searched, unsearched, found, searchOrder = false, nil, nil, nil
     if not opts.seed then
         r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
-        -- (the warm-start block goes here)
-        frame("start")
         -- A dungeon plan is one run with its lead-up: there is little to search.
         local rounds = ctx.searchRounds or Planner.SEARCH_ITERATIONS
-        if rounds > 0 and not ctx.dungeon then
-            unsearched = r:snapshot() -- the route as it would be without the search (see the end)
+        local searching = rounds > 0 and not ctx.dungeon
+        -- the route as it would be without the search (see the end): always the cold greedy one
+        if searching then unsearched = r:snapshot() end
+        -- Warm start: begin the search from the order an earlier plan of this zone ended on
+        -- (opts.warm), when that is at least as good as the greedy route.
+        local warmUsed = false
+        if searching and opts.warm and Planner.WARM_START then
+            local cold = unsearched
+            local coldWorth = r:worth(opts.overhead)
+            r:clear(candidates); sync()
+            rebuild(opts.warm)
+            -- a quest before the level it needs: out again, the greedy step places it after the level-up
+            while true do
+                local m = r:brokenGate()
+                if not m then break end
+                takeOut(m)
+            end
+            -- quests new since that plan, and only those that pay as a search round would take
+            -- them back (the ones the search left out then are left out now)
+            local t, x = r:totals()
+            fill(0, Planner.PRUNE_RATIO * x / max(t, 1), false)
+            r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
+            if r:valid() and r:worth(opts.overhead) >= coldWorth then
+                warmUsed = true
+            else
+                r:restore(cold, candidates); sync()
+            end
+            for _, m in ipairs(candidates) do
+                for _, task in ipairs(m.tasks) do task.placed = nil end
+            end
+        end
+        frame("start", warmUsed and { warm = true } or nil)
+        if searching then
             found = ns.Search.Run({
                 r = r, candidates = candidates, overhead = opts.overhead,
-                rounds = rounds, work = ctx.searchWork,       -- work: optional budget in work units
+                rounds = warmUsed and math.min(rounds, Planner.WARM_ROUNDS) or rounds,
+                work = ctx.searchWork,                        -- work: optional budget in work units
                 seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1,
                 weights = opts.weights,                       -- optional, from an earlier search
-                warm = nil,                                   -- true when started from an earlier plan
+                warm = warmUsed,                              -- true when started from an earlier plan
                 checkpoint = checkpoint, progress = ctx.progress,
                 fill = function(regretWeight, floorRatio, fresh) fill(regretWeight, floorRatio, nil, fresh) end,
                 takeOut = takeOut,
@@ -1623,6 +1664,16 @@ function Planner.Plan(zoneMap, ctx, opts)
                 frame = trace and frame or nil,
             })
             searched = true
+            found.warm = warmUsed
+            -- The route the search ended on, as step keys: what the next plan of this zone
+            -- starts from. (The plan's own order is tidied after this: made shorter, slow
+            -- quests dropped, so it is worth a little less than the route the search found.)
+            searchOrder = {}
+            for i = 2, #r.route do
+                local node = r.route[i]
+                searchOrder[#searchOrder + 1] = node.kind == "W" and ("W:" .. node.key)
+                    or ((node.kind == "P" and "P:" or "T:") .. node.quest.id)
+            end
         end
     end
 
@@ -1754,5 +1805,7 @@ function Planner.Plan(zoneMap, ctx, opts)
     plan.trace = trace
     plan.search = found -- { rounds, work, weights, worth } or nil
     plan.work = r.work  -- all work units of this plan (build, search, finish of both routes)
+    plan.inputs = inputs -- what the plan read about quests (ns.Memory)
+    plan.searchOrder = searchOrder -- the route the search ended on, as keys (nil without a search): a warm start's seed
     return plan
 end

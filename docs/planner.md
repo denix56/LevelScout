@@ -77,7 +77,11 @@ Measured (5 salts, equal work, mean zone vs the old planner): at x0.5 / x1 / x2 
 
 ### Plan memory: reuse and warm start
 
-(`core/Memory.lua`. Filled in by the "reuse" work.)
+(`core/Memory.lua`, `Zones.PlanZone/Rank/Itinerary`, the warm block in `Planner.Plan`.)
+
+Reuse: with a memory (Engine only), Rank hands out another zone's earlier plan while the discrete inputs are equal (level, side, class, race, flight paths, group, XP bonus, capacity, planner settings, start cell, quests the plan read incl. ignored), XP and rested pool moved under 10% of a level, learned figures under 2% (step-model weights 0.02), and the plan is under `Zones.REUSE_MAX_AGE` (300 s) old. The home zone is always planned. `Memory.Reusable` says why not (z.why).
+
+Warm start: a zone's search starts from the route the previous search of it ended on (`plan.searchOrder`), rebuilt, repaired with the usual price floor, kept when worth >= the greedy route, then at most `Planner.WARM_ROUNDS` rounds. Every 5th plan of a zone is cold (`Zones.REFRESH_EVERY`). The itinerary re-plans later zones warm from their ranked plans (`Zones.ITINERARY_WARM`). Without a memory nothing changes. Sequence bench: `tests/bench_replan.lua`. Numbers: see the stream report (not yet transcribed here).
 
 ### Measured (`tests/bench.lua`)
 

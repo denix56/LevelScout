@@ -846,6 +846,38 @@ H.suite("Engine and window (real data)", function()
         eq(table.concat(ns.Engine.view.plan.order, " "), order, "recording does not change the plan")
     end)
 
+    test("plan memory: forgotten on /fl learn reset and on entering the world; the search view writes none", function()
+        local ns = start()
+        local resets, remembered = 0, 0
+        local reset, remember = ns.Memory.Reset, ns.Memory.Remember
+        ns.Memory.Reset = function(...) resets = resets + 1; return reset(...) end
+        ns.Memory.Remember = function(...) remembered = remembered + 1; return remember(...) end
+        slash("learn reset")
+        eq(resets, 1, "/fl learn reset")
+        ok(M.settle())
+        M.fire("PLAYER_ENTERING_WORLD")
+        eq(resets, 2, "entering the world")
+        ok(M.settle())
+        ns.Engine.ResetMemory()
+        eq(resets, 3)
+        -- a full re-plan writes what it planned; the recorded plan of the search view adds nothing
+        ns.Engine.ResetMemory(); ok(M.settle())
+        remembered = 0
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        local without = remembered
+        ok(without >= 1, "plans are remembered")
+        slash("debug")
+        ok(M.settle(), "re-planned with the search recorded")
+        remembered = 0
+        ns.Engine.ResetMemory()
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        ok(ns.Engine.view.trace, "recorded")
+        eq(remembered, without, "the recorded plan is not written to the memory")
+        slash("debug")
+    end)
+
     test("the route shows where the itinerary moves on to the next zone", function()
         local ns = start()
         local view = ns.Engine.view

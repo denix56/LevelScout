@@ -147,6 +147,7 @@ SlashCmdList.FOREVERLEVELING = function(msg)
     elseif cmd == "learn" or cmd == "learned" then
         if arg == "reset" then
             ns.Tracker.Reset()
+            ns.Engine.ResetMemory()
             ns.Engine.Replan(true)
             ns.Print("forgot the learned pace, travel speed, drop rates, step log and step-time model")
         else

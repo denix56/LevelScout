@@ -14,6 +14,12 @@ Zones.MOVE_ON_ENTER = 1.20  -- suggest another zone when it beats this one by 20
 Zones.MOVE_ON_EXIT = 1.05   -- ...and keep suggesting until the lead falls under 5%
 Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% better
 
+-- Plan memory (see ns.Memory)
+Zones.REUSE = true          -- hand out another zone's plan again at the next ranking while it still stands
+Zones.REUSE_MAX_AGE = 300   -- seconds: a plan is never reused for longer than this
+Zones.ITINERARY_WARM = true  -- the itinerary plans its later zones again starting from their ranked plans
+Zones.REFRESH_EVERY = 4     -- a zone's search starts from its last plan this many times in a row, then from scratch
+
 --- The planning context from plain facts about the character.
 --- state = { level, restedPool (rested XP left, as the game reports it; or rested = true for
 ---           "always rested"), xpBonus (0.05 = +5% XP from buffs),
@@ -26,7 +32,9 @@ Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% b
 ---           partyOn = function(questId) -> how many other members are on the quest, or nil,
 ---           pace, drops, stepModel (what ns.Learn has saved for this character and account; optional),
 ---           speed (yards per second; optional: overrides the typical run speed as adjusted by
----           the travel speed learned in `pace`), tagOf (optional), checkpoint (optional) }
+---           the travel speed learned in `pace`), tagOf (optional), checkpoint (optional),
+---           memory (ns.Memory.New(), optional: plans are reused and searches start warm),
+---           now (seconds, the memory's clock; optional) }
 function Zones.Context(state)
     local world = ns.Data.World() or {}
     Geo.Init(world)
@@ -59,6 +67,7 @@ function Zones.Context(state)
             completed = state.completed or {}, inLog = inLog },
         ignored = state.ignored or {}, tagOf = state.tagOf, checkpoint = state.checkpoint,
         carried = state.carried, -- set by an itinerary: quests brought along from the zone before
+        memory = state.memory, now = state.now, knownNodes = state.knownNodes, speed = state.speed,
         -- Optional: progress(stage, done, total, what) is told what the planner is doing
         -- ("zone" i of n with the map, "search" round of rounds, "order", "itinerary" part of
         -- parts). It only listens: plans are the same with and without it.
@@ -224,15 +233,34 @@ end
 
 --- Plan one zone from the character's position (or the zone's main hub when there is no
 --- usable position). `seed` keeps a previous order.
-function Zones.PlanZone(map, ctx, seed, from)
+--- opts = { warm = order of an earlier plan to start the search from (false: from scratch),
+---          weights = that search's operator weights, readOnly = do not write the memory }.
+--- With ctx.memory and without opts.warm, the zone's last plan in the memory is the warm start.
+function Zones.PlanZone(map, ctx, seed, from, opts)
     if from then
         -- plan as if leaving from `from` (see Zones.Rank), then put the real position back
         local start = ctx.start
         ctx.start = from
-        local plan = Zones.PlanZone(map, ctx, seed)
+        local plan = Zones.PlanZone(map, ctx, seed, nil, opts)
         ctx.start = start
         return plan
     end
+    opts = opts or {}
+    local mem = ctx.memory
+    local warm, weights = opts.warm, opts.weights
+    if warm == nil and mem and not seed and Planner.WARM_START and not Zones.Dungeon(map) then
+        warm, weights = ns.Memory.Seed(mem, map)
+    end
+    local plan = Zones.PlanOne(map, ctx, seed, warm or nil, weights)
+    if warm then plan.warmSeed, plan.warmWeights = warm, weights end -- (the debug view plans the same again)
+    if mem and not seed and not opts.readOnly and not Zones.Dungeon(map) then
+        ns.Memory.Remember(mem, map, plan, plan.search and plan.search.warm or false)
+    end
+    return plan
+end
+
+-- (PlanZone without the memory: from the position in ctx.start)
+function Zones.PlanOne(map, ctx, seed, warm, weights)
     local dungeon = Zones.Dungeon(map)
     if dungeon then
         -- Travel to the door, the givers and the prerequisite quests is all on the clock, so
@@ -252,7 +280,7 @@ function Zones.PlanZone(map, ctx, seed, from)
         ctx.start = entryPoint(map, ctx.side)
     end
     ctx.near = Zones.EntryPoint(map, ctx.side)
-    local plan = Planner.Plan(map, ctx, { overhead = overhead, seed = seed })
+    local plan = Planner.Plan(map, ctx, { overhead = overhead, seed = seed, warm = warm, weights = weights })
     ctx.start, ctx.near = start, nil
     return plan
 end
@@ -275,7 +303,17 @@ function Zones.Rank(ctx, always)
     end
     for i, z in ipairs(list) do
         if ctx.progress then ctx.progress("zone", i, #list, z.map) end
-        z.plan = Zones.PlanZone(z.map, ctx, nil, z.map ~= home and hub or nil)
+        local from = z.map ~= home and hub or nil
+        local mem = ctx.memory
+        local reused, why
+        if mem and Zones.REUSE and z.map ~= home then reused, why = ns.Memory.Reusable(mem, ctx, z.map, from) end
+        if reused then
+            z.plan, z.reused = reused, true
+        else
+            z.why = why -- (why not: see Memory.Reusable)
+            z.plan = Zones.PlanZone(z.map, ctx, nil, from)
+            if mem and Zones.REUSE and z.map ~= home then ns.Memory.Store(mem, ctx, z.map, from, z.plan) end
+        end
         if #z.plan.steps > 0 or z.forced then ranked[#ranked + 1] = z end
     end
     table.sort(ranked, function(a, b)
@@ -553,6 +591,8 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         end
     end
     if #zones == 0 then return nil end
+    local rankedPlan = {} -- the plans the zones above were ranked with: the warm starts of their later plans
+    for _, z in ipairs(zones) do rankedPlan[z.map] = z.plan end
     local checkpoint = ctx.checkpoint
     -- progress: the first search, then one part for each zone planned again (four at most)
     local parts = 0
@@ -650,9 +690,15 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             part()
             after, carried = project(st, cx, plan, leave, carried)
             after.checkpoint = state.checkpoint
+            after.memory = nil -- a projected state never reads or writes the memory
             local cx2 = Zones.Context(after)
             cx2.searchRounds = Zones.ITINERARY_ROUNDS
-            local again = Zones.PlanZone(order[depth], cx2)
+            -- start from the order this zone was ranked with: today's state, not the projected one,
+            -- but most of the route is the same (what is done or gone by then is left out)
+            local ranked_ = rankedPlan[order[depth]]
+            local again = Zones.PlanZone(order[depth], cx2, nil, nil, { readOnly = true,
+                warm = Zones.ITINERARY_WARM and ranked_ and (ranked_.searchOrder or ranked_.order) or false,
+                weights = ranked_ and ranked_.search and ranked_.search.weights or nil })
             if #again.steps == 0 then
                 for i = #order, depth, -1 do order[i] = nil end
                 got = search(order, fixed, swap)
