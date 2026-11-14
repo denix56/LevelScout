@@ -240,6 +240,7 @@ function Objective.Polish(r, ev, touched, S)
         if at[j] then tries[#tries + 1] = route[j] end -- by position: the same order every time
     end
     ev:commit()
+    if not ev.ref.OKn then return end -- a stop before its level: the round will be thrown out anyway
     local base = ev:evalFrom(2)
     local budget = Objective.POLISH_MAX_TRIES
     local checkpoint = S and S.sc and S.sc.checkpoint

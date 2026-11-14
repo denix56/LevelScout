@@ -55,7 +55,15 @@ The search uses its own random numbers, seeded from the zone, the level and the 
 
 ### Objective and polish
 
-(`core/Objective.lua`. Filled in by the "cheaper rounds" work.)
+`core/Objective.lua` and the route object in `core/Planner.lua`.
+
+**Caches (`Planner.VALUE_CACHE`, on).** A pure speed-up: the plans are byte-identical (a step dump of the 8 bench characters matches). Each stop remembers its seconds, XP and kills per level reached (cleared when its reqs change); `R:profile()` is kept for the route's version, with the profile of the route a trial started from held apart, because a taken-back trial leaves the route exactly as it was and gets its version back (versions are never reused for another route); `gateIndex` halves instead of scanning; `R:best` reads the travel memo in place; `Travel:NearestNodes` is remembered per location. Together: about 23% less CPU, 9% less counted work.
+
+**Dinkelbach (`Objective.MODE = "dinkelbach"`, off).** Rounds are judged by the XP a route makes over what rate R would have made in the same time, plus the tail term, reported as R + F/H so the loop's relative margins work unchanged. R is the best true score found, raised every `Objective.EPOCH` rounds. The loop's best route is still chosen by today's worth, and finish() compares today's scores.
+
+**Polish (`Objective.POLISH`, off).** After a repair, short runs of the stops the repair placed (and neighbours) are moved a few places (`R:shift`, `R:runBounds`), each try re-working only the changed stretch (`ev:commit`, `ev:evalFrom`; with Dinkelbach the rest of the route is read from the reference once it is the same stops shifted in time). Draws no random numbers, calls the checkpoint, leaves a route that already has a stop before its level alone.
+
+Measured (5 salts, equal work, mean zone vs the old planner): at x0.5 / x1 / x2 of base's search work, base +6.9 / +7.3 / +8.3; Dinkelbach +6.9 / +7.6 / +8.4 (worst zone -1.2% at x0.5); polish +6.6 / +7.3 / +8.1; both +7.0 / +7.9 / +8.5 (worst -1.5% at x0.5). The standard error of a mean is about 0.15 to 0.25, so none of this clears the noise bar; polish costs about 25% more work per round.
 
 ### Search loop: stopping, removals, acceptance
 
