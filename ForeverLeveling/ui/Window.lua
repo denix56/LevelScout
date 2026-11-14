@@ -18,13 +18,11 @@ local PAD = 10
 local HEADER_H, SUMMARY_H, BANNER_H, TABS_H, FOOTER_H = 30, 40, 30, 24, 20
 local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
-local DIVIDER_H = 12 -- a line across the list, with room above and below
--- The divider looks like the line under the quest tracker's headers: a thin cream line, full
--- strength in the middle and fading out towards both ends, with a soft glow and a dark line
--- under it. The fade is made of pieces 2 pixels wide, each a little fainter (no gradient call: those differ
--- between clients, and one did not show here).
-local DIVIDER_FADE, DIVIDER_STEP = 0.3, 2 -- share of the width each end fades over; pixels per piece of the fade
-local DIVIDER_COLOR = { 1.00, 0.93, 0.78 }
+-- Between "Get before you go" and the route: the last pick-up row's bottom line is drawn as a
+-- light line across the list (as under the quest tracker's headers), then a little space and
+-- the "Route" heading.
+local EDGE_COLOR = { 1.00, 0.93, 0.78, 0.8 }
+local ROUTE_GAP = 6 -- pixels of space between that line and the "Route" heading
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
 local SIZES = { { "Compact", 4 }, { "Normal", 7 }, { "Tall", 12 } }
@@ -357,11 +355,13 @@ local function routeRows(view)
                 state.skipped = nil
             end }
     end
-    -- (above the route they are followed by a line across the list, so the route's first step
-    -- does not read as one more quest to get)
+    -- (above the route the last of them ends in a light line, then the route gets a heading of
+    -- its own, so its first step does not read as one more quest to get; with no quests to get
+    -- elsewhere there is neither)
     local above = not there and pickupRows(view, out)
     if above and #plan.steps > 0 then
-        out[#out + 1] = { divider = true, h = DIVIDER_H }
+        out[#out].edge = true
+        out[#out + 1] = { section = "Route", h = SECTION_H + ROUTE_GAP }
     end
     if #plan.steps == 0 then
         if there then pickupRows(view, out) end
@@ -646,11 +646,6 @@ local function newRow(parent)
     r.rule:SetPoint("BOTTOMLEFT", PAD, 0)
     r.rule:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.rule:SetHeight(1)
-    -- a divider row: a line across the list (between "Get before you go" and the route), as
-    -- under the quest tracker's headers: a thin pale line, bright in the middle and fading out
-    -- towards both ends, with a dark line under it
-    -- (its pieces are made the first time this row is a divider, see layDivider)
-    r.divider = {}
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
@@ -688,57 +683,13 @@ local function newRow(parent)
     return r
 end
 
--- One piece of the divider: a glow 3 pixels high, the line, and a dark line under it.
-local function dividerPiece(r)
-    local c = DIVIDER_COLOR
-    return { glow = tex(r, "BORDER", { c[1], c[2], c[3], 1 }), line = tex(r, "ARTWORK", { c[1], c[2], c[3], 1 }),
-        shade = tex(r, "ARTWORK", { 0, 0, 0, 1 }) }
-end
-
-local function placePiece(r, piece, left, wide, strength)
-    piece.glow:ClearAllPoints(); piece.glow:SetPoint("LEFT", r, "LEFT", left, 0); piece.glow:SetSize(wide, 3)
-    piece.glow:SetAlpha(0.15 * strength)
-    piece.line:ClearAllPoints(); piece.line:SetPoint("LEFT", r, "LEFT", left, 0); piece.line:SetSize(wide, 1)
-    piece.line:SetAlpha(0.85 * strength)
-    piece.shade:ClearAllPoints(); piece.shade:SetPoint("TOPLEFT", piece.line, "BOTTOMLEFT", 0, 0); piece.shade:SetSize(wide, 1)
-    piece.shade:SetAlpha(0.55 * strength)
-    piece.glow:Show(); piece.line:Show(); piece.shade:Show()
-end
-
--- The divider across the row: one piece at full strength in the middle, and at each end
--- DIVIDER_FADE of the width in pieces DIVIDER_STEP pixels wide, fainter towards the edge (the
--- same on both sides). Each piece is about 1/k fainter than the next: steps of a few percent,
--- too small to see.
-local function layDivider(r)
-    local width = math.floor(WIDTH - 2 * PAD)
-    local k = math.max(1, math.floor(width * DIVIDER_FADE / DIVIDER_STEP))
-    local fadeW = k * DIVIDER_STEP
-    local need = 2 * k + 1
-    for i = #r.divider + 1, need do r.divider[i] = dividerPiece(r) end
-    for i = 1, k do
-        local strength = (i - 0.5) / k
-        placePiece(r, r.divider[i], PAD + (i - 1) * DIVIDER_STEP, DIVIDER_STEP, strength)
-        placePiece(r, r.divider[k + i], PAD + width - i * DIVIDER_STEP, DIVIDER_STEP, strength)
-    end
-    placePiece(r, r.divider[need], PAD + fadeW, math.max(1, width - 2 * fadeW), 1)
-    for i = need + 1, #r.divider do
-        local piece = r.divider[i]
-        piece.glow:Hide(); piece.line:Hide(); piece.shade:Hide()
-    end
-end
-
 local function drawRow(r, m)
     r.model = m
     r:SetSize(WIDTH, m.h)
-    local isSection = m.section ~= nil or m.divider == true
+    local isSection = m.section ~= nil
     for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip }) do part:Hide() end
-    for _, piece in ipairs(r.divider) do piece.glow:Hide(); piece.line:Hide(); piece.shade:Hide() end
     r.section:Hide()
     r:EnableMouse(not isSection)
-    if m.divider then
-        layDivider(r)
-        return
-    end
     if isSection then
         local c = m.warn and C.warn or C.accent
         r.section:SetText(m.section)
@@ -746,6 +697,9 @@ local function drawRow(r, m)
         r.section:Show()
         return
     end
+    -- the bottom line: the usual faint one, or the light line that closes "Get before you go"
+    local rule = m.edge and EDGE_COLOR or C.line
+    r.rule:SetColorTexture(rule[1], rule[2], rule[3], rule[4] or 1)
     r.rule:Show()
     if m.current then r.fill:Show() end
     local alpha = m.dim and 0.55 or 1

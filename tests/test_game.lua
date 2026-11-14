@@ -346,6 +346,29 @@ H.suite("Engine and window (real data)", function()
         local j = pickupAt()
         eq(j, 2, "right under the 'Get before you go' heading at the top")
         eq(ns.UI.state.models[1].section, "Get before you go")
+        -- the last of them ends in the light line, then the route under a heading of its own
+        local models, last = ns.UI.state.models, nil
+        for i, m in ipairs(models) do if m.pill == "PICK UP" then last = i end end
+        ok(models[last].edge, "the last pick-up row's bottom line is the light one")
+        eq(models[last + 1].section, "Route")
+        ok(models[last + 1].h > models[1].h, "a little space before the Route heading")
+        ok(models[last + 2].step, "then the route itself")
+        for i = 1, last - 1 do ok(not models[i].edge, "only the last pick-up row") end
+        -- a zone with nothing to get elsewhere: no heading, no line, no Route heading
+        local plain
+        for _, z in ipairs(view.ranked) do
+            if z.map ~= view.here and #z.plan.lists.elsewhere == 0 and #z.plan.steps > 0 then plain = z.map; break end
+        end
+        ok(plain, "a ranked zone with nothing to get elsewhere")
+        if plain then
+            ns.Engine.SetZone(plain)
+            ok(M.settle())
+            for _, m in ipairs(ns.UI.state.models) do
+                ok(m.section ~= "Get before you go" and m.section ~= "Route" and not m.edge, tostring(m.section))
+            end
+        end
+        ns.Engine.SetZone(other)
+        ok(M.settle())
         ForeverLevelingDB.window.collapsed = true
         ns.UI.Refresh()
         ok(ns.UI.state.models[1].current, "collapsed still shows the current step")
