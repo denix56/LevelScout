@@ -65,7 +65,8 @@ function Zones.Context(state)
         group = math.max(1, state.groupSize or 1),
         routeElite = state.routeElite ~= false, partyOn = state.partyOn,
         start = start, startMap = state.map,
-        travel = Travel.New(world, { speed = state.speed or pace.r, side = side, knownNodes = state.knownNodes }),
+        travel = Travel.New(world, { speed = state.speed or pace.r, side = side, knownNodes = state.knownNodes, tram = state.tram }),
+        tram = state.tram, -- "on" | "off" | "auto" (nil): the Deeprun Tram (see Travel.New)
         log = log, logCount = count, capacity = state.capacity,
         bagQuests = state.bagQuests, -- { [questId] = itemId }: quests an item in the bags starts
         avail = { faction = state.faction, raceId = state.raceId, class = state.class,

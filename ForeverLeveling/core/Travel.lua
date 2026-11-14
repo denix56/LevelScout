@@ -21,6 +21,8 @@ Travel.MIN_WALK_FOR_FLIGHT = 240
 Travel.CHAIN = true            -- boats, ferries and lifts can follow one another, and are used inside a
                               -- continent too (off: one crossing between continents, none inside one)
 Travel.MIN_FOR_LINK = 240     -- seconds: a shorter trip inside a continent never takes a boat or a lift
+Travel.TRAM_NAME = "Deeprun Tram"              -- the link's name starts with this
+Travel.TRAM_CITIES = { "Stormwind", "Ironforge" } -- its ends, by the names of their flight points
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
 Travel.HUB_WALK_MIN = 1000    -- yards in a straight line: shorter walks are not checked against the walk table
                               -- (walks to a flight master always are: see NearestNodes)
@@ -98,7 +100,10 @@ local T = {}
 T.__index = T
 
 --- world = ns.data.world; opts = { speed = yards per second, side = "a"|"h",
---- knownNodes = { [flightNodeId] = true } or nil (nil: no flight paths known) }.
+--- knownNodes = { [flightNodeId] = true } or nil (nil: no flight paths known),
+--- tram = "on" | "off" | "auto" (nil: auto): the Deeprun Tram; auto takes it only while the
+---        flight between Stormwind and Ironforge is not known }.
+--- travel.tramUsed says what came of it (nil: this side has no tram).
 function Travel.New(world, opts)
     opts = opts or {}
     local self = setmetatable({}, T)
@@ -142,6 +147,22 @@ function Travel.New(world, opts)
         end
     end
     self.hasFlights = next(self.edges) ~= nil
+    -- the Deeprun Tram: on, off, or (auto) only while its two cities are not joined by a known flight
+    for i, l in ipairs(self.links) do
+        if (l.name or ""):find(Travel.TRAM_NAME, 1, true) == 1 then
+            local use = opts.tram == "on"
+            if opts.tram ~= "on" and opts.tram ~= "off" then
+                local a, b
+                for id, name in pairs(self.nodeNames) do
+                    if name == Travel.TRAM_CITIES[1] then a = id elseif name == Travel.TRAM_CITIES[2] then b = id end
+                end
+                use = not (a and b and self:FlightsFrom(a)[b] and self:FlightsFrom(b)[a])
+            end
+            self.tramUsed = use
+            if not use then table.remove(self.links, i) end
+            break
+        end
+    end
     -- the fastest we ever get over the ground in a straight line (yards per second): on foot,
     -- or the fastest flight between two flight points. For ruling links out early (see `chain`).
     self.vmax = self.speed
@@ -155,7 +176,7 @@ function Travel.New(world, opts)
         end
     end
     -- what the times between the links depend on (see `hops`)
-    self.chainKey = table.concat({ tostring(self.speed), tostring(self.side), table.concat(known, ","),
+    self.chainKey = table.concat({ tostring(self.speed), tostring(self.side), table.concat(known, ","), tostring(self.tramUsed),
         tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.FLIGHT_OVERHEAD),
         tostring(Travel.MIN_WALK_FOR_FLIGHT), tostring(Travel.HUB_WALK_MIN), tostring(Travel.HUB_SECOND_MAX) }, "|")
     self.terrain = Travel.HUB_WALK and terrain(travel) or nil

@@ -774,6 +774,14 @@ local function menuItems()
         { (Engine.chardb and Engine.chardb.zone) and "Let ForeverLeveling pick the zone" or nil, function() Engine.SetZone(nil) end },
         { (settings.locked and "Unlock" or "Lock") .. " position", function() settings.locked = not settings.locked; applyPosition() end },
         { "Group quests: " .. (Engine.RoutesElite() and "in the route" or "listed only"), function() Engine.SetRouteElite(not Engine.RoutesElite()) end },
+        -- the Deeprun Tram: auto (what that comes to), on, off
+        (function()
+            local mode, used = Engine.Tram()
+            if used == nil and mode == "auto" and Engine.view.plan then return { nil } end -- (this side has no tram)
+            local label = mode == "auto" and (used == nil and "auto" or ("auto (" .. (used and "on" or "off") .. ")")) or mode
+            local nextMode = { auto = "on", on = "off", off = "auto" }
+            return { "Deeprun Tram: " .. label, function() Engine.SetTram(nextMode[mode]) end }
+        end)(),
         -- a size dragged by the corner is "Custom"; picking here goes back to the presets
         { "Size: " .. ((settings.listH or settings.width) and "Custom" or SIZES[size][1]), function()
             if settings.listH or settings.width then settings.listH, settings.width = nil, nil

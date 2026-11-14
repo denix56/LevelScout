@@ -611,6 +611,8 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     flight between them, and are used inside a continent too when the way without them takes
     `Travel.MIN_FOR_LINK` seconds or more (`Travel.CHAIN`; off: one crossing between continents).
     The times between the links are worked out once per set of flight points (`hops` in Travel.lua).
+  - The Deeprun Tram is a setting (`chardb.tram`, the window's menu): on, off, or auto, which
+    takes it only while the flight between Stormwind and Ironforge is not known (`Travel.New`'s `tram`).
   - A boat leg's kind and ends come from the link's name ("Boat between Menethil Harbor and
     Theramore Isle"). A link named otherwise ("Freewind Post lift") has no end names.
   - As before, links are only used between continents (the tram and the lifts are in the data

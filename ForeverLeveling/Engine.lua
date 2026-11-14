@@ -308,6 +308,7 @@ local function gather()
         capacity = Game.GetQuestLogCapacity(),
         groupSize = Game.GetGroupSize(),
         routeElite = chardb.routeElite ~= false,
+        tram = chardb.tram, -- "on" | "off" | nil (auto): the Deeprun Tram (see Travel.New)
         partyOn = function(id) return Game.PartyOnQuest(id) end,
         knownNodes = chardb.knownNodes, ignored = chardb.ignored,
         memory = memory, now = Game.Now(),
@@ -604,6 +605,19 @@ end
 function Engine.SetRouteElite(on)
     chardb.routeElite = on and true or false
     Engine.Replan(true)
+end
+
+--- The Deeprun Tram in routes: "on", "off" or "auto" (taken only while the flight between
+--- Stormwind and Ironforge is not known). Saved with the character.
+function Engine.SetTram(mode)
+    chardb.tram = (mode == "on" or mode == "off") and mode or nil
+    Engine.Replan(true)
+end
+
+--- The setting ("on" | "off" | "auto") and whether the last plan's routes could take the tram
+--- (nil: no plan yet, or this side has no tram).
+function Engine.Tram()
+    return chardb and chardb.tram or "auto", travel and travel.tramUsed
 end
 
 --- Debug view: record the search of the shown zone on every full re-plan (this session only).
