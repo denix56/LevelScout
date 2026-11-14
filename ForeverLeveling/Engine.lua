@@ -769,6 +769,12 @@ function Engine.Start()
     db, chardb = ForeverLevelingDB, ForeverLevelingCharDB
     chardb.ignored = type(chardb.ignored) == "table" and chardb.ignored or {}
     chardb.knownNodes = type(chardb.knownNodes) == "table" and chardb.knownNodes or {}
+    -- which zone a spot recorded on a continent map is in: the game knows the real borders
+    Zones.ZoneResolver = function(loc)
+        if not (loc.map and loc.mx and loc.my) then return nil end
+        local zones = (Data.World() or {}).zones or {}
+        return Game.ZoneAt(loc.map, loc.mx / 100, loc.my / 100, function(id) return zones[id] ~= nil end)
+    end
     chardb.skippedNodes = type(chardb.skippedNodes) == "table" and chardb.skippedNodes or {}
     chardb.seenBuffs = type(chardb.seenBuffs) == "table" and chardb.seenBuffs or {}
     chardb.mutedBuffs = type(chardb.mutedBuffs) == "table" and chardb.mutedBuffs or {}

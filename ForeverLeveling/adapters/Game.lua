@@ -113,6 +113,22 @@ function Game.GetPosition(accept)
     return mapId, x, y
 end
 
+--- The zone the game puts a point of a map in (`map`, x and y 0-1), by its real borders:
+--- C_Map.GetMapInfoAtPosition, then up through parent maps (a sub-zone, a building) to the
+--- first one `accept(mapId)` takes. nil where the client cannot say.
+function Game.ZoneAt(map, x, y, accept)
+    if not (map and x and y) then return nil end
+    local info = safe(api("C_Map", "GetMapInfoAtPosition"), map, x, y)
+    local mapId = type(info) == "table" and info.mapID or nil
+    for _ = 1, 6 do
+        if not mapId or mapId == 0 or mapId == map then return nil end
+        if not accept or accept(mapId) then return mapId end
+        local up = safe(api("C_Map", "GetMapInfo"), mapId)
+        mapId = type(up) == "table" and up.parentMapID or nil
+    end
+    return nil
+end
+
 --- How the player is moving, for learning the travel speed (ns.Tracker.OnMove):
 --- { blocked = true when this is not travel on the ground under the player's own power (on a
 ---   flight path, in combat, dead or a ghost, swimming, flying, falling, in a vehicle),

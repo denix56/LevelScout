@@ -323,12 +323,25 @@ local zoneAtCache = setmetatable({}, { __mode = "k" })
 --- zone maps are rectangles and neighbours overlap (the north of Stranglethorn is inside
 --- Westfall's rectangle), so the first of `prefer` (zone ids: the zone being planned, the one
 --- we stand in) whose map contains the spot wins, and only then the smallest map that does.
+--- In the game, Zones.ZoneResolver (set by the Engine: the game's own answer by the real zone
+--- borders) is asked first; the rectangles are the fallback, and all there is in tests.
 --- nil when none is known.
+Zones.ZoneResolver = nil -- function(loc) -> zone uiMap id or nil
+local resolvedCache = setmetatable({}, { __mode = "k" })
 function Zones.ZoneAt(loc, prefer)
     if not loc then return nil end
     local world = ns.Data.World() or {}
     local zones = world.zones or {}
     if loc.map and zones[loc.map] then return loc.map end
+    if Zones.ZoneResolver then
+        local got = resolvedCache[loc]
+        if got == nil then
+            got = Zones.ZoneResolver(loc)
+            if not (got and zones[got]) then got = false end
+            resolvedCache[loc] = got
+        end
+        if got then return got end
+    end
     -- the zones whose map contains the spot, smallest first (kept per location)
     local under = zoneAtCache[loc]
     if not under then
