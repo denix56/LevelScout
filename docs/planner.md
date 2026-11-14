@@ -607,6 +607,29 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     passes: the flight map takes a click on the far end and flies through the points between.
   - Only flight points the character knows are in the travel object, so an unknown flight is
     never suggested; the "Flight paths unknown" tip is unchanged.
+  - Links (boats, zeppelins, ferries, lifts, the tram) can follow one another, with a walk or a
+    flight between them, and are used inside a continent too when the way without them takes
+    `Travel.MIN_FOR_LINK` seconds or more (`Travel.CHAIN`; off: one crossing between continents).
+    The times between the links are worked out once per set of flight points (`hops` in Travel.lua).
+  - Land masses (`world.travel.comps`, a grid of land-mass ids per continent): there is no walk
+    between two land masses that links of our side join, directly or through a third (the
+    mainland, Rut'theran Village and Teldrassil; for the Alliance the mainland and Feathermoon's
+    island). `Walk` is `math.huge` there and only flights and links make the trip
+    (`Travel.LAND_MASSES`, `T:Apart`). An island nothing goes to is still walked (swum) to.
+  - Round the water (`Travel.LAND_PATH`): when the straight line of a walk of up to 4,000 yards
+    leaves the land on the land-mass grid, the cheapest way over the grid's 400-yard cells is
+    found (A*; a cell of water or a step between two masses costs `Travel.SWIM` = 1.5 times its
+    length, swimming being two thirds as fast), less one cell for where the ends are in theirs,
+    times `DETOUR`; the walk is at least that. Remembered per pair of cells. In 7,200 sample
+    walks in eight coastal zones it made 9% of them longer, by up to 50% (walks across open
+    sea); none of the walks along a coast or over a lake changed: the grid is too coarse for those.
+  - On foot or mounted (`Travel.New`'s `ride`, `Travel.MOUNT_UP`): the speed on a mount is
+    learned apart from the speed on foot (`Learn.RIDE_KEY`; the Tracker's samples say which).
+    Once the character has been seen riding, a walk takes the shorter of on foot and 3 seconds
+    plus the ride. Not known: where mounts cannot be used (caves, buildings), and that a mount
+    comes at a level later in the plan.
+  - The Deeprun Tram is a setting (`chardb.tram`, the window's menu): on, off, or auto, which
+    takes it only while the flight between Stormwind and Ironforge is not known (`Travel.New`'s `tram`).
   - A boat leg's kind and ends come from the link's name ("Boat between Menethil Harbor and
     Theramore Isle"). A link named otherwise ("Freewind Post lift") has no end names.
   - As before, links are only used between continents (the tram and the lifts are in the data

@@ -44,6 +44,8 @@ function Zones.Context(state)
     Geo.Init(world)
     -- players' typical pace for the level, adjusted to how this character plays
     local pace = ns.Learn.Pace(Cost.Pace(world, state.level), state.pace)
+    -- on a mount, once the character has been seen riding (a speed given outright is the only speed)
+    if not state.speed then pace.rm = ns.Learn.RideSpeed(state.pace, world.travel and world.travel.speeds and world.travel.speeds.ride) end
     local side = state.faction == "Alliance" and "a" or (state.faction == "Horde" and "h" or nil)
     local log, inLog, count = {}, {}, 0
     for _, entry in ipairs(state.log or {}) do
@@ -65,7 +67,9 @@ function Zones.Context(state)
         group = math.max(1, state.groupSize or 1),
         routeElite = state.routeElite ~= false, partyOn = state.partyOn,
         start = start, startMap = state.map,
-        travel = Travel.New(world, { speed = state.speed or pace.r, side = side, knownNodes = state.knownNodes }),
+        travel = Travel.New(world, { speed = state.speed or pace.r, ride = state.ride or pace.rm, side = side,
+            knownNodes = state.knownNodes, tram = state.tram }),
+        tram = state.tram, -- "on" | "off" | "auto" (nil): the Deeprun Tram (see Travel.New)
         log = log, logCount = count, capacity = state.capacity,
         bagQuests = state.bagQuests, -- { [questId] = itemId }: quests an item in the bags starts
         avail = { faction = state.faction, raceId = state.raceId, class = state.class,

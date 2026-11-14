@@ -184,8 +184,15 @@ function Tracker.OnMove(info)
     if here.seconds < Tracker.MOVE_STRETCH then return nil end
     local speed = here.yards / here.seconds
     here.yards, here.seconds = 0, 0
-    local typical = Cost.Pace(Data.World(), info.level)[Learn.SPEED_KEY]
-    if not typical or typical <= 0 or not Learn.AddSpeed(paceStore, speed / typical) then return nil end
+    -- on foot and on a mount are learned apart (the planner costs a walk as one or the other)
+    local typical, key
+    if mounted then
+        local speeds = ((Data.World() or {}).travel or {}).speeds
+        typical, key = speeds and speeds.ride or Learn.RIDE_TYPICAL, Learn.RIDE_KEY
+    else
+        typical, key = Cost.Pace(Data.World(), info.level)[Learn.SPEED_KEY], Learn.SPEED_KEY
+    end
+    if not typical or typical <= 0 or not Learn.AddSpeed(paceStore, speed / typical, key) then return nil end
     return speed
 end
 
@@ -312,6 +319,13 @@ function Tracker.Describe(level)
             typical and string.format(", %.1f yards per second", typical * factor) or "", speed.n)
     else
         lines[#lines + 1] = "travel speed: the typical run speed (no samples yet)"
+    end
+    local ride = Learn.RideSpeed(paceStore, (((Data.World() or {}).travel or {}).speeds or {}).ride)
+    if ride then
+        lines[#lines + 1] = string.format("speed on a mount: %.1f yards per second (%d samples); long walks are ridden", ride,
+            paceStore[Learn.RIDE_KEY].n)
+    else
+        lines[#lines + 1] = "speed on a mount: not seen riding yet (every walk is on foot)"
     end
     local drops = {}
     local bias = Learn.SourceBias(dropStore, Data.GetDropRate)
