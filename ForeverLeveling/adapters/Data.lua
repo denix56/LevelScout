@@ -147,6 +147,8 @@ local function raw(datatype, tableName, id)
     return D[tableName][id]
 end
 
+-- (The builders are plain functions of the id, made once: a closure per lookup was garbage on
+-- every call, and the planner looks records up thousands of times a plan.)
 local function cached(kind, id, build)
     if not Data.usable or type(id) ~= "number" then return nil end
     local hit = cache[kind][id]
@@ -162,24 +164,22 @@ end
 
 --- { id, name, minLevel, maxLevel, rank (0 normal, 1 elite, 2 rare elite, 3 boss, 4 rare),
 ---   npcFlags, friendly ("A", "H", "AH" or ""), spots = { {map, x, y}, ... } }
-function Data.GetNpc(id)
-    return cached("npc", id, function()
-        local rec = raw("Npc", "npcs", id)
-        if not rec then return nil end
-        local f = split(rec)
-        return { id = id, name = f[1], minLevel = num(f[2]) or 0, maxLevel = num(f[3]) or 0, rank = num(f[4]) or 0,
-            npcFlags = num(f[5]) or 0, friendly = f[6] or "", spots = spots(f[7]) }
-    end)
+local function buildNpc(id)
+    local rec = raw("Npc", "npcs", id)
+    if not rec then return nil end
+    local f = split(rec)
+    return { id = id, name = f[1], minLevel = num(f[2]) or 0, maxLevel = num(f[3]) or 0, rank = num(f[4]) or 0,
+        npcFlags = num(f[5]) or 0, friendly = f[6] or "", spots = spots(f[7]) }
 end
+function Data.GetNpc(id) return cached("npc", id, buildNpc) end
 
-function Data.GetObject(id)
-    return cached("object", id, function()
-        local rec = raw("Object", "objects", id)
-        if not rec then return nil end
-        local f = split(rec)
-        return { id = id, name = f[1], spots = spots(f[2]) }
-    end)
+local function buildObject(id)
+    local rec = raw("Object", "objects", id)
+    if not rec then return nil end
+    local f = split(rec)
+    return { id = id, name = f[1], spots = spots(f[2]) }
 end
+function Data.GetObject(id) return cached("object", id, buildObject) end
 
 local function sources(s)
     local out = {}
@@ -194,14 +194,13 @@ local function sources(s)
 end
 
 --- { id, name, drops = { {id = npcId, rate = 0..1|nil, source}, ... }, objects = {...}, vendors = {...} }
-function Data.GetItem(id)
-    return cached("item", id, function()
-        local rec = raw("Item", "items", id)
-        if not rec then return nil end
-        local f = split(rec)
-        return { id = id, name = f[1], drops = sources(f[2]), objects = sources(f[3]), vendors = ids(f[4]) }
-    end)
+local function buildItem(id)
+    local rec = raw("Item", "items", id)
+    if not rec then return nil end
+    local f = split(rec)
+    return { id = id, name = f[1], drops = sources(f[2]), objects = sources(f[3]), vendors = ids(f[4]) }
 end
+function Data.GetItem(id) return cached("item", id, buildItem) end
 
 --- Database drop chance (0..1) of an item from an NPC, and its source; nil when unknown.
 function Data.GetDropRate(itemId, npcId)
@@ -245,53 +244,52 @@ end
 
 --- Normalised quest. Spots are decoded {map, x, y}; `spots.start`, `spots.finish` and
 --- `spots[objectiveIndex]` are Forever-observed locations (client POI points, players).
-function Data.GetQuest(id)
-    return cached("quest", id, function()
-        local rec = raw("Quest", "quests", id)
-        if not rec then return nil end
-        local f = split(rec)
-        local flags = {}
-        for c in (f[10] or ""):gmatch("%a") do if FLAG[c] then flags[FLAG[c]] = true end end
-        local s = D.questSpots[id] or {}
-        local qspots = { start = spots(s.s), finish = spots(s.e) }
-        for k, v in pairs(s) do if type(k) == "number" then qspots[k] = spots(v) end end
-        return {
-            id = id,
-            name = f[1],
-            level = num(f[2]) or 0,
-            minLevel = num(f[3]) or 0,
-            maxLevel = num(f[4]) or 0,
-            side = f[5] or "",
-            races = num(f[6]) or 0,
-            classes = num(f[7]) or 0,
-            zone = num(f[8]) or 0,
-            sort = num(f[9]) or 0,
-            flags = flags,
-            xp = num(f[11]),
-            xpSource = XP_SOURCE[f[12]],
-            starters = givers(f[13]),
-            finishers = givers(f[14]),
-            objectives = objectives(f[15] or ""),
-            preAll = ids(f[16]),
-            preAny = ids(f[17]),
-            exclusive = ids(f[18]),
-            breadcrumbFor = num(f[19]),
-            nextInChain = num(f[20]),
-            parent = num(f[21]),
-            repMin = pair(f[22]),
-            repMax = pair(f[23]),
-            skill = pair(f[24]),
-            sourceItem = num(f[25]),
-            groupSize = num(f[26]),
-            seenBy = num(f[27]),
-            prevSeen = num(f[28]),
-            lowestLevelSeen = num(f[29]),
-            area = num(f[30]) or 0,
-            text = D.questText[id],
-            spots = qspots,
-        }
-    end)
+local function buildQuest(id)
+    local rec = raw("Quest", "quests", id)
+    if not rec then return nil end
+    local f = split(rec)
+    local flags = {}
+    for c in (f[10] or ""):gmatch("%a") do if FLAG[c] then flags[FLAG[c]] = true end end
+    local s = D.questSpots[id] or {}
+    local qspots = { start = spots(s.s), finish = spots(s.e) }
+    for k, v in pairs(s) do if type(k) == "number" then qspots[k] = spots(v) end end
+    return {
+        id = id,
+        name = f[1],
+        level = num(f[2]) or 0,
+        minLevel = num(f[3]) or 0,
+        maxLevel = num(f[4]) or 0,
+        side = f[5] or "",
+        races = num(f[6]) or 0,
+        classes = num(f[7]) or 0,
+        zone = num(f[8]) or 0,
+        sort = num(f[9]) or 0,
+        flags = flags,
+        xp = num(f[11]),
+        xpSource = XP_SOURCE[f[12]],
+        starters = givers(f[13]),
+        finishers = givers(f[14]),
+        objectives = objectives(f[15] or ""),
+        preAll = ids(f[16]),
+        preAny = ids(f[17]),
+        exclusive = ids(f[18]),
+        breadcrumbFor = num(f[19]),
+        nextInChain = num(f[20]),
+        parent = num(f[21]),
+        repMin = pair(f[22]),
+        repMax = pair(f[23]),
+        skill = pair(f[24]),
+        sourceItem = num(f[25]),
+        groupSize = num(f[26]),
+        seenBy = num(f[27]),
+        prevSeen = num(f[28]),
+        lowestLevelSeen = num(f[29]),
+        area = num(f[30]) or 0,
+        text = D.questText[id],
+        spots = qspots,
+    }
 end
+function Data.GetQuest(id) return cached("quest", id, buildQuest) end
 
 --- Where an objective is done: { {kind = "npc"|"object"|"vendor", id, rate?, source?}, ... }.
 --- Forever-observed spots for the objective are in quest.spots[objective.index].
@@ -435,11 +433,34 @@ end
 
 local VIA_ZONE, VIA_GIVER = 1, 2
 
+-- The four fields of a quest record the index reads (8 zone, 13 starters, 16 and 17 prerequisites),
+-- picked out of the packed string without decoding the quest.
+local INDEX_FIELDS = "^" .. ("[^|]*|"):rep(7) .. "([^|]*)|" .. ("[^|]*|"):rep(4) .. "([^|]*)|"
+    .. ("[^|]*|"):rep(2) .. "([^|]*)|([^|]*)"
+
+-- The maps an NPC or object stands on (its spots are the record's last field), in the order of
+-- its spots, each once. Read from the packed string: the entity is not decoded or cached.
+local function entityMaps(kind, id)
+    local rec
+    if kind == "n" then rec = raw("Npc", "npcs", id) elseif kind == "o" then rec = raw("Object", "objects", id) end
+    local out, seen = {}, {}
+    for token in ((rec or ""):match("([^|]*)$") or ""):gmatch("%S+") do
+        local n = tonumber(token, 36)
+        local map = n and floor(n / 1e6)
+        if map and not seen[map] then seen[map] = true; out[#out + 1] = map end
+    end
+    return out
+end
+
 --- One pass over every quest: quests by uiMap (quest zone, and maps where a starter stands)
 --- and the reverse prerequisite index. `checkpoint()` lets a coroutine runner yield.
+--- The quests are read from their packed records and not decoded: decoding all of them
+--- (Data.GetQuest keeps what it decodes) cost some 25 MB that a session never needed, since
+--- the planner only ever looks at the quests of the zones around the character's level.
 function Data.BuildIndex(checkpoint)
     if not Data.usable then return nil end
     local byMap, followUps, byItem, n = {}, {}, {}, 0
+    local giverMaps = {} -- [kind .. id] = entityMaps, for this pass only
     local function put(map, questId, via)
         if not map or map <= 0 then return end
         local t = byMap[map]
@@ -447,35 +468,45 @@ function Data.BuildIndex(checkpoint)
         local cur = t[questId] or 0
         if not hasBit(cur, via) then t[questId] = cur + via end
     end
+    local function follows(list, questId)
+        for pre in list:gmatch("%d+") do
+            pre = tonumber(pre)
+            local t = followUps[pre]
+            if not t then t = {}; followUps[pre] = t end
+            t[#t + 1] = questId
+        end
+    end
     for questId in pairs(D.quests) do
         n = n + 1
-        local q = Data.GetQuest(questId)
-        if q then
-            put(q.zone, questId, VIA_ZONE)
-            for _, s in ipairs(q.spots.start) do put(s.map, questId, VIA_GIVER) end
-            if #q.spots.start == 0 then
-                for _, g in ipairs(q.starters) do
-                    local e = (g.kind == "npc" and Data.GetNpc(g.id)) or (g.kind == "object" and Data.GetObject(g.id)) or nil
-                    local seen = {}
-                    for _, s in ipairs(e and e.spots or {}) do
-                        if not seen[s.map] then seen[s.map] = true; put(s.map, questId, VIA_GIVER) end
-                    end
-                end
+        local rec = raw("Quest", "quests", questId)
+        if rec then
+            local zone, starters, preAll, preAny = rec:match(INDEX_FIELDS)
+            if not zone then -- a short record: read it the long way
+                local f = split(rec)
+                zone, starters, preAll, preAny = f[8] or "", f[13] or "", f[16] or "", f[17] or ""
             end
-            for _, g in ipairs(q.starters) do
-                if g.kind == "item" then
-                    local t = byItem[g.id]
-                    if not t then t = {}; byItem[g.id] = t end
+            put(tonumber(zone) or 0, questId, VIA_ZONE)
+            local s = D.questSpots[questId]
+            local hasStart = false
+            for token in (s and s.s or ""):gmatch("%S+") do
+                local v = tonumber(token, 36)
+                if v then hasStart = true; put(floor(v / 1e6), questId, VIA_GIVER) end
+            end
+            for kind, id in starters:gmatch("([noi])(%d+)") do
+                id = tonumber(id)
+                if kind == "i" then
+                    local t = byItem[id]
+                    if not t then t = {}; byItem[id] = t end
                     t[#t + 1] = questId
+                elseif not hasStart then
+                    local key = kind .. id
+                    local maps = giverMaps[key]
+                    if not maps then maps = entityMaps(kind, id); giverMaps[key] = maps end
+                    for i = 1, #maps do put(maps[i], questId, VIA_GIVER) end
                 end
             end
-            for _, list in ipairs({ q.preAll, q.preAny }) do
-                for _, pre in ipairs(list) do
-                    local t = followUps[pre]
-                    if not t then t = {}; followUps[pre] = t end
-                    t[#t + 1] = questId
-                end
-            end
+            follows(preAll, questId)
+            follows(preAny, questId)
         end
         if checkpoint and n % 50 == 0 then checkpoint() end
     end
