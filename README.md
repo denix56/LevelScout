@@ -33,7 +33,21 @@ set `LUA=/path/to/lua5.1 ./run_tests.sh`.
 
 ## Regenerating the data
 
-Both QuestieDB and ForeverDB are required:
+The usual way is one command, which fetches the current ForeverDB data and rebuilds:
+
+```
+tools/update.sh           # update if ForeverDB published something newer
+tools/update.sh --check   # only say whether the mod's data is behind (exit 1 when it is)
+```
+
+It reads ForeverDB's manifest (`https://foreverdb.net/downloads/addon-manifest.json`), downloads
+the addon zip and the changed data files into `local/sources/ForeverDB` (each checked against the
+manifest's SHA-256), runs the import, compares the coverage counts with the previous report and
+runs the tests. If a count falls by more than 5% or a test fails, it puts the old source and data
+back. `--release` builds without Wowhead counts, `--commit` commits the regenerated files, and
+`--force` re-imports even when nothing is newer. It needs `curl`, `jq` and `unzip`.
+
+To run the import by hand, both QuestieDB and ForeverDB are required:
 
 ```
 .tools/bin/lua5.1 tools/import/import.lua --questiedb <AddOns>/QuestieDB --foreverdb local/sources/ForeverDB

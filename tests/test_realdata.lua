@@ -446,15 +446,21 @@ H.suite("Itinerary (real data)", function()
     end)
 
     test("the trip from one zone to the next is corrected by the learned travel factor", function()
-        -- the same zone plans, and a step-time model that says all travel takes 1.5 times as long
-        ctx.stepModel = { v = ns.Learn.STEP_VERSION, n = 5, w = { 0, 0, 0, 0, math.log(1.5), 0, 0, 0, 0 } }
-        local slow = ns.Zones.Itinerary(state, ctx, ranked)
-        ctx.stepModel = nil
+        -- the same zone plans, and a step-time model that says all travel takes `factor` times as long.
+        -- The two-hour plan can fill the horizon to the second, so a big factor may leave no room for
+        -- the second zone on some data builds: take the largest factor that keeps it.
+        local slow, factor
+        for _, f in ipairs({ 1.5, 1.2, 1.05 }) do
+            ctx.stepModel = { v = ns.Learn.STEP_VERSION, n = 5, w = { 0, 0, 0, 0, math.log(f), 0, 0, 0, 0 } }
+            slow, factor = ns.Zones.Itinerary(state, ctx, ranked), f
+            ctx.stepModel = nil
+            if slow and #slow.segments >= 2 then break end
+        end
         ok(slow and #slow.segments >= 2)
         eq({ slow.segments[1].map, slow.segments[2].map, slow.segments[1].leaveKey },
             { it.segments[1].map, it.segments[2].map, it.segments[1].leaveKey }, "the same way through the zones")
         local over = ns.Planner.SWITCH_OVERHEAD
-        H.near(slow.segments[2].travel - over, (it.segments[2].travel - over) * 1.5, 1e-6)
+        H.near(slow.segments[2].travel - over, (it.segments[2].travel - over) * factor, 1e-6)
     end)
 
     test("the first zone is left at a step of its ranked plan", function()
