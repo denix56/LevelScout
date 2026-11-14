@@ -19,6 +19,13 @@ local HEADER_H, SUMMARY_H, BANNER_H, TABS_H, FOOTER_H = 30, 40, 30, 24, 20
 local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
 local DIVIDER_H = 12 -- a line across the list, with room above and below
+-- The divider is the quest tracker's own section header art ("Profession", "Quests"), at its
+-- own height, where the client has it; else a line drawn from colour textures.
+local DIVIDER_ATLAS, DIVIDER_ATLAS_H = "UI-QuestTracker-Secondary-Objective-Header", 30
+local function hasAtlas(name)
+    local T = rawget(_G, "C_Texture")
+    return T ~= nil and T.GetAtlasInfo ~= nil and T.GetAtlasInfo(name) ~= nil
+end
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
 local SIZES = { { "Compact", 4 }, { "Normal", 7 }, { "Tall", 12 } }
@@ -370,7 +377,9 @@ local function routeRows(view)
     -- (above the route they are followed by a line across the list, so the route's first step
     -- does not read as one more quest to get)
     local above = not there and pickupRows(view, out)
-    if above and #plan.steps > 0 then out[#out + 1] = { divider = true, h = DIVIDER_H } end
+    if above and #plan.steps > 0 then
+        out[#out + 1] = { divider = true, h = hasAtlas(DIVIDER_ATLAS) and DIVIDER_ATLAS_H or DIVIDER_H }
+    end
     if #plan.steps == 0 then
         if there then pickupRows(view, out) end
         return out
@@ -657,6 +666,9 @@ local function newRow(parent)
     -- a divider row: a line across the list (between "Get before you go" and the route), as
     -- under the quest tracker's headers: a thin pale line, bright on the left and fading out
     -- to the right, with a dark line under it
+    r.dividerArt = r:CreateTexture(nil, "ARTWORK")
+    r.dividerArt:SetPoint("TOPLEFT", PAD, 0)
+    r.dividerArt:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.divider = tex(r, "ARTWORK", { 1, 1, 1, 1 })
     r.divider:SetPoint("LEFT", PAD, 0)
     r.divider:SetPoint("RIGHT", -PAD, 0)
@@ -708,12 +720,17 @@ local function drawRow(r, m)
     r.model = m
     r:SetSize(WIDTH, m.h)
     local isSection = m.section ~= nil or m.divider == true
-    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.divider, r.dividerShade }) do part:Hide() end
+    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.divider, r.dividerShade, r.dividerArt }) do part:Hide() end
     r.section:Hide()
     r:EnableMouse(not isSection)
     if m.divider then
-        r.divider:Show()
-        r.dividerShade:Show()
+        if r.dividerArt.SetAtlas and hasAtlas(DIVIDER_ATLAS) then
+            r.dividerArt:SetAtlas(DIVIDER_ATLAS, false)
+            r.dividerArt:Show()
+        else
+            r.divider:Show()
+            r.dividerShade:Show()
+        end
         return
     end
     if isSection then
