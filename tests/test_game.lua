@@ -346,7 +346,7 @@ H.suite("Engine and window (real data)", function()
                 if m.step.loc.map ~= zone and not m.guided then
                     ok(tagged, "a later step outside the zone names it: " .. tostring(m.title))
                     ok(m.detail:find("|cff", 1, true) and m.detail:find("|cff", 1, true) < m.detail:find("In Map", 1, true),
-                        "in the warning colour")
+                        "in its own colour")
                     warn = warn + 1
                 elseif m.step.loc.map == zone then
                     plain = plain + 1

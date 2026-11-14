@@ -30,6 +30,8 @@ local C = {
     accent = { 1.00, 0.82, 0.00 },                       -- the game's gold
     text = { 1, 1, 1 }, dim = { 0.78, 0.78, 0.78 }, faint = { 0.5, 0.5, 0.5 },
     good = { 0.35, 1.00, 0.35 }, warn = { 1.00, 0.50, 0.25 }, bad = { 1.00, 0.13, 0.13 },
+    -- a step in another zone: a pale mint, away from the quest-difficulty greens and oranges
+    place = { 0.60, 0.95, 0.80 },
     hover = { 1, 1, 1, 0.06 }, current = { 1.00, 0.82, 0.00, 0.10 },
 }
 local BACKDROP = { bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -233,13 +235,13 @@ local function zoneName(map)
 end
 
 -- A step outside the zone being planned (a giver in a city or the next zone, a turn-in far
--- away) names its zone in the warning colour, so it is seen before setting off. `zone` is
+-- away) names its zone in a pale mint (C.place), so it is seen before setting off. `zone` is
 -- that zone's name, or nil for a step in the planned zone. On the current row the way there
 -- already starts with "In <zone>": that part is coloured.
-local function outsideTag(zone) return hex(C.warn) .. "In " .. zone .. "|r  |cff5f646e·|r  " end
+local function outsideTag(zone) return hex(C.place) .. "In " .. zone .. "|r  |cff5f646e·|r  " end
 local function colourTrip(trip, zone)
     local lead = zone and ("In " .. zone)
-    if lead and trip:sub(1, #lead) == lead then return hex(C.warn) .. lead .. "|r" .. trip:sub(#lead + 1) end
+    if lead and trip:sub(1, #lead) == lead then return hex(C.place) .. lead .. "|r" .. trip:sub(#lead + 1) end
     return trip
 end
 

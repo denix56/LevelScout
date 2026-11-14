@@ -548,7 +548,7 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
 - **Quests whose giver is in another zone or city** are planned like any other: the trip to
   the giver is part of the route, and the usual value checks decide. A quest worth the trip
   gets its accept step in the route; one that is not is left out as slow (Quests tab).
-  - A step outside the zone being planned names its zone in the warning colour ("In Alterac
+  - A step outside the zone being planned names its zone in a pale mint green ("In Alterac
     Mountains  ·  ..."), on every such row; on the current row the way there starts with it.
   - There was a "Get before you go" list: these quests named above the route, not weighed.
     Standing at the giver then moved the quest into the route, where it could be weighed out
