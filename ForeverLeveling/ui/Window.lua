@@ -46,7 +46,6 @@ local ICON = {
 local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 local DUNGEON_ICON = "|TInterface\\Minimap\\Dungeon:16:16:0:0|t " -- drawn inside the text, before a dungeon's name
 local BAR = "Interface\\TargetingFrame\\UI-StatusBar"
-local DIVIDER = "Interface\\Common\\UI-TooltipDivider-Transparent"
 
 local root, rows, state = nil, {}, { tab = "route", scroll = 0, models = {} }
 UI.rows, UI.state = rows, state -- read by tests
@@ -63,6 +62,22 @@ local function tex(parent, layer, color)
 end
 
 -- A texture from the game's own art, tinted.
+-- A texture fading from one colour to another, left to right. The gradient call differs
+-- between client versions (colour objects, or numbers with alpha); where neither works the
+-- texture keeps a flat colour halfway between the two.
+local function fade(t, from, to)
+    local made = rawget(_G, "CreateColor")
+    if type(made) == "function" and pcall(t.SetGradient, t, "HORIZONTAL",
+            made(from[1], from[2], from[3], from[4]), made(to[1], to[2], to[3], to[4])) then
+        return
+    end
+    if t.SetGradientAlpha and pcall(t.SetGradientAlpha, t, "HORIZONTAL",
+            from[1], from[2], from[3], from[4], to[1], to[2], to[3], to[4]) then
+        return
+    end
+    t:SetColorTexture(from[1], from[2], from[3], (from[4] + to[4]) / 2)
+end
+
 local function art(parent, layer, file, color, blend)
     local t = parent:CreateTexture(nil, layer or "ARTWORK")
     t:SetTexture(file)
@@ -639,12 +654,19 @@ local function newRow(parent)
     r.rule:SetPoint("BOTTOMLEFT", PAD, 0)
     r.rule:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.rule:SetHeight(1)
-    -- a divider row: a line across the list (between "Get before you go" and the route)
-    -- (the game's own tooltip divider: a whitish line that fades out at both ends)
-    r.divider = art(r, "ARTWORK", DIVIDER, { 1, 1, 1, 0.9 })
+    -- a divider row: a line across the list (between "Get before you go" and the route), as
+    -- under the quest tracker's headers: a thin pale line, bright on the left and fading out
+    -- to the right, with a dark line under it
+    r.divider = tex(r, "ARTWORK", { 1, 1, 1, 1 })
     r.divider:SetPoint("LEFT", PAD, 0)
     r.divider:SetPoint("RIGHT", -PAD, 0)
-    r.divider:SetHeight(8)
+    r.divider:SetHeight(1)
+    fade(r.divider, { 1.00, 0.95, 0.85, 0.75 }, { 1.00, 0.95, 0.85, 0 })
+    r.dividerShade = tex(r, "ARTWORK", { 0, 0, 0, 1 })
+    r.dividerShade:SetPoint("TOPLEFT", r.divider, "BOTTOMLEFT", 0, 0)
+    r.dividerShade:SetPoint("TOPRIGHT", r.divider, "BOTTOMRIGHT", 0, 0)
+    r.dividerShade:SetHeight(1)
+    fade(r.dividerShade, { 0, 0, 0, 0.6 }, { 0, 0, 0, 0 })
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
@@ -686,11 +708,12 @@ local function drawRow(r, m)
     r.model = m
     r:SetSize(WIDTH, m.h)
     local isSection = m.section ~= nil or m.divider == true
-    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.divider }) do part:Hide() end
+    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.divider, r.dividerShade }) do part:Hide() end
     r.section:Hide()
     r:EnableMouse(not isSection)
     if m.divider then
         r.divider:Show()
+        r.dividerShade:Show()
         return
     end
     if isSection then
