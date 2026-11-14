@@ -65,8 +65,9 @@ H.suite("Generated data", function()
         local straight = ns.Geo.Dist(stormwind, door) * ns.Travel.DETOUR
         ok(travel:WalkYards(stormwind, door) > 2 * straight, "on foot it is far more than the straight line")
         local route = travel:Route(stormwind, door)
-        eq(route.mode, "fly")
-        eq({ route.legs[2].from.name, route.legs[2].to.name }, { "Stormwind", "Ironforge" })
+        -- (to Ironforge and on from there, not over the mountains: by the tram, which beats the flight)
+        eq(route.mode, "boat")
+        eq(route.legs[2].name, "Deeprun Tram (Stormwind - Ironforge)")
         -- inside one area nothing changes: Ironforge to the door is the straight line still
         H.near(travel:WalkYards(ironforge, door), ns.Geo.Dist(ironforge, door) * ns.Travel.DETOUR, 0.01)
         eq(travel:Route(ironforge, door).mode, "walk")

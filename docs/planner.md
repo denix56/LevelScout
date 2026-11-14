@@ -607,6 +607,10 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     passes: the flight map takes a click on the far end and flies through the points between.
   - Only flight points the character knows are in the travel object, so an unknown flight is
     never suggested; the "Flight paths unknown" tip is unchanged.
+  - Links (boats, zeppelins, ferries, lifts, the tram) can follow one another, with a walk or a
+    flight between them, and are used inside a continent too when the way without them takes
+    `Travel.MIN_FOR_LINK` seconds or more (`Travel.CHAIN`; off: one crossing between continents).
+    The times between the links are worked out once per set of flight points (`hops` in Travel.lua).
   - A boat leg's kind and ends come from the link's name ("Boat between Menethil Harbor and
     Theramore Isle"). A link named otherwise ("Freewind Post lift") has no end names.
   - As before, links are only used between continents (the tram and the lifts are in the data

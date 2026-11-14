@@ -3,7 +3,8 @@
 -- the walk table between hubs (the real way round mountains and water), and takes the longer
 -- of the two. Known flight paths and boats/zeppelins are used when they are faster.
 --   travel:Seconds(a, b)  the time and the mode; called very often by the planner.
---   travel:Route(a, b)    the same choice with its legs (walk, fly, boat), for telling the
+--   travel:Route(a, b)    the same choice with its legs (walk, fly, boat; boats and other links
+--                         can follow one another, see `chain`), for telling the
 --                         player where to go; called for the current step only.
 
 local _, ns = ...
@@ -17,6 +18,9 @@ local huge = math.huge
 Travel.DETOUR = 1.25          -- real paths are longer than straight lines
 Travel.FLIGHT_OVERHEAD = 20   -- talking to the flight master, take-off and landing
 Travel.MIN_WALK_FOR_FLIGHT = 240
+Travel.CHAIN = true            -- boats, ferries and lifts can follow one another, and are used inside a
+                              -- continent too (off: one crossing between continents, none inside one)
+Travel.MIN_FOR_LINK = 240     -- seconds: a shorter trip inside a continent never takes a boat or a lift
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
 Travel.HUB_WALK_MIN = 1000    -- yards in a straight line: shorter walks are not checked against the walk table
                               -- (walks to a flight master always are: see NearestNodes)
@@ -100,6 +104,7 @@ function Travel.New(world, opts)
     local self = setmetatable({}, T)
     self.speed = opts.speed or 7
     self.side = opts.side
+    self.world = world
     self.links = {}
     for _, l in ipairs((world and world.links) or {}) do
         local s = (l.side or ""):lower()
@@ -137,6 +142,22 @@ function Travel.New(world, opts)
         end
     end
     self.hasFlights = next(self.edges) ~= nil
+    -- the fastest we ever get over the ground in a straight line (yards per second): on foot,
+    -- or the fastest flight between two flight points. For ruling links out early (see `chain`).
+    self.vmax = self.speed
+    local known = {}
+    for id in pairs(self.nodes) do known[#known + 1] = id end
+    table.sort(known)
+    for from, tos in pairs(self.edges) do
+        for to, secs in pairs(tos) do
+            local d = Geo.Dist(self.nodes[from], self.nodes[to])
+            if d and secs > 0 and d / secs > self.vmax then self.vmax = d / secs end
+        end
+    end
+    -- what the times between the links depend on (see `hops`)
+    self.chainKey = table.concat({ tostring(self.speed), tostring(self.side), table.concat(known, ","),
+        tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.FLIGHT_OVERHEAD),
+        tostring(Travel.MIN_WALK_FOR_FLIGHT), tostring(Travel.HUB_WALK_MIN), tostring(Travel.HUB_SECOND_MAX) }, "|")
     self.terrain = Travel.HUB_WALK and terrain(travel) or nil
     self.hubCache = setmetatable({}, { __mode = "k" }) -- location -> its two nearest hubs
     return self
@@ -267,32 +288,130 @@ function T:Land(a, b)
     return best, mode, from, to, air
 end
 
--- Another continent: the fastest boat, zeppelin or other link. Returns the seconds, the
--- link and whether it is taken from its b end.
-local function crossing(self, a, b)
-    local best, link, back
+---------------------------------------------------------------------------------------------
+-- Links (boats, zeppelins, ferries, lifts, the tram) and chains of them.
+-- A "hop" is a link taken one way: board at p, arrive at r, `secs` for the wait and the ride.
+-- between[i][j] is the time from the arrival of hop i to the arrival of hop j (walking or
+-- flying to the links in between and taking them; 0 for i == j), via[i][j] the next hop on
+-- that way. Worked out once per world and set of flight points, speed and side.
+---------------------------------------------------------------------------------------------
+
+local chainCache = setmetatable({}, { __mode = "k" }) -- world -> { key, between, via }
+
+local function hops(self)
+    local h = self.hops
+    if h then return h end
+    local list = {}
     for _, l in ipairs(self.links) do
-        for pass = 1, 2 do
-            local from, to = l.a, l.b
-            if pass == 2 then from, to = l.b, l.a end
-            if from.c == a.c and to.c == b.c then
-                local t1, t2 = self:Land(a, from), self:Land(to, b)
-                if t1 and t2 and (not best or t1 + l.secs + t2 < best) then best, link, back = t1 + l.secs + t2, l, pass == 2 end
+        local n = #list
+        list[n + 1] = { p = l.a, r = l.b, secs = l.secs, link = l, back = false, rev = n + 2 }
+        list[n + 2] = { p = l.b, r = l.a, secs = l.secs, link = l, back = true, rev = n + 1 }
+    end
+    h = { list = list, ins = {}, outs = {}, inLow = {}, outLow = {}, tin = {}, tout = {} }
+    local cached = self.world and chainCache[self.world]
+    if cached and cached.key == self.chainKey and #cached.between == #list then
+        h.between, h.via = cached.between, cached.via
+    else
+        local n, between, via = #list, {}, {}
+        for i = 1, n do
+            local row, next_ = {}, {}
+            for k = 1, n do
+                row[k] = i == k and 0 or huge
+                -- (never straight back on the link we came with)
+                if k ~= i and k ~= list[i].rev and list[i].r.c == list[k].p.c then
+                    local t = self:Land(list[i].r, list[k].p)
+                    if t then row[k], next_[k] = t + list[k].secs, k end
+                end
+            end
+            between[i], via[i] = row, next_
+        end
+        for m = 1, n do
+            local viaM = between[m]
+            for i = 1, n do
+                local row, im = between[i], between[i][m]
+                if im < huge then
+                    for j = 1, n do
+                        local t = im + viaM[j]
+                        if t < row[j] then row[j], via[i][j] = t, via[i][m] end
+                    end
+                end
+            end
+        end
+        h.between, h.via = between, via
+        if self.world then chainCache[self.world] = { key = self.chainKey, between = between, via = via } end
+    end
+    self.hops = h
+    return h
+end
+
+-- The fastest way from a to b that takes at least one link and beats `best` seconds.
+-- Returns the seconds and the first and the last hop (indexes into hops(self).list), or `best`
+-- alone when no such way is faster. With `single`, only ways of one link.
+-- A link is looked at closely only when it could win at all: the straight lines to it and
+-- from it at the fastest speed there is (self.vmax) are a lower bound on those two ends.
+local function chain(self, a, b, best, single)
+    local h = hops(self)
+    local list, between = h.list, h.between
+    local ins, outs, inLow, outLow, tin, tout = h.ins, h.outs, h.inLow, h.outLow, h.tin, h.tout
+    local nIn, nOut, vmax = 0, 0, self.vmax
+    for i = 1, #list do
+        local hop = list[i]
+        tin[i], tout[i] = false, false
+        if hop.p.c == a.c then
+            local d = Geo.Dist(a, hop.p)
+            local low = d and d / vmax + hop.secs
+            if low and low < best then nIn = nIn + 1; ins[nIn], inLow[i] = i, low end
+        end
+        if hop.r.c == b.c then
+            local d = Geo.Dist(hop.r, b)
+            local low = d and d / vmax
+            if low and low < best then nOut = nOut + 1; outs[nOut], outLow[i] = i, low end
+        end
+    end
+    local first, last
+    for x = 1, nIn do
+        local i = ins[x]
+        local row = between[i]
+        for y = 1, nOut do
+            local j = outs[y]
+            local mid = row[j]
+            if (not single or i == j) and inLow[i] + mid + outLow[j] < best then
+                local ti = tin[i]
+                if not ti then
+                    ti = (self:Land(a, list[i].p) or huge) + list[i].secs
+                    tin[i] = ti
+                end
+                if ti + mid + outLow[j] < best then
+                    local tj = tout[j]
+                    if not tj then
+                        tj = self:Land(list[j].r, b) or huge
+                        tout[j] = tj
+                    end
+                    if ti + mid + tj < best then best, first, last = ti + mid + tj, i, j end
+                end
             end
         end
     end
-    return best, link, back
+    return best, first, last
 end
 
---- Seconds from a to b and how: "walk", "fly", "boat" (any transport) or "unknown".
-function T:Seconds(a, b)
+-- The time and the mode of the way from a to b, and for a way over links its first and last hop.
+local function way(self, a, b)
+    local direct, mode
     if a.c == b.c then
-        local seconds, mode = self:Land(a, b)
-        return seconds, mode
+        direct, mode = self:Land(a, b)
+        if not direct or not Travel.CHAIN or direct < Travel.MIN_FOR_LINK then return direct, mode end
     end
-    local best = crossing(self, a, b)
-    if best then return best, "boat" end
+    local best, first, last = chain(self, a, b, direct or huge, not Travel.CHAIN)
+    if first then return best, "boat", first, last end
+    if direct then return direct, mode end
     return Travel.NO_ROUTE, "unknown"
+end
+
+--- Seconds from a to b and how: "walk", "fly", "boat" (any link or chain of links) or "unknown".
+function T:Seconds(a, b)
+    local seconds, mode = way(self, a, b)
+    return seconds, mode
 end
 
 -- A point of a route: { name (flight point, harbour; nil for where we are and where we are going), loc }.
@@ -328,17 +447,23 @@ end
 function T:Route(a, b)
     local legs = {}
     local from, to = { loc = a }, { loc = b }
-    if a.c == b.c then
-        local seconds, mode = self:Land(a, b)
-        landLegs(self, legs, a, b, from, to)
+    local seconds, mode, first, last = way(self, a, b)
+    if not first then
+        if mode ~= "unknown" then landLegs(self, legs, a, b, from, to) end
         return { seconds = seconds, mode = mode, legs = legs }
     end
-    local best, link, back = crossing(self, a, b)
-    if not best then return { seconds = Travel.NO_ROUTE, mode = "unknown", legs = legs } end
-    local on = { name = back and link.bName or link.aName, loc = back and link.b or link.a }
-    local off = { name = back and link.aName or link.bName, loc = back and link.a or link.b }
-    landLegs(self, legs, a, on.loc, from, on)
-    legs[#legs + 1] = { kind = "boat", from = on, to = off, seconds = link.secs, name = link.name, transport = link.kind }
-    landLegs(self, legs, off.loc, b, off, to)
-    return { seconds = best, mode = "boat", legs = legs }
+    local h = hops(self)
+    local at, atPoint, k = a, from, first
+    while k do
+        local hop = h.list[k]
+        local link = hop.link
+        local on = { name = hop.back and link.bName or link.aName, loc = hop.p }
+        local off = { name = hop.back and link.aName or link.bName, loc = hop.r }
+        landLegs(self, legs, at, hop.p, atPoint, on)
+        legs[#legs + 1] = { kind = "boat", from = on, to = off, seconds = link.secs, name = link.name, transport = link.kind }
+        at, atPoint = hop.r, off
+        k = k ~= last and h.via[k][last] or nil
+    end
+    landLegs(self, legs, at, b, atPoint, to)
+    return { seconds = seconds, mode = "boat", legs = legs }
 end
