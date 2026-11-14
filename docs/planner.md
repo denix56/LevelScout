@@ -593,8 +593,15 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     Theramore Isle"). A link named otherwise ("Freewind Post lift") has no end names.
   - As before, links are only used between continents (the tram and the lifts are in the data
     but `Seconds` never takes them).
-- The way is worked out for the current step only, from the player's live position, with the
+- The way is worked out for the current step, from the player's live position, with the
   travel object of the shown plan. It is not stored in the plan.
+- **A row clicked in the window** (`Guide.Show`: a "Get before you go" row, a later step) gets
+  the same treatment: the way to it is worked out with the last plan's travel object, the
+  waypoint goes to the flight master or harbour first, and to the step once the ride has
+  begun. That row is the highlighted one while the arrow is on it (`Guide.Pointed`), not the
+  route's first step, and a "Get before you go" row shows the way on a line of its own
+  ("In Hillsbrad Foothills  ·  fly Ironforge to Southshore  ·  6 min"). The next published
+  plan puts the arrow and the highlight back on the route's first step, as before.
   - `Guide.Follow(step, title, travel)`: the Engine names the current step on every publish.
   - `Guide.Tick()`: once a second (the Engine's frame timer, the one that samples the travel
     speed) the way is worked out again. `Guide.Trip()` is the result, for the window.

@@ -1634,13 +1634,30 @@ H.suite("Engine and window (real data)", function()
         ok(not row.model.detail:find("In Westfall", 1, true))
         ns.Guide.Tick(); ns.Guide.Tick()
         eq(#shown, n + 1)
-        -- a click in the window points the arrow by hand: it stays there until the next plan
+        -- a click in the window points the arrow by hand: it stays on that step until the next
+        -- plan, and the way to it is worked out too. From Sentinel Hill a giver in Elwynn is a
+        -- flight away: the waypoint goes to the flight master first
         ns.Guide.Show({ loc = ns.Geo.Loc(1429, 30, 30) }, "Accept: Elsewhere")
+        at = shown[#shown]
+        local hill = ns.Data.World().travel.nodes[4]
+        eq({ at.map, at.title }, { hill[4], "Flight master: Sentinel Hill, fly to Stormwind" })
+        near(at.x, hill[5] / 100, 1e-9)
+        -- in the air it is the step itself, and it stays so after landing in Stormwind
+        M.set("UnitOnTaxi", function() return true end)
+        ns.Guide.Tick()
         eq(shown[#shown].title, "Accept: Elsewhere")
+        M.set("UnitOnTaxi", function() return false end)
+        stand(1453, 0.716, 0.723)
+        ns.Guide.Tick()
+        eq(shown[#shown].title, "Accept: Elsewhere")
+        -- walking on in Elwynn: still the step, and the plan's own step is not pointed at
         stand(1429, 0.42, 0.65)
         ns.Guide.Tick(); ns.Guide.Tick(); ns.Guide.Tick()
         eq(shown[#shown].title, "Accept: Elsewhere")
-        eq(ns.Guide.Trip().first.kind, "fly", "the way is still followed for the window")
+        eq(ns.Guide.Trip().first.kind, "fly", "the way to the plan's step is still followed for the window")
+        -- a step close by, pointed at by hand: no flight, the step at once
+        ns.Guide.Show({ loc = ns.Geo.Loc(1429, 45, 65) }, "Accept: Next Door")
+        eq(shown[#shown].title, "Accept: Next Door")
         ns.Guide.Follow(step, "Turn in: Test", travel)
         eq(shown[#shown].title, "Flight master: Stormwind, fly to Sentinel Hill")
         -- flight points the character does not know are not suggested

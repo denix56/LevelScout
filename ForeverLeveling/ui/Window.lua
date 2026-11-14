@@ -216,6 +216,17 @@ local function grouped(steps)
     return out
 end
 
+local tripLines -- (defined below: how many lines a way's text takes on a row)
+
+-- Is this the step the arrow was pointed at by hand (a click on its row)? That row is then
+-- the highlighted one, not the route's first step: the highlight is where the arrow goes.
+local function pointedAt(title, loc)
+    local p = Guide.Pointed()
+    local at = p and p.step and p.step.loc
+    return p ~= nil and at ~= nil and loc ~= nil and p.title == title
+        and at.map == loc.map and at.mx == loc.mx and at.my == loc.my
+end
+
 -- Quests for this zone whose giver stands in another zone or city: one row per place, so it
 -- is seen before travelling. Shown above the route while we are not in the zone yet, below it
 -- once we are.
@@ -238,10 +249,17 @@ local function pickupRows(view, out)
         local names = {}
         for _, e in ipairs(place.quests) do names[#names + 1] = e.name end
         local first = place.quests[1]
+        -- pointed at by a click: highlighted, with the way to the giver (the flight to take)
+        local pointed = pointedAt("Accept: " .. first.name, first.loc)
+        local detail, lines = table.concat(names, ", "), 1
+        local way = pointed and Format.TripText(Guide.Pointed().trip) or nil
+        if way then detail, lines = way .. "\n" .. detail, lines + tripLines(way) end
         out[#out + 1] = {
-            h = ROW_H, pill = "PICK UP", icon = ICON.accept,
+            h = (pointed and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
+            current = pointed or nil, pointedWay = pointed and (way or "") or nil,
+            pill = "PICK UP", icon = ICON.accept,
             title = string.format("%s: %d quest%s", place.name, #place.quests, #place.quests == 1 and "" or "s"),
-            detail = table.concat(names, ", "),
+            detail = detail,
             tip = function()
                 local lines = { { "Get before you go" }, { "These quests are done in this zone but start in " .. place.name .. "." } }
                 for _, e in ipairs(place.quests) do lines[#lines + 1] = { e.name, right = e.at } end
@@ -270,7 +288,7 @@ end
 -- estimate for the small font, on the generous side: a line too many is a little air, a line
 -- too few would cut the step's own detail off.
 local TRIP_CHAR_W = 5.6
-local function tripLines(text)
+tripLines = function(text)
     local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     local width = WIDTH - 2 * PAD - 24 - 58 -- the current row's detail: beside the icon and the Skip button
     return math.max(1, math.ceil(#plain * TRIP_CHAR_W / math.max(width, 60)))
@@ -369,10 +387,13 @@ local function routeRows(view)
                 detail = prefixed(detail, "In " .. zoneName(here.map) .. "  |cff5f646e·|r  ")
             end
         end
+        -- highlighted: the first step, unless the arrow was pointed elsewhere by hand (then the
+        -- row it was pointed at)
+        local highlighted = (i == 1 and Guide.Pointed() == nil) or (not step.fromBag and pointedAt(Format.StepTitle(step), step.loc))
         out[#out + 1] = {
-            h = ((i == 1) and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
+            h = ((i == 1 or highlighted) and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
             base = base, trip = trip,
-            current = i == 1, dim = (step.tail or left) and i > 1, step = step,
+            current = highlighted, dim = (step.tail or left) and i > 1, step = step,
             pill = Format.LABEL[step.action] or "DO", icon = ICON[step.action] or ICON["do"],
             title = Format.StepTitle(step):gsub("^Accept: ", ""):gsub("^Turn in: ", ""),
             detail = detail,
@@ -1127,8 +1148,14 @@ function UI.Refresh()
     local models = {}
     if ready then
         if settings.collapsed then
-            for _, m in ipairs(routeRows(view)) do
+            local all = routeRows(view)
+            for _, m in ipairs(all) do
                 if m.current then models = { m }; break end
+            end
+            if #models == 0 then -- (pointed at a row that is not listed right now: the route's own step)
+                for _, m in ipairs(all) do
+                    if m.guided then models = { m }; break end
+                end
             end
         elseif state.tab == "route" then models = routeRows(view)
         elseif state.tab == "zones" then models = zoneRows(view)
@@ -1206,6 +1233,14 @@ function UI.Tick()
     local r, m
     for _, row in ipairs(rows) do
         if row:IsShown() and row.model and row.model.guided and row.model.step then r, m = row, row.model; break end
+    end
+    -- A row pointed at by hand shows the way to it: drawn again when that changes (landed).
+    for _, row in ipairs(rows) do
+        local pm = row:IsShown() and row.model or nil
+        if pm and pm.pointedWay then
+            local p = Guide.Pointed()
+            if (p and Format.TripText(p.trip) or "") ~= pm.pointedWay then return UI.Refresh() end
+        end
     end
     if not r then return end
     -- The way to the step (ns.Guide.Trip), as it stands now. Its line coming or going changes
