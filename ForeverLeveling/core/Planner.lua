@@ -23,7 +23,7 @@ ns.Planner = Planner
 
 local Cost, Model, Geo, Learn = ns.Cost, ns.Model, ns.Geo, ns.Learn
 local max, min, floor, huge = math.max, math.min, math.floor, math.huge
-local insert, remove = table.insert, table.remove
+local insert, remove, sort = table.insert, table.remove, table.sort
 
 Planner.MIN_HORIZON = 3600     -- seconds: a zone is judged on at least this much play (60 minutes),
                                -- so a one-off trip does not decide the ranking
@@ -46,6 +46,7 @@ Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much 
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
 Planner.VALUE_CACHE = true     -- remember each stop's value and the route's level-up profile (a pure speed-up: same plans)
+Planner.NEAR_K = nil           -- try only the places next to a stop's K nearest route stops (nil or 0 = every place)
 Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible order at a time (0 = none)
 
 ---------------------------------------------------------------------------------------------
@@ -66,6 +67,8 @@ local function newRoute(ctx)
     self.nodeCache = {}   -- key -> W node ever made (reused across trials)
     self.memo = {}        -- travel seconds between nodes
     self.count = 0
+    self.allNodes = { self.start } -- every stop made so far (the start too), for the neighbour lists
+    self.nbr = {}         -- node.n -> { list = stops by distance, size = #allNodes when built }
     self.work = 0         -- deterministic CPU proxy: inner-loop steps taken so far (see Search budgets)
     self.version = 0      -- bumped whenever the route's order or any stop's reqs change (R:touch);
                           -- equal versions mean the same route, and a version is never reused for another
@@ -94,7 +97,80 @@ Planner.NewRoute = newRoute
 
 function R:node(kind, loc, key)
     self.count = self.count + 1
-    return { kind = kind, loc = loc, key = key, n = self.count }
+    local node = { kind = kind, loc = loc, key = key, n = self.count }
+    local all = self.allNodes
+    all[#all + 1] = node
+    return node
+end
+
+-- Every other stop made so far by straight-line distance from `node` (other continents last,
+-- ties by creation number); rebuilt when more stops have been made since.
+function R:neighbours(node)
+    local all = self.allNodes
+    local e = self.nbr[node.n]
+    if e and e.size == #all then return e.list end
+    local dist, list = {}, {}
+    local loc = node.loc
+    for i = 1, #all do
+        local x = all[i]
+        if x ~= node then
+            list[#list + 1] = x
+            dist[x] = Geo.Dist(loc, x.loc) or huge
+        end
+    end
+    sort(list, function(a, b)
+        local da, db = dist[a], dist[b]
+        if da ~= db then return da < db end
+        return a.n < b.n
+    end)
+    self.work = self.work + #all
+    self.nbr[node.n] = { list = list, size = #all }
+    return list
+end
+
+-- The insertion places (after which route index, increasing) worth trying within lo..hi for
+-- a stop, or a run whose first and last stops are `a` and `b`: the range's edges, the place
+-- right after the start, and both sides of each of the K nearest stops that are in the route.
+-- Returns nil when every place is to be tried (NEAR_K off, or a short route).
+local candSeen, cand = {}, {}
+function R:nearCandidates(a, b, lo, hi)
+    local K = Planner.NEAR_K
+    local route, pos = self.route, self.pos
+    if not K or K <= 0 or hi < lo or #route <= 2 * K + 2 then return nil end
+    local n = 0
+    local function add(p)
+        if p >= lo and p <= hi and not candSeen[p] then
+            candSeen[p] = true
+            n = n + 1
+            cand[n] = p
+        end
+    end
+    add(lo); add(hi); add(1)
+    local steps = 0
+    for pass = 1, (b and b ~= a) and 2 or 1 do
+        local list = self:neighbours(pass == 1 and a or b)
+        local hits = 0
+        for i = 1, #list do
+            steps = steps + 1
+            local q = pos[list[i]]
+            if q then
+                add(q - 1); add(q)
+                hits = hits + 1
+                if hits >= K then break end
+            end
+        end
+    end
+    for i = 1, n do candSeen[cand[i]] = nil end
+    -- increasing order (insertion sort: short lists)
+    for i = 2, n do
+        local v, j = cand[i], i - 1
+        while j >= 1 and cand[j] > v do cand[j + 1] = cand[j]; j = j - 1 end
+        cand[j + 1] = v
+    end
+    self.work = self.work + steps
+    local out = {}
+    for i = 1, n do out[i] = cand[i] end
+    return out
 end
 
 function R:tt(a, b)
@@ -492,7 +568,18 @@ end
 function R:best(node, lo, hi)
     local route = self.route
     local bestP, bestD, second = nil, huge, huge
-    self.work = self.work + (hi - lo + 1)
+    local cands = self:nearCandidates(node, nil, lo, hi)
+    self.work = self.work + (cands and #cands or (hi - lo + 1))
+    if cands then
+        for ci = 1, #cands do
+            local p = cands[ci]
+            local a, b = route[p], route[p + 1]
+            local d = self:tt(a, node)
+            if b then d = d + self:tt(node, b) - self:tt(a, b) end
+            if d < bestD then bestP, bestD, second = p, d, bestD elseif d < second then second = d end
+        end
+        return bestP, bestD, min(second - bestD, Planner.REGRET_CAP)
+    end
     if Planner.VALUE_CACHE then
         -- the same sums with the travel memo read in place (a function call per lookup was a fifth of all CPU)
         local memo, tt, n = self.memo, self.tt, node.n * 1
@@ -720,8 +807,10 @@ function R:improve(passes, checkpoint, maxLen, guard)
                     if h < hi then hi = h end
                 end
                 local bestP, bestD = nil, huge
-                self.work = self.work + (hi - lo + 1)
-                for p = lo, hi do
+                local cands = Planner.NEAR_IMPROVE ~= false and self:nearCandidates(first, last, lo, hi) or nil
+                self.work = self.work + (cands and #cands or (hi - lo + 1))
+                for ci = 1, cands and #cands or (hi - lo + 1) do
+                    local p = cands and cands[ci] or (lo + ci - 1)
                     local x, y = route[p], route[p + 1]
                     local d = self:tt(x, first)
                     if y then d = d + self:tt(last, y) - self:tt(x, y) end

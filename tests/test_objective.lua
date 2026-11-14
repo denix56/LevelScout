@@ -393,4 +393,84 @@ H.suite("Objective", function()
             end
         end
     end)
+
+    -- Nearby insertion places (Planner.NEAR_K)
+    test("NEAR_K off or huge: the plans are the same as with every place tried", function()
+        local ns = data()
+        for kind, maps in pairs(MAPS) do
+            local st = state(kind)
+            for _, map in ipairs(maps) do
+                local off, nilK, huge
+                with({ { "Planner", "NEAR_K", nil } }, function() off = ns.Zones.PlanZone(map, ns.Zones.Context(st)) end)
+                with({ { "Planner", "NEAR_K", 0 } }, function() nilK = ns.Zones.PlanZone(map, ns.Zones.Context(st)) end)
+                with({ { "Planner", "NEAR_K", 1000 } }, function() huge = ns.Zones.PlanZone(map, ns.Zones.Context(st)) end)
+                eq(order(nilK), order(off), kind .. " " .. map .. " K=0")
+                eq(order(huge), order(off), kind .. " " .. map .. " K=1000")
+                eq(huge.score, off.score, kind .. " " .. map .. " score")
+            end
+        end
+    end)
+
+    test("NEAR_K = 10: rules kept, same plan twice, never worse than unsearched", function()
+        local ns = data()
+        for _, kind in ipairs({ "redridge", "goldshire" }) do
+            local st = state(kind)
+            for _, map in ipairs(MAPS[kind]) do
+                local a, b, plain
+                with({ { "Planner", "NEAR_K", 10 } }, function()
+                    a = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                    b = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                end)
+                with({ { "Planner", "NEAR_K", 10 }, { "Planner", "SEARCH_ITERATIONS", 0 }, { "Planner", "EXACT_WINDOW", 0 } }, function()
+                    plain = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                end)
+                eq(order(a), order(b), kind .. " " .. map .. " is deterministic")
+                local fine, why = wellFormed(a)
+                ok(fine, kind .. " " .. map .. ": " .. tostring(why))
+                ok(a.score >= plain.score, string.format("%s %d: %.0f against %.0f unsearched", kind, map, a.score, plain.score))
+            end
+        end
+    end)
+
+    test("best with NEAR_K: a place from the candidate set, never cheaper than the exact best", function()
+        local ns = data()
+        local P = ns.Planner
+        local sc = captured(state("redridge"), 1433)
+        local r = sc.r
+        local old = P.NEAR_K
+        local same, checked = 0, 0
+        for _ = 1, 200 do
+            local i = 2 + rnd(#r.route - 1) - 1
+            local node = r.route[i]
+            if node and i >= 2 then
+                r:unplace(node)
+                local lo, hi = r:bounds(node, true)
+                if lo <= hi then
+                    P.NEAR_K = nil
+                    local xp, xd = r:best(node, lo, hi)
+                    P.NEAR_K = 3
+                    local cands = r:nearCandidates(node, nil, lo, hi)
+                    local kp, kd = r:best(node, lo, hi)
+                    P.NEAR_K = old
+                    if cands then
+                        local inSet = false
+                        for _, c in ipairs(cands) do
+                            if c == kp then inSet = true end
+                            ok(c >= lo and c <= hi, "candidate in range")
+                        end
+                        ok(inSet, "the chosen place is a candidate")
+                        ok(kd >= xd - 1e-9, "never cheaper than the exact best")
+                        local exactIn = false
+                        for _, c in ipairs(cands) do if c == xp then exactIn = true end end
+                        if exactIn then eq(kd, xd, "exact best in the set") ; same = same + 1 end
+                        checked = checked + 1
+                    end
+                end
+                r:place(node, i - 1)
+            end
+        end
+        P.NEAR_K = old
+        ok(checked > 100, "checked " .. checked)
+        ok(same > 0)
+    end)
 end)
