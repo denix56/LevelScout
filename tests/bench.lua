@@ -103,6 +103,21 @@ local BUDGETS = os.getenv("BUDGET") and numbers("BUDGET", "") or {}
 local REPEAT = math.max(1, tonumber(os.getenv("REPEAT")) or 1)
 local ITIN = os.getenv("ITIN") and os.getenv("ITIN") ~= "" and os.getenv("ITIN") ~= "0"
 
+-- XP earned in the first `limit` seconds of a plan: its steps in order (the zone switch included in
+-- their times), the step under way when time runs out counting its share; nothing after the route's end.
+local function xpWithin(plan, limit)
+    if not plan then return 0 end
+    local prevT, prevXP = 0, 0
+    for _, step in ipairs(plan.steps) do
+        if step.t >= limit then
+            local span = step.t - prevT
+            return prevXP + (span > 0 and (limit - prevT) / span or 0) * (step.cumXP - prevXP)
+        end
+        prevT, prevXP = step.t, step.cumXP
+    end
+    return prevXP
+end
+
 -- salt: Search.SEED_SALT; budget: { [map] = work units } for one search per zone (rounds uncapped)
 local function run(char, overrides, salt, budget)
     M.reset(); M.install()
@@ -143,8 +158,18 @@ local function run(char, overrides, salt, budget)
     local t0 = os.clock()
     last = t0
     local ctx = ns.Zones.Context(state)
+    local bootMs, bootstrap = 0, ns.Zones.Bootstrap
+    ns.Zones.Bootstrap = function(...) -- (the surplus goal's first pass: timed apart)
+        local b0 = os.clock()
+        local a, b = bootstrap(...)
+        bootMs = bootMs + (os.clock() - b0) * 1000
+        return a, b
+    end
     local ranked = ns.Zones.Rank(ctx)
-    local out = { ms = (os.clock() - t0) * 1000, longest = longest * 1000, zones = {}, order = {}, work = 0, searchWork = {} }
+    ns.Zones.Bootstrap = bootstrap
+    local out = { ms = (os.clock() - t0) * 1000, longest = longest * 1000, zones = {}, order = {}, work = 0, searchWork = {},
+        bootWork = ctx.bootstrapWork or 0, bootMs = bootMs }
+    out.work = out.bootWork
     if budget then ns.Zones.PlanZone = origPlan end -- (the itinerary below plans with its own settings)
     for _, z in ipairs(ranked) do
         out.zones[z.map] = { score = z.plan.score, full = z.plan.fullRate, quests = z.plan.quests, steps = #z.plan.steps }
@@ -152,6 +177,10 @@ local function run(char, overrides, salt, budget)
         out.work = out.work + (z.plan.work or 0)
         if z.plan.search then out.searchWork[z.map] = z.plan.search.work end
     end
+    -- the neutral measure: XP earned following the best-ranked zone's route (stopping mid-step pro rata)
+    local top = ranked[1] and ranked[1].plan
+    out.top = ranked[1] and ranked[1].map
+    out.xp60, out.xp120 = xpWithin(top, 3600), xpWithin(top, 7200)
     if ITIN then
         local t1 = os.clock()
         local it = ns.Zones.Itinerary(state, ctx, ranked)
@@ -340,5 +369,66 @@ if #BUDGETS > 0 then
             line = line .. string.format(" %+8.1f%% (%+5.1f%%)", mean(perSalt), worst)
         end
         print(line)
+    end
+end
+
+-- The neutral measures: XP earned following the best-ranked zone's route in the first 60 and 120 minutes
+-- (what a goal's own score cannot judge), the itinerary's XP, and how often the best-ranked zone
+-- differs from base's. Per config: mean over salts, summed over characters; then against base per
+-- character (mean over salts), the worst of them; "top differs" counts character x salt pairs.
+print("")
+print("XP earned (best-ranked zone's route, first 60 / 120 minutes; itinerary: next 2 hours), sum over characters, mean over salts")
+print(string.format("%-13s %10s %8s %10s %8s %10s %8s %7s %12s %9s %9s", "settings", "XP 60 min", "vs base", "XP 120 min", "vs base",
+    "itin XP", "vs base", "worst", "top differs", "boot ms", "boot k"))
+local function perChar(ci, field)
+    local out = {}
+    for i in ipairs(CHARACTERS) do
+        local runs = results[ci][i]
+        if runs then
+            local v = {}
+            for si = 1, #SALTS do v[si] = runs[si][field] or 0 end
+            out[i] = mean(v)
+        end
+    end
+    return out
+end
+local function sumOf(t) local s_ = 0 for _, v in pairs(t) do s_ = s_ + v end return s_ end
+for ci, config in ipairs(CONFIGS) do
+    local line = string.format("%-13s", config[1])
+    local worst = 1e9
+    for _, field in ipairs({ "xp60", "xp120", "itinXP" }) do
+        local mine, base = perChar(ci, field), perChar(BASE, field)
+        local m, b = sumOf(mine), sumOf(base)
+        line = line .. string.format(" %10.0f %+7.1f%%", m, pct(m, b))
+        if field ~= "itinXP" or ITIN then
+            for i, v in pairs(mine) do
+                if base[i] and base[i] > 0 then worst = math.min(worst, pct(v, base[i])) end
+            end
+        end
+    end
+    local differs, pairsN, bootMs, bootWork, chars = 0, 0, 0, 0, 0
+    for i in ipairs(CHARACTERS) do
+        local runs = results[ci][i]
+        if runs then
+            chars = chars + 1
+            for si = 1, #SALTS do
+                pairsN = pairsN + 1
+                if runs[si].top ~= results[BASE][i][si].top then differs = differs + 1 end
+                bootMs, bootWork = bootMs + runs[si].bootMs / #SALTS, bootWork + runs[si].bootWork / #SALTS
+            end
+        end
+    end
+    line = line .. string.format(" %+6.1f%% %8d/%-3d %9.0f %9.0f", worst, differs, pairsN, chars > 0 and bootMs / chars or 0, chars > 0 and bootWork / chars / 1000 or 0)
+    print(line)
+end
+if os.getenv("VERBOSE") then
+    print("per character, XP 60 / 120 / itinerary (mean over salts)")
+    for i, char in ipairs(CHARACTERS) do
+        for ci, config in ipairs(CONFIGS) do
+            if results[ci][i] then
+                print(string.format("  %-22s %-13s %8.0f %8.0f %8.0f", char[1] .. " " .. char[8]:sub(1, 16), config[1],
+                    perChar(ci, "xp60")[i], perChar(ci, "xp120")[i], perChar(ci, "itinXP")[i]))
+            end
+        end
     end
 end

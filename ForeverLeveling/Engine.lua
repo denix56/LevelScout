@@ -31,6 +31,7 @@ local db, chardb
 local completed            -- { [questId] = true }, kept between plans
 local pending, pendingFull -- a replan is scheduled; it must re-rank all zones
 local lastRank, lastRun = -1e9, -1e9
+local lastAltRate -- surplus goal: the last ranking's best score (XP per second), the next plans' R
 local lastSignature
 local bagSignature, bagNoticed = nil, {} -- quests the bags can start, as last seen; items already pointed out
 local started = false
@@ -419,12 +420,16 @@ local function run()
     Async.Run("plan", function(checkpoint)
         state.checkpoint = checkpoint
         if view.progress then state.progress = note end
+        if ns.Planner.GOAL == "surplus" then state.altRate = lastAltRate end
         local ctx = Zones.Context(state)
         local ranked = view.ranked
         -- The bar: ranking the zones is most of a full re-plan, then the check of the shown
         -- route, then the itinerary. A quick re-plan is the shown zone's plan and that check.
         phase(0, full and Engine.SHARE_RANK or 0.7, full and "Ranking zones" or "Planning the route")
-        if full then ranked = Zones.Rank(ctx, chardb.zone) end
+        if full then
+            ranked = Zones.Rank(ctx, chardb.zone)
+            state.altRate = ctx.altRate -- (worked out by the ranking when there was none) for the itinerary
+        end
         -- Which zone is shown: the chosen one while it has steps, else where we stand, else the best.
         local function planOf(map)
             for _, z in ipairs(ranked) do if z.map == map then return z.plan end end
@@ -456,7 +461,17 @@ local function run()
             setStatus("error", "Planning failed: " .. tostring(result))
             return publish()
         end
-        if result.full then lastRank = Game.Now() end
+        if result.full then
+            lastRank = Game.Now()
+            if ns.Planner.GOAL == "surplus" then -- the next plans' alternative: the best score of this ranking
+                local best
+                for _, z in ipairs(result.ranked) do
+                    local s = Zones.AltScore(z.plan)
+                    if not best or s > best then best = s end
+                end
+                if best and best > 0 then lastAltRate = best / 3600 end
+            end
+        end
         chardb.zone = result.zone
         view.ranked, view.plan, view.zone = result.ranked, result.plan, result.zone
         view.zoneName = Zones.Name(result.zone) or Game.MapName(result.zone) or ("Map " .. tostring(result.zone))

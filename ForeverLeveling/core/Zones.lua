@@ -27,6 +27,8 @@ Zones.REFRESH_EVERY = 4     -- a zone's search starts from its last plan this ma
 ---           xp, xpMax (the game's figures for the current level; optional), maxLevel (optional),
 ---           faction ("Alliance"|"Horde"), raceId, class, map, x, y (0-1),
 ---           log = { quest log entries from ns.Game.GetQuestLog }, completed = { [id] = true },
+---           altRate (XP per second the player can get elsewhere; the surplus goal's R. Optional: the
+---           engine passes the last ranking's best score, else Zones.Rank works it out),
 ---           capacity, knownNodes = { [flightNodeId] = true }, ignored = { [id] = true },
 ---           groupSize (members including you; 1 or nil = solo),
 ---           routeElite (false: elite quests are listed, not routed),
@@ -68,6 +70,7 @@ function Zones.Context(state)
         avail = { faction = state.faction, raceId = state.raceId, class = state.class,
             completed = state.completed or {}, inLog = inLog },
         ignored = state.ignored or {}, tagOf = state.tagOf, checkpoint = state.checkpoint,
+        altRate = state.altRate, -- surplus goal: XP per second available elsewhere (see Zones.Rank)
         carried = state.carried, -- set by an itinerary: quests brought along from the zone before
         memory = state.memory, now = state.now, knownNodes = state.knownNodes, speed = state.speed,
         -- Optional: progress(stage, done, total, what) is told what the planner is doing
@@ -303,6 +306,11 @@ function Zones.Rank(ctx, always)
     if home and home == ctx.startMap and ctx.start and Zones.Info(home, ctx.side) then
         hub = entryPoint(home, ctx.side)
     end
+    -- The surplus goal needs R, the rate to be had elsewhere: when nobody gave it, it is the best
+    -- zone's score (today's, one-hour floor) from a first pass without the search.
+    if Planner.GOAL == "surplus" and not ctx.altRate then
+        ctx.altRate, ctx.bootstrapWork = Zones.Bootstrap(ctx, list, home, hub)
+    end
     for i, z in ipairs(list) do
         if ctx.progress then ctx.progress("zone", i, #list, z.map) end
         local from = z.map ~= home and hub or nil
@@ -318,12 +326,44 @@ function Zones.Rank(ctx, always)
         end
         if #z.plan.steps > 0 or z.forced then ranked[#ranked + 1] = z end
     end
-    table.sort(ranked, function(a, b)
-        if a.plan.score ~= b.plan.score then return a.plan.score > b.plan.score end
-        return a.map < b.map
-    end)
+    if Planner.GOAL == "surplus" then
+        table.sort(ranked, function(a, b)
+            if a.plan.value ~= b.plan.value then return a.plan.value > b.plan.value end
+            -- (zones that are all worse than staying put tie on value: the better of them first)
+            if a.plan.bestValue ~= b.plan.bestValue then return a.plan.bestValue > b.plan.bestValue end
+            if a.plan.score ~= b.plan.score then return a.plan.score > b.plan.score end
+            return a.map < b.map
+        end)
+    else
+        table.sort(ranked, function(a, b)
+            if a.plan.score ~= b.plan.score then return a.plan.score > b.plan.score end
+            return a.map < b.map
+        end)
+    end
     return ranked
 end
+
+--- The alternative rate for the surplus goal (XP per second, before Planner.ALT_SHARE): every
+--- zone in `list` planned once without the search under today's goal (the greedy route, tidied),
+--- the best score (one-hour floor) of them. The memory is neither read nor written. The caller
+--- (Zones.Rank) puts the result in ctx.altRate. Second result: the work units it took. Calls the checkpoint (never inside a pcall).
+function Zones.Bootstrap(ctx, list, home, hub)
+    local goal, rounds = ctx.goal, ctx.searchRounds
+    ctx.goal, ctx.searchRounds = "rate", 0
+    local best, work = 0, 0
+    for _, z in ipairs(list) do
+        local from = z.map ~= home and hub or nil
+        local plan = Zones.PlanZone(z.map, ctx, nil, from, { readOnly = true, warm = false })
+        if plan.score > best then best = plan.score end
+        work = work + (plan.work or 0)
+    end
+    ctx.goal, ctx.searchRounds = goal, rounds
+    return best / 3600, work
+end
+
+--- The rate a plan gets under today's goal (XP per hour, one-hour floor): the surplus goal's
+--- plans keep it as `todayScore`, because their `score` is the rate up to the leaving point.
+function Zones.AltScore(plan) return plan.todayScore or plan.score end
 
 --- Should the shown order change? Only when the fresh plan is clearly better than continuing
 --- the shown one, or the shown one has nothing left.
@@ -693,6 +733,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             after, carried = project(st, cx, plan, leave, carried)
             after.checkpoint = state.checkpoint
             after.memory = nil -- a projected state never reads or writes the memory
+            after.altRate = after.altRate or ctx.altRate
             local cx2 = Zones.Context(after)
             cx2.searchRounds = Zones.ITINERARY_ROUNDS
             -- start from the order this zone was ranked with: today's state, not the projected one,

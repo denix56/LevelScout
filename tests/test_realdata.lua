@@ -676,6 +676,8 @@ H.suite("Planning yields (real data)", function()
             { ["Objective.MODE"] = "dinkelbach", ["Objective.POLISH"] = true },
             { ["Search.ACCEPT"] = "rrt", ["Search.RESTART_AFTER"] = 10, ["Search.STALL_ROUNDS"] = 30, ["Search.EXTRA_OPS"] = "all" },
             { ["Zones.REUSE"] = true },
+            { ["Planner.GOAL"] = "surplus" },
+            { ["Planner.GOAL"] = "surplus", ["Planner.NEAR_K"] = 6, ["Search.ACCEPT"] = "rrt", ["Zones.REUSE"] = true },
         }) do
             local names = {}
             for k, v in pairs(settings) do names[#names + 1] = k .. "=" .. tostring(v) end
