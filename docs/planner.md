@@ -95,6 +95,18 @@ Warm start: a zone's search starts from the route the previous search of it ende
 
 Sequence bench (8 characters, re-plans 45 or 120 s of play apart): reuse cut the ranking work by 28% to 42%, but reused zones were 1.1% to 2.7% off a fresh plan on average (up to 31%), and the best-ranked zone differed from a fresh ranking in 14% to 21% of steps. That misses the keep rule (under 1%, 95% agreement), so reuse is off; part of the difference is the search's own noise, which was not measured separately. Zones planned warm in a ranking scored 0.4% to 0.6% above cold ones. A warm quick re-plan of the shown zone scored 0.6% to 1.6% below a cold one (worst case -12%), so the shown zone is re-planned cold. A quest-starting item in the bags is part of the reuse key.
 
+### How a change is judged
+
+One measure decides: the XP actually earned over the next two hours (the itinerary's XP, `Zones.HORIZON`), compared PAIRED against base. `tests/bench.lua` runs every config on the same 8 characters and the same salts (`SALTS`, `Search.SEED_SALT`); for each (character, salt) pair it takes the % difference to base on that character and salt, and reports their mean, its standard error (sd / sqrt(n), n = characters x salts), the worst character (mean over salts of its difference) and how many characters are worse than -0.5%. A second line gives the same for the best-ranked zone's route in its first 120 minutes. The zone-score columns (mean / worst / best-ranked zone %) are secondary: the zone score and the itinerary's XP disagreed, so the zone score does not decide.
+
+Verdict versus base:
+
+- "better": the paired mean is above 2 SE and no character is below -1%.
+- "worse": the paired mean is below -2 SE, or a character is below -2%.
+- "no clear difference": otherwise.
+
+A change is kept when its verdict is "better" on `SALTS="0 1 2 3 4"`, the planner's guarantees hold (the searched plan is never below the unsearched one), and planning yields cleanly (the yields test). CPU time is indicative only (a shared machine); work units are exact.
+
 ### Defaults chosen (all streams merged)
 
 `ONLYSET=1 SALTS="0 1 2" ITIN=1 tests/bench.lua`, mean of three seeds, against the old planner:

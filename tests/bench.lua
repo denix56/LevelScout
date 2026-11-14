@@ -1,6 +1,18 @@
 -- tests/bench.lua: how good are the planner's routes, and what do they cost to compute?
--- Plans a fixed set of imagined characters on the real data with several planner settings and
--- compares what each route is worth (XP per hour, leaving at the best moment).
+-- Plans a fixed set of imagined characters on the real data with several planner settings.
+-- THE MEASURE: XP actually earned over the next two hours (Zones.Itinerary: Zones.HORIZON = 2 hours
+-- across up to 3 zones), judged PAIRED against base: for every (character, salt) pair the % difference
+-- to base on the same character and salt. Printed per config: the total XP (sum over characters, mean
+-- over salts), % vs base, the mean of the paired differences, its standard error (sd / sqrt(n), n =
+-- characters x salts), the worst character (mean over salts of its % difference), how many characters
+-- are worse than -0.5%, work and CPU. A second line gives the same for the best-ranked zone's route
+-- in its first 120 minutes. The zone-score columns (mean / worst / top zone % vs the unsearched plan)
+-- are secondary and come after.
+-- VERDICT per config versus base (on the itinerary line; with ITIN=0 on the 120-minute line):
+--   "better"              the paired mean is above 2 SE and no character is below -1%
+--   "worse"               the paired mean is below -2 SE, or a character is below -2%
+--   "no clear difference" otherwise
+-- (docs/planner.md, "How a change is judged": a change is kept on a "better" with SALTS="0 1 2 3 4".)
 -- Usage (from the repo root):
 --   .tools/bin/lua5.1 tests/bench.lua            compare the settings below
 --   REF=4000 .tools/bin/lua5.1 tests/bench.lua   also run a long search as the reference
@@ -17,7 +29,7 @@
 --   SALTS="0 1 2 3 4"       run every config once per Search.SEED_SALT; shows the mean over salts
 --        and the standard error of the mean-zone figure
 --   REPEAT=3      CPU ms = the minimum over repeats (scores are deterministic, time is noisy)
---   ITIN=1        also run Zones.Itinerary per character: its XP and ms
+--   ITIN=0        skip the itinerary (on by default; the headline then uses the 120-minute XP)
 -- Columns: "work k" = thousand work units (plan.work, summed over zones, deterministic);
 -- "ms/kwork" = CPU ms per thousand work units, starred when it differs from base by over 20%.
 local root = (arg and arg[0] and arg[0]:match("^(.*)/tests/[^/]+$")) or "."
@@ -101,7 +113,7 @@ local only = os.getenv("ONLY") and tonumber(os.getenv("ONLY"))
 local SALTS = numbers("SALTS", "0")
 local BUDGETS = os.getenv("BUDGET") and numbers("BUDGET", "") or {}
 local REPEAT = math.max(1, tonumber(os.getenv("REPEAT")) or 1)
-local ITIN = os.getenv("ITIN") and os.getenv("ITIN") ~= "" and os.getenv("ITIN") ~= "0"
+local ITIN = os.getenv("ITIN") ~= "0" and os.getenv("ITIN") ~= ""
 
 -- XP earned in the first `limit` seconds of a plan: its steps in order (the zone switch included in
 -- their times), the step under way when time runs out counting its share; nothing after the route's end.
@@ -317,6 +329,66 @@ for i, char in ipairs(CHARACTERS) do
         end
     end
 end
+
+-- The headline: XP earned over the next two hours, judged PAIRED against base. For every
+-- (character, salt) pair the % difference to base on the same character and salt; their mean, its
+-- standard error (sd / sqrt(n)), the worst character (mean over salts of its % difference) and how
+-- many characters are worse than -0.5%. Measure: the itinerary's 2-hour XP (ITIN=0: the top zone's
+-- 120-minute XP instead); second line: the top zone's route in its first 120 minutes.
+local function paired(ci, field)
+    local all, perCharMean, worseThanHalf = {}, {}, 0
+    local sumMine, sumBase = 0, 0
+    for i in ipairs(CHARACTERS) do
+        local runs = results[ci][i]
+        if runs then
+            local ds, mine, base = {}, {}, {}
+            for si = 1, #SALTS do
+                local a, b = runs[si][field] or 0, results[BASE][i][si][field] or 0
+                mine[si], base[si] = a, b
+                if b > 0 then ds[#ds + 1] = pct(a, b); all[#all + 1] = ds[#ds] end
+            end
+            sumMine, sumBase = sumMine + mean(mine), sumBase + mean(base)
+            if #ds > 0 then
+                perCharMean[#perCharMean + 1] = mean(ds)
+                if mean(ds) < -0.5 then worseThanHalf = worseThanHalf + 1 end
+            end
+        end
+    end
+    local worst = 1e9
+    for _, v in ipairs(perCharMean) do worst = math.min(worst, v) end
+    return { xp = sumMine, vs = pct(sumMine, sumBase), mean = mean(all), se = sem(all) or 0, worst = worst < 1e9 and worst or 0,
+        worse = worseThanHalf, n = #all }
+end
+local function verdict(p)
+    if p.mean < -2 * p.se or p.worst < -2 then return "worse" end
+    if p.mean > 2 * p.se and p.worst >= -1 then return "better" end
+    return "no clear difference"
+end
+local MEASURE = ITIN and "itinerary" or "top zone 120 min"
+print("")
+print("HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts")
+print(string.format("%-13s %-17s %9s %8s %8s %7s %7s %6s  %8s %8s  %s", "settings", "measure", "XP", "vs base", "paired", "+-SE", "worst", "n<-.5", "work k", "CPU ms", "verdict"))
+local seen = {}
+for ci, config in ipairs(CONFIGS) do
+    if totals[ci] then
+        local t = totals[ci]
+        local p1, p2 = paired(ci, "itinXP"), paired(ci, "xp120")
+        local judged = ITIN and p1 or p2
+        local cost = string.format("%8.0f %8.0f", t.work / t.chars / 1000, t.ms / t.chars)
+        local v = ci == BASE and "(base)" or verdict(judged)
+        if ITIN then
+            print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d %s  %s", config[1], "itinerary 2 h", p1.xp, p1.vs, p1.mean, p1.se, p1.worst, p1.worse, t.chars, cost, v))
+            print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d", "", "top zone 120 min", p2.xp, p2.vs, p2.mean, p2.se, p2.worst, p2.worse, t.chars))
+        else
+            print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d %s  %s", config[1], "top zone 120 min", p2.xp, p2.vs, p2.mean, p2.se, p2.worst, p2.worse, t.chars, cost, v))
+        end
+    end
+end
+local nChars = totals[BASE] and totals[BASE].chars or #CHARACTERS
+print(string.format("(%d characters x %d salts = %d pairs per config; CPU is the minimum over REPEAT=%d runs on a possibly shared machine: indicative only; measure for the verdict: %s)",
+    nChars, #SALTS, nChars * #SALTS, REPEAT, MEASURE))
+print("")
+print("SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)")
 print("")
 print(string.format("%-13s %12s %12s %12s %12s %10s %9s %9s%s", "settings", "mean zone", "worst zone", "top zone", "CPU ms/char", "stall ms", "work k/ch", "ms/kwork",
     (#SALTS > 1 and "   (mean zone: standard error)" or "") .. (REFERENCE and "   gap closed" or "")))
@@ -341,7 +413,6 @@ for ci, config in ipairs(CONFIGS) do
             if ci ~= 1 and r ~= b then line = line .. string.format("   %+.0f%%", (mz - b) / (r - b) * 100) end
         end
         print(line)
-        if ITIN then print(string.format("              itinerary: %.0f XP/char, %.0f ms/char", t.itinXP / t.chars, t.itinMs / t.chars)) end
     end
 end
 
@@ -372,55 +443,6 @@ if #BUDGETS > 0 then
     end
 end
 
--- The neutral measures: XP earned following the best-ranked zone's route in the first 60 and 120 minutes
--- (what a goal's own score cannot judge), the itinerary's XP, and how often the best-ranked zone
--- differs from base's. Per config: mean over salts, summed over characters; then against base per
--- character (mean over salts), the worst of them; "top differs" counts character x salt pairs.
-print("")
-print("XP earned (best-ranked zone's route, first 60 / 120 minutes; itinerary: next 2 hours), sum over characters, mean over salts")
-print(string.format("%-13s %10s %8s %10s %8s %10s %8s %7s %12s %9s %9s", "settings", "XP 60 min", "vs base", "XP 120 min", "vs base",
-    "itin XP", "vs base", "worst", "top differs", "boot ms", "boot k"))
-local function perChar(ci, field)
-    local out = {}
-    for i in ipairs(CHARACTERS) do
-        local runs = results[ci][i]
-        if runs then
-            local v = {}
-            for si = 1, #SALTS do v[si] = runs[si][field] or 0 end
-            out[i] = mean(v)
-        end
-    end
-    return out
-end
-local function sumOf(t) local s_ = 0 for _, v in pairs(t) do s_ = s_ + v end return s_ end
-for ci, config in ipairs(CONFIGS) do
-    local line = string.format("%-13s", config[1])
-    local worst = 1e9
-    for _, field in ipairs({ "xp60", "xp120", "itinXP" }) do
-        local mine, base = perChar(ci, field), perChar(BASE, field)
-        local m, b = sumOf(mine), sumOf(base)
-        line = line .. string.format(" %10.0f %+7.1f%%", m, pct(m, b))
-        if field ~= "itinXP" or ITIN then
-            for i, v in pairs(mine) do
-                if base[i] and base[i] > 0 then worst = math.min(worst, pct(v, base[i])) end
-            end
-        end
-    end
-    local differs, pairsN, bootMs, bootWork, chars = 0, 0, 0, 0, 0
-    for i in ipairs(CHARACTERS) do
-        local runs = results[ci][i]
-        if runs then
-            chars = chars + 1
-            for si = 1, #SALTS do
-                pairsN = pairsN + 1
-                if runs[si].top ~= results[BASE][i][si].top then differs = differs + 1 end
-                bootMs, bootWork = bootMs + runs[si].bootMs / #SALTS, bootWork + runs[si].bootWork / #SALTS
-            end
-        end
-    end
-    line = line .. string.format(" %+6.1f%% %8d/%-3d %9.0f %9.0f", worst, differs, pairsN, chars > 0 and bootMs / chars or 0, chars > 0 and bootWork / chars / 1000 or 0)
-    print(line)
-end
 if os.getenv("VERBOSE") then
     print("per character, XP 60 / 120 / itinerary (mean over salts)")
     for i, char in ipairs(CHARACTERS) do
