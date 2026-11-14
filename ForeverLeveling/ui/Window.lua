@@ -371,7 +371,10 @@ local function routeRows(view)
         local detail, lines = Format.StepDetail(step)
         local base, trip = detail, nil
         local here = step.loc
-        local outside = (view.zone or 0) > 0 and here and here.map and here.map ~= view.zone and zoneName(here.map) or nil
+        -- (the zone the step is in, not the map its spots were recorded on: a camp can come
+        -- from spots on the continent map)
+        local hereZone = here and (ns.Zones.ZoneAt(here) or here.map)
+        local outside = (view.zone or 0) > 0 and hereZone and hereZone ~= view.zone and zoneName(hereZone) or nil
         -- the step the waypoint follows: the first one, unless that is a quest started from an
         -- item in the bags (nothing to walk to), then the one after it
         if not guided and not step.fromBag then guided = i end
@@ -390,10 +393,11 @@ local function routeRows(view)
             -- later steps: a step outside the planned zone always names it, highlighted; inside
             -- it, the zone is named where it is not the zone of the step before (coming back)
             local before = groups[i - 1] and groups[i - 1].loc
+            local beforeZone = before and (ns.Zones.ZoneAt(before) or before.map)
             if outside then
                 detail = prefixed(detail, outsideTag(outside))
-            elseif before and here and before.map and here.map and before.map ~= here.map then
-                detail = prefixed(detail, "In " .. zoneName(here.map) .. "  |cff5f646e·|r  ")
+            elseif beforeZone and hereZone and beforeZone ~= hereZone then
+                detail = prefixed(detail, "In " .. zoneName(hereZone) .. "  |cff5f646e·|r  ")
             end
         end
         -- highlighted: the first step, unless the arrow was pointed elsewhere by hand (then the

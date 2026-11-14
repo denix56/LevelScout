@@ -76,7 +76,13 @@ local function evaluate(step, travel)
     local here = Geo.Loc(map, x * 100, y * 100)
     local route = travel and travel:Route(here, step.loc) or nil
     local out = { seconds = route and route.seconds, legs = route and route.legs or {}, rides = {},
-        zone = step.loc.map ~= map and mapName(step.loc.map) or nil }
+        zone = nil }
+    -- the step's zone when it is not the one we are in (zones, not the maps the points were
+    -- recorded on: a camp's spots can be on the continent map)
+    local zoneOf = ns.Zones and ns.Zones.ZoneAt
+    local stepZone = zoneOf and zoneOf(step.loc) or step.loc.map
+    local hereZone = zoneOf and zoneOf(here) or map
+    if stepZone ~= hereZone then out.zone = mapName(stepZone) end
     local parts = { out.zone or "" }
     for _, leg in ipairs(out.legs) do
         for _, point in ipairs({ leg.from, leg.to }) do

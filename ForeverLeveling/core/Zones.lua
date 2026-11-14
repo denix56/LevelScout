@@ -316,6 +316,34 @@ function Zones.PlanOne(map, ctx, seed, warm, weights)
     return plan
 end
 
+local zoneAtCache = setmetatable({}, { __mode = "k" })
+
+--- The zone a location is in, as a uiMap id: its own map when that is a zone or city of the
+--- data, else the smallest zone of its continent whose map contains it. Spots recorded on a
+--- continent map (Eastern Kingdoms) belong to the zone under them. nil when none is known.
+function Zones.ZoneAt(loc)
+    if not loc then return nil end
+    local hit = zoneAtCache[loc]
+    if hit ~= nil then return hit or nil end
+    local world = ns.Data.World() or {}
+    local zones, maps = world.zones or {}, world.maps or {}
+    local best, bestArea
+    if loc.map and zones[loc.map] then
+        best = loc.map
+    elseif loc.c and loc.x and loc.y then
+        for id, m in pairs(maps) do
+            if zones[id] and m.c == loc.c and m.w and m.h and m.w > 0 and m.h > 0 then
+                local mx, my = (m.l - loc.y) / m.w, (m.t - loc.x) / m.h
+                if mx >= 0 and mx <= 1 and my >= 0 and my <= 1 and (not best or m.w * m.h < bestArea) then
+                    best, bestArea = id, m.w * m.h
+                end
+            end
+        end
+    end
+    zoneAtCache[loc] = best or false
+    return best
+end
+
 Zones.FLIGHT_DETOUR = 180 -- seconds: a flight point this little out of the way is worth unlocking
 Zones.FLIGHT_SOON = 30    -- seconds: the first place in the route within this of the smallest detour is taken
 

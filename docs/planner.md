@@ -550,6 +550,9 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
   gets its accept step in the route; one that is not is left out as slow (Quests tab).
   - A step outside the zone being planned names its zone in a pale mint green ("In Alterac
     Mountains  ·  ..."), on every such row; on the current row the way there starts with it.
+    The zone is the one the step's spot lies in (`Zones.ZoneAt`), not the map the spot was
+    recorded on: Forever-observed objective spots can be on the continent map, which made
+    camps in Stranglethorn read "In Eastern Kingdoms".
   - There was a "Get before you go" list: these quests named above the route, not weighed.
     Standing at the giver then moved the quest into the route, where it could be weighed out
     and vanish from both (Ansirem's Key). Removed: a quest is either in the route or left out.

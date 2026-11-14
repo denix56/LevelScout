@@ -328,7 +328,8 @@ H.suite("Engine and window (real data)", function()
         for _, z in ipairs(view.ranked) do
             if z.map > 0 then
                 for _, st in ipairs(z.plan.steps) do
-                    if st.loc and st.loc.map ~= z.map then zone, outside = z.map, st.loc.map; break end
+                    local at = st.loc and (ns.Zones.ZoneAt(st.loc) or st.loc.map)
+                    if at and at ~= z.map then zone, outside = z.map, at; break end
                 end
             end
             if zone then break end
@@ -342,13 +343,16 @@ H.suite("Engine and window (real data)", function()
         for _, m in ipairs(ns.UI.state.models) do
             ok(m.section ~= "Get before you go" and m.pill ~= "PICK UP", "no pick-up rows")
             if m.step and m.step.loc then
-                local tagged = (m.detail or ""):find("In Map " .. m.step.loc.map, 1, true) ~= nil
-                if m.step.loc.map ~= zone and not m.guided then
+                -- (by zone: a camp's spots can be on the continent map, and that is no other zone)
+                local at = ns.Zones.ZoneAt(m.step.loc) or m.step.loc.map
+                local tagged = (m.detail or ""):find("In Map " .. at, 1, true) ~= nil
+                if at ~= zone and not m.guided then
                     ok(tagged, "a later step outside the zone names it: " .. tostring(m.title))
                     ok(m.detail:find("|cff", 1, true) and m.detail:find("|cff", 1, true) < m.detail:find("In Map", 1, true),
                         "in its own colour")
                     warn = warn + 1
-                elseif m.step.loc.map == zone then
+                elseif at == zone then
+                    ok(not (m.detail or ""):find("|cff99f2cc", 1, true), "a step in the zone is not highlighted")
                     plain = plain + 1
                 end
             end
