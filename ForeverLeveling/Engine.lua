@@ -455,6 +455,23 @@ local function run()
         if ns.Planner.GOAL == "surplus" then state.altRate = lastAltRate end
         local ctx = Zones.Context(state)
         local ranked = view.ranked
+        -- The first plan of a session (login, /reload): the route saved with the character is
+        -- shown at once, as it was, and the zones are ranked behind it. The ranking then keeps
+        -- it unless a new route is clearly better, like any shown route (see `keep` below).
+        local saved = chardb.route
+        if not view.plan and saved and saved.zone == chardb.zone then
+            local early = Zones.PlanZone(saved.zone, ctx, saved.order)
+            if #early.steps > 0 then
+                view.plan, view.zone = early, saved.zone
+                view.zoneName = Zones.Name(saved.zone) or Game.MapName(saved.zone) or ("Map " .. tostring(saved.zone))
+                view.level, view.here = state.level, state.map
+                view.logCount, view.capacity, view.groupSize = #state.log, state.capacity, state.groupSize
+                view.updated = Game.Now()
+                travel = ctx.travel
+                setStatus("ready", nil)
+                publish()
+            end
+        end
         -- The bar: ranking the zones is most of a full re-plan, then the check of the shown
         -- route, then the itinerary. A quick re-plan is the shown zone's plan and that check.
         phase(0, full and Engine.SHARE_RANK or 0.7, full and "Ranking zones" or "Planning the route")
