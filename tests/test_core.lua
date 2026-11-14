@@ -777,6 +777,10 @@ H.suite("Dungeons", function()
         local z = has()
         ok(z and z.dungeon and #z.plan.steps > 0)
         eq(has({ level = 4 }), nil, "below the dungeon's minimum level")
+        eq(has({ level = 6 }), nil, "may enter at 6, but its suggested range starts at 7: not offered")
+        local picked = false
+        for _, z in ipairs(ns.Zones.Rank(ns.Zones.Context(state({ level = 6 })), -900)) do picked = picked or z.map == -900 end
+        ok(picked, "chosen by hand: still planned")
         eq(has({ completed = { [5] = true, [15] = true } }), nil, "nothing left to do there")
         local log = { { id = 5, isComplete = true, objectives = {} } }
         local done = ns.Zones.PlanZone(-900, ns.Zones.Context(state({ log = log, completed = { [15] = true } })))
@@ -799,6 +803,20 @@ H.suite("Zones", function()
         local low = ns.Zones.Context(state({ level = 3, map = 2 }))
         local forced = ns.Zones.Shortlist(low)
         eq(forced[1] and forced[1].map, nil, "nothing to do at level 3: no zone listed")
+    end)
+
+    test("shortlist: a zone whose suggested range starts above the character is not offered", function()
+        local ns = load()
+        local function listed2(extra, always)
+            for _, z in ipairs(ns.Zones.Shortlist(ns.Zones.Context(state(extra)), always)) do
+                if z.map == 2 then return true end
+            end
+            return false
+        end
+        eq(listed2({ level = 6 }), true, "zone 2 is 6-12: offered at 6")
+        eq(listed2({ level = 5 }), false, "one level below its range: not offered")
+        eq(listed2({ level = 5 }, 2), true, "chosen by hand: still planned")
+        eq(listed2({ level = 5, map = 2 }), true, "standing in it: still planned")
     end)
 
     test("ranking counts the trip: the zone we stand in wins over an equal one far away", function()
