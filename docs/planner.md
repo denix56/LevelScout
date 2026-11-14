@@ -466,8 +466,8 @@ Zones tab). This reverses the original design, which left dungeons out.
   turn-in (in the zone where it is, or carried along in an itinerary).
 - A dungeon plan also takes such a finished quest when it is not on the dungeon's own list (a
   follow-up started inside, like Return of the Ring): when its turn-in is on the map of the
-  dungeon's door or on the map you stand on, or the quest belongs to the door's zone. It is
-  turned in before the run.
+  dungeon's door or on the map you stand on, or the quest belongs to the door's zone. Where
+  in the route it is turned in is the planner's choice, like any turn-in.
 
 ## How a quest is modelled (`core/Model.lua`)
 
@@ -558,6 +558,24 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
 shows a direction; the window also says which zone the step is in and, when the planned way
 uses a flight path, a boat or a zeppelin, where to board and where to get off.
 
+- **How long a walk is** (`Travel:WalkYards`): the straight line times `DETOUR` (1.25), and for
+  a walk of 1,000 yards or more in a straight line (`HUB_WALK_MIN`) also what ForeverDB's walk
+  table says, when that is more. The table (`world.travel.hubs` and `world.travel.walk`) has
+  the yards on foot along the terrain between pairs of nearby hubs: flight masters, quest hubs
+  and transport ends, 291 hubs and 1,225 pairs; far hubs are joined by the shortest chain of
+  pairs. A walk from a to b is at least the table's walk between the hub nearest a and the hub
+  nearest b, less 1.25 times the two straight lines to those hubs. Where an end has a second
+  hub within 1,000 yards (`HUB_SECOND_MAX`), the pair that says least is believed, so a hub
+  behind a ridge does not make a walk look long.
+  - Why: the straight line made a walk over mountains look short. Stormwind to the door of
+    Gnomeregan came out as 652 seconds on foot against 693 by flying to Ironforge, so no
+    flight was suggested; the real walk goes round through the Burning Steppes. With the
+    table it is 1,765 seconds on foot, and the flight is taken.
+  - It only ever makes a walk longer, and changes nothing inside one area (Ironforge to that
+    door is the straight line as before). The danger tiers in the table are not used.
+  - `Travel.HUB_WALK = false` gives the straight line everywhere, as before.
+  - Not done: the tram and the lifts are still not taken (see below), so Stormwind to
+    Ironforge is always the flight.
 - `Travel:Route(a, b)` gives the legs behind `Travel:Seconds(a, b)`: the same choice (both use
   `Land` and the same search over the links) and the same total.
   `{ seconds, mode, legs = { { kind = "walk"|"fly"|"boat", from, to, seconds, name, transport } } }`;

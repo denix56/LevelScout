@@ -52,6 +52,26 @@ H.suite("Generated data", function()
         if os.getenv("RELEASE") then ok(not hasW, "this is a local build with Wowhead data; re-run the import without --wowhead") end
     end)
 
+    test("walk table: Stormwind to Gnomeregan is a flight to Ironforge, not a walk over the mountains", function()
+        local _, D = init()
+        local ns = data()
+        ns.Geo.Init(D.world)
+        ok(type(D.world.travel.hubs) == "string" and type(D.world.travel.walk) == "string", "the import carries the walk table")
+        local known = {}
+        for _, id in ipairs({ 2, 4, 5, 6, 7, 8, 12, 14, 16, 19 }) do known[id] = true end
+        local travel = ns.Travel.New(D.world, { speed = 7, side = "a", knownNodes = known })
+        local stormwind, ironforge = ns.Geo.Loc(1453, 60, 70), ns.Geo.Loc(1455, 35, 60)
+        local door = ns.Geo.Loc(1426, 17.7, 39.2)
+        local straight = ns.Geo.Dist(stormwind, door) * ns.Travel.DETOUR
+        ok(travel:WalkYards(stormwind, door) > 2 * straight, "on foot it is far more than the straight line")
+        local route = travel:Route(stormwind, door)
+        eq(route.mode, "fly")
+        eq({ route.legs[2].from.name, route.legs[2].to.name }, { "Stormwind", "Ironforge" })
+        -- inside one area nothing changes: Ironforge to the door is the straight line still
+        H.near(travel:WalkYards(ironforge, door), ns.Geo.Dist(ironforge, door) * ns.Travel.DETOUR, 0.01)
+        eq(travel:Route(ironforge, door).mode, "walk")
+    end)
+
     test("dungeons: entrance on a known map, levels, and quests that exist", function()
         local Data, D = init()
         local n = 0

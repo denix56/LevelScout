@@ -128,11 +128,9 @@ H.suite("Plan memory (real data)", function()
                 for _, a in ipairs(r1) do if a.map == z.map then ok(a.plan == z.plan, "the same plan table") end end
             end
         end
-        -- the ranking itself is the same
-        local a, b = {}, {}
-        for _, z in ipairs(r1) do a[#a + 1] = z.map end
-        for _, z in ipairs(r2) do b[#b + 1] = z.map end
-        eq(b, a)
+        -- the reused zones keep their order (the zone we stand in was planned again, from its
+        -- last plan: it may score a little better and move up)
+        eq(others(r2), others(r1))
     end)
 
     test("a reused zone is not reused without a memory or with reuse off", function()
@@ -570,8 +568,11 @@ H.suite("Plan memory (real data)", function()
 
     -- ----- the itinerary -----
     test("an itinerary whose later zones start warm is valid and earns as much as a cold one", function()
-        local saved = ns.Planner.SEARCH_ITERATIONS
+        local saved, horizon = ns.Planner.SEARCH_ITERATIONS, ns.Zones.HORIZON
         ns.Planner.SEARCH_ITERATIONS = 40
+        -- four hours: in two, staying in one zone is best here (walks between zones follow the
+        -- walk table), and there would be no later zone to start warm
+        ns.Zones.HORIZON = 4 * 3600
         local state = baseState()
         local ctx = ns.Zones.Context(state)
         local ranked = ns.Zones.Rank(ctx)
@@ -579,7 +580,7 @@ H.suite("Plan memory (real data)", function()
         local cold = ns.Zones.Itinerary(state, ctx, ranked)
         ns.Zones.ITINERARY_WARM = true
         local warm = ns.Zones.Itinerary(state, ctx, ranked)
-        ns.Planner.SEARCH_ITERATIONS = saved
+        ns.Planner.SEARCH_ITERATIONS, ns.Zones.HORIZON = saved, horizon
         ok(cold and warm and #warm.segments >= 2)
         ok(warm.xp >= cold.xp * 0.99, string.format("%d XP warm against %d cold", warm.xp, cold.xp))
         local clock, xp, seen = 0, 0, {}

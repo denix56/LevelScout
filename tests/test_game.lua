@@ -462,7 +462,9 @@ H.suite("Engine and window (real data)", function()
         M.fire("GROUP_ROSTER_UPDATE")
         ok(M.settle())
         eq(ns.Engine.view.groupSize, 1)
-        eq(killXP(), solo, "back to solo numbers")
+        -- (a re-plan need not be the first plan step for step, so the totals are close, not equal;
+        -- shared between three they would be well under half)
+        H.near(killXP(), solo, solo * 0.10, "back to solo numbers")
         ok(not ForeverLevelingFrame.logText.text:find("Group", 1, true))
     end)
 

@@ -1,6 +1,7 @@
 -- core/Travel.lua: seconds to get from one location to another. Pure Lua: no game API.
--- Walking is straight-line distance times a detour factor. Known flight paths and
--- boats/zeppelins are used when they are faster.
+-- Walking is straight-line distance times a detour factor; a long walk is also checked against
+-- the walk table between hubs (the real way round mountains and water), and takes the longer
+-- of the two. Known flight paths and boats/zeppelins are used when they are faster.
 --   travel:Seconds(a, b)  the time and the mode; called very often by the planner.
 --   travel:Route(a, b)    the same choice with its legs (walk, fly, boat), for telling the
 --                         player where to go; called for the current step only.
@@ -17,6 +18,76 @@ Travel.DETOUR = 1.25          -- real paths are longer than straight lines
 Travel.FLIGHT_OVERHEAD = 20   -- talking to the flight master, take-off and landing
 Travel.MIN_WALK_FOR_FLIGHT = 240
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
+Travel.HUB_WALK_MIN = 1000    -- yards in a straight line: shorter walks are not checked against the walk table
+Travel.HUB_SECOND_MAX = 1000  -- yards: a point's second-nearest hub counts only when it is this close
+Travel.HUB_WALK = true        -- use the walk table at all (off: every walk is the straight line times DETOUR)
+
+---------------------------------------------------------------------------------------------
+-- The walk table: world.travel.hubs (flight masters, quest hubs, transport ends) and
+-- world.travel.walk (yards on foot between pairs of nearby hubs, along the terrain).
+-- Read once per data table; walks between far hubs are the shortest chain of pairs.
+---------------------------------------------------------------------------------------------
+
+local A64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+local D64 = {}
+for i = 1, 64 do D64[A64:byte(i)] = i - 1 end
+
+local terrainCache = setmetatable({}, { __mode = "k" }) -- travel data table -> terrain, or false
+
+-- { hubs = { { c, x, y }, ... }, edges = { [hub] = { [hub] = yards } }, from = { [hub] = { [hub] = yards } } }
+-- or nil when the data has no walk table.
+local function terrain(travel)
+    if type(travel) ~= "table" then return nil end
+    local hit = terrainCache[travel]
+    if hit ~= nil then return hit or nil end
+    local t = { hubs = {}, edges = {}, from = {} }
+    for part in (type(travel.hubs) == "string" and travel.hubs or ""):gmatch("[^;]+") do
+        local c, x, y = part:match("^.-~(%-?%d+)~(%-?%d+)~(%-?%d+)~%a$")
+        -- (a part that does not parse still takes its number: the walk table counts every part)
+        t.hubs[#t.hubs + 1] = c and { c = tonumber(c), x = tonumber(x), y = tonumber(y) } or false
+    end
+    local s, pairsRead = type(travel.walk) == "string" and travel.walk or "", 0
+    for p = 1, #s - 7, 8 do
+        local a1, a2, b1, b2 = D64[s:byte(p)], D64[s:byte(p + 1)], D64[s:byte(p + 2)], D64[s:byte(p + 3)]
+        local y1, y2 = D64[s:byte(p + 4)], D64[s:byte(p + 5)]
+        if a1 and a2 and b1 and b2 and y1 and y2 then
+            local a, b, yards = a1 * 64 + a2 + 1, b1 * 64 + b2 + 1, (y1 * 64 + y2) * 2
+            if t.hubs[a] and t.hubs[b] and a ~= b then
+                t.edges[a] = t.edges[a] or {}
+                t.edges[b] = t.edges[b] or {}
+                t.edges[a][b], t.edges[b][a] = yards, yards
+                pairsRead = pairsRead + 1
+            end
+        end
+    end
+    if pairsRead == 0 then t = false end
+    terrainCache[travel] = t
+    return t or nil
+end
+
+-- Yards on foot between two hubs along the walk table, or nil when no chain of pairs joins them.
+local function hubWalk(t, i, j)
+    if i == j then return 0 end
+    local dist = t.from[i]
+    if not dist then
+        dist = { [i] = 0 }
+        local done = {}
+        while true do
+            local cur, best = nil, huge
+            for id, d in pairs(dist) do
+                if not done[id] and d < best then cur, best = id, d end
+            end
+            if not cur then break end
+            done[cur] = true
+            for to, yards in pairs(t.edges[cur] or {}) do
+                local nd = best + yards
+                if not dist[to] or nd < dist[to] then dist[to] = nd end
+            end
+        end
+        t.from[i] = dist
+    end
+    return dist[j]
+end
 
 local T = {}
 T.__index = T
@@ -65,12 +136,64 @@ function Travel.New(world, opts)
         end
     end
     self.hasFlights = next(self.edges) ~= nil
+    self.terrain = Travel.HUB_WALK and terrain(travel) or nil
+    self.hubCache = setmetatable({}, { __mode = "k" }) -- location -> its two nearest hubs
     return self
 end
 
-function T:Walk(a, b)
+-- The two hubs of the walk table closest to a location, as { hub, yards, hub, yards } (straight
+-- lines). The second only when it is close too (HUB_SECOND_MAX): a far one says nothing about
+-- this place. None when the continent has no hubs.
+function T:NearHubs(loc)
+    local hit = self.hubCache[loc]
+    if hit then return hit end
+    local t = self.terrain
+    local a, da, b, db
+    for i, hub in ipairs(t.hubs) do
+        if hub and hub.c == loc.c and t.edges[i] then
+            local dx, dy = hub.x - loc.x, hub.y - loc.y
+            local d = dx * dx + dy * dy
+            if not da or d < da then a, da, b, db = i, d, a, da
+            elseif not db or d < db then b, db = i, d end
+        end
+    end
+    local out = {}
+    if a then out[1], out[2] = a, math.sqrt(da) end
+    if b and math.sqrt(db) <= Travel.HUB_SECOND_MAX then out[3], out[4] = b, math.sqrt(db) end
+    self.hubCache[loc] = out
+    return out
+end
+
+--- Yards on foot from a to b, or nil (another continent). The straight line times DETOUR; for
+--- a long walk also what the walk table says, when that is more. The table gives the walk
+--- between the hubs near both ends; our ends are at most their distance to those hubs closer
+--- to each other than that. Where an end has two hubs close by, the pair that says least is
+--- believed, so a hub behind a ridge does not make a walk look long.
+function T:WalkYards(a, b)
     local d = Geo.Dist(a, b)
-    return d and d * Travel.DETOUR / self.speed or nil
+    if not d then return nil end
+    local yards = d * Travel.DETOUR
+    local t = self.terrain
+    if t and d >= Travel.HUB_WALK_MIN then
+        local ha, hb = self:NearHubs(a), self:NearHubs(b)
+        local low
+        for i = 1, #ha, 2 do
+            for j = 1, #hb, 2 do
+                local between = hubWalk(t, ha[i], hb[j])
+                if between then
+                    local bound = between - (ha[i + 1] + hb[j + 1]) * Travel.DETOUR
+                    if not low or bound < low then low = bound end
+                end
+            end
+        end
+        if low and low > yards then yards = low end
+    end
+    return yards
+end
+
+function T:Walk(a, b)
+    local yards = self:WalkYards(a, b)
+    return yards and yards / self.speed or nil
 end
 
 -- Shortest flight times from one node to every known node (few dozen nodes: plain Dijkstra).

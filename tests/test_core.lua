@@ -179,6 +179,45 @@ H.suite("Core numbers", function()
         eq({ alliance:Seconds(ns.Geo.WorldLoc(0, 0, 0), ns.Geo.WorldLoc(1, 0, 0)) }, { ns.Travel.NO_ROUTE, "unknown" })
     end)
 
+    test("travel: a long walk takes the walk table's way round when that is longer than the straight line", function()
+        -- two hubs 1,800 yards apart in a straight line, 6,000 yards apart on foot
+        local A64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+        local function d2(n) return A64:sub(math.floor(n / 64) + 1, math.floor(n / 64) + 1) .. A64:sub(n % 64 + 1, n % 64 + 1) end
+        local function pair(a, b, yards) return d2(a) .. d2(b) .. d2(yards / 2) .. "00" end
+        local ns = load(function(data)
+            data.world.travel.hubs = "f1~0~-500~-100~a;f2~0~-500~-1900~a;q9:1~1~0~0~a"
+            data.world.travel.walk = pair(0, 1, 6000)
+        end)
+        ns.Geo.Init(ns.data.world)
+        local a, b = ns.Geo.Loc(1, 10, 50), ns.Geo.Loc(2, 90, 50)
+        local walker = ns.Travel.New(ns.data.world, { speed = 7 })
+        near(walker:WalkYards(a, b), 6000, 0.01, "both ends are at the hubs")
+        near(walker:Seconds(a, b), 6000 / 7, 0.01)
+        near(walker:WalkYards(b, a), 6000, 0.01, "either way")
+        -- 200 yards short of each hub: the walk can be that much shorter at each end
+        local c, d = ns.Geo.Loc(1, 30, 50), ns.Geo.Loc(2, 70, 50)
+        near(walker:WalkYards(c, d), 6000 - 400 * 1.25, 0.01)
+        -- a short walk is not looked up, and a walk the table makes no longer stays the straight line
+        near(walker:WalkYards(a, ns.Geo.Loc(1, 60, 50)), 500 * 1.25, 0.01)
+        near(walker:WalkYards(a, ns.Geo.Loc(1, 10, 100)), 500 * 1.25, 0.01)
+        near(walker:WalkYards(ns.Geo.Loc(1, 100, 100), ns.Geo.Loc(1, 100, 0)), 1000 * 1.25, 0.01, "far from both hubs: nothing to add")
+        eq(walker:WalkYards(a, ns.Geo.Loc(3, 10, 50)), nil, "another continent")
+        -- the route's legs still add up, and the flight is worth more now
+        local flyer = ns.Travel.New(ns.data.world, { speed = 7, knownNodes = { [1] = true, [2] = true } })
+        local route = flyer:Route(c, d)
+        eq(route.mode, "fly")
+        local sum = 0
+        for _, leg in ipairs(route.legs) do sum = sum + leg.seconds end
+        near(sum, route.seconds, 0.01)
+        -- switched off: the straight line again
+        ns.Travel.HUB_WALK = false
+        near(ns.Travel.New(ns.data.world, { speed = 7 }):WalkYards(a, b), 1800 * 1.25, 0.01)
+        ns.Travel.HUB_WALK = true
+        -- data without a walk table, or with a broken one: the straight line
+        local bare = ns.Travel.New({ maps = ns.data.world.maps, travel = { hubs = "x;y", walk = "!!!!!!!!" } }, { speed = 7 })
+        near(bare:WalkYards(a, b), 1800 * 1.25, 0.01)
+    end)
+
     test("travel: the route behind the seconds, leg by leg, with the same choice and the same total", function()
         local ns = load()
         ns.Geo.Init(ns.data.world)
@@ -717,7 +756,7 @@ H.suite("Dungeons", function()
         ok(plan.xp >= 5000 + 1500 + 300 + run.xp)
     end)
 
-    test("a finished dungeon quest that is not on the dungeon's list is turned in before the run", function()
+    test("a finished dungeon quest that is not on the dungeon's list is turned in with the dungeon's plan", function()
         local ns = load(function(data)
             data.quests[40] = quest({ name = "Follow-up From Inside", xp = 900, flags = "d", starts = "n100", ends = "n101" })
         end)
@@ -725,9 +764,7 @@ H.suite("Dungeons", function()
             return ns.Zones.PlanZone(-900, ns.Zones.Context(state({ log = { { id = 40, isComplete = done, objectives = {} } } })))
         end
         eq(indexOf(plan(false), "T:40"), nil, "not finished: not this dungeon's quest, left out")
-        local p = plan(true)
-        ok(indexOf(p, "T:40"), "finished: turned in")
-        ok(indexOf(p, "T:40") < indexOf(p, "W:D900"), "before the run")
+        ok(indexOf(plan(true), "T:40"), "finished: turned in")
     end)
 
     test("dungeons are shortlisted by level and ranked with the zones", function()
