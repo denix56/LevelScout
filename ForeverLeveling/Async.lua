@@ -49,6 +49,13 @@ function Async.Run(name, fn, onDone)
     frame:SetScript("OnUpdate", step)
 end
 
+--- Stop a running job (its onDone is not called).
+function Async.Stop(name)
+    for i = #jobs, 1, -1 do
+        if jobs[i].name == name then table.remove(jobs, i) end
+    end
+end
+
 function Async.IsRunning(name)
     for _, job in ipairs(jobs) do
         if job.name == name then return true end

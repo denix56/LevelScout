@@ -1499,9 +1499,10 @@ function Planner.Plan(zoneMap, ctx, opts)
         r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
         frame("start")
         -- A dungeon plan is one run with its lead-up: there is little to search.
-        if Planner.SEARCH_ITERATIONS > 0 and not ctx.dungeon then
+        local rounds = ctx.searchRounds or Planner.SEARCH_ITERATIONS
+        if rounds > 0 and not ctx.dungeon then
             unsearched = r:snapshot() -- the route as it would be without the search (see the end)
-            search(Planner.SEARCH_ITERATIONS)
+            search(rounds)
             searched = true
         end
     end

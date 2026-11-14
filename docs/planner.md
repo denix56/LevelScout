@@ -85,7 +85,7 @@ Limits: XP from exploring and from kills on the way is not counted, so level-ups
 
 ## Itinerary: the next two hours across zones (stage 3)
 
-`Zones.Itinerary` (in `core/Zones.lua`) answers "which zones, in which order, and when to move on" for the next two hours (`Zones.HORIZON`). It is worked out with the ranking (at most every 45 s) and kept in between.
+`Zones.Itinerary` (in `core/Zones.lua`) answers "which zones, in which order, and when to move on" for the next two hours (`Zones.HORIZON`). It is worked out after each ranking (at most every 45 s), in a job of its own once the zones and the route are on screen, and kept in between. Later zones are re-planned with the full search: a shorter one (40 to 80 rounds instead of 120) cut the time to a quarter or a third, but gave two of six characters a worse itinerary (5% and 11% less XP).
 
 - **What is tried**: every order of up to three of the five best-ranked zones and dungeons. A zone's route may be left at its best moment, at the first turn-in after each quarter of an hour, or at its end. A stay is at least 10 minutes. The trip to the next zone (2 minutes to switch plus travel from the stop where you leave) is on the clock.
 - **What wins**: the itinerary that earns the most XP inside the two hours. A camp being worked when time runs out counts for the share done.
@@ -519,10 +519,16 @@ window's bottom edge without text. It lies over the layout and moves nothing.
   set from `state.progress` in `Zones.Context`); the core files know nothing of the window, and
   plans are the same with and without it.
 - `Engine.lua` turns the reports into `view.progress = { fraction, text }`. On a full re-plan
-  the bar is shared out as: ranking the zones 70% (equal parts per zone; inside a zone a tenth
-  for building, most for the search, the rest for tidying), the check of the shown route 8%,
-  the itinerary 22%. A quick re-plan: the shown zone's plan 70%, the check 30%. The shares are
-  guesses at the cost, not measured; the fraction never goes backwards.
+  the bar is shared out as: ranking the zones 75% (equal parts per zone; inside a zone a tenth
+  for building, most for the search, the rest for tidying), the check of the shown route 5%,
+  the itinerary 20% (`Engine.SHARE_RANK`, `SHARE_CHECK`). Measured on six characters, the
+  itinerary took 1% to 40% of the ranking's time and the check under 10%, so the bar can jump
+  or pause near the end. A quick re-plan: the shown zone's plan 70%, the check 30%. The
+  fraction never goes backwards.
+- The zones and the route are shown as soon as the ranking and the check are done; the bar stays
+  while the itinerary (and the search view's recording) is worked out in a job of its own, and
+  the move-on banner uses the itinerary from before until the new one is in. A new plan job
+  stops that job, and it is worked out again afterwards from the newest plan.
 - `view.progress` is updated on every report, but the window is told at most every 0.15 s
   (`Engine.PROGRESS_EVERY`, by `Game.Now()`), through `Engine.OnProgress`. That call
   (`UI.Progress`) only sets the bar's width and the footer text: no redraw of the rows.

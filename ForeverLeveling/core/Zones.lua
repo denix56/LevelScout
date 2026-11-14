@@ -366,6 +366,10 @@ Zones.ITINERARY_ZONES = 5      -- best-ranked zones that may appear in it
 Zones.ITINERARY_STOPS = 3      -- zones in a row at most
 Zones.LEAVE_EVERY = 900        -- a zone may be left at the first turn-in after each quarter of an hour
 Zones.MIN_STAY = 600           -- a zone is not visited for less than this
+-- Search rounds when a later zone is planned again (nil: as many as a full plan). Measured on
+-- six characters: 40, 60 or 80 rounds cut the time to a quarter or a third but gave two of them
+-- a worse itinerary (5% and 11% less XP), so the full search is kept.
+Zones.ITINERARY_ROUNDS = nil
 Zones.KEEP_ITINERARY = 1.05    -- a different order of zones replaces the shown one only when 5% better
 
 -- Step indices after which a plan may be left: its best moment, the first turn-in after each
@@ -647,6 +651,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             after, carried = project(st, cx, plan, leave, carried)
             after.checkpoint = state.checkpoint
             local cx2 = Zones.Context(after)
+            cx2.searchRounds = Zones.ITINERARY_ROUNDS
             local again = Zones.PlanZone(order[depth], cx2)
             if #again.steps == 0 then
                 for i = #order, depth, -1 do order[i] = nil end

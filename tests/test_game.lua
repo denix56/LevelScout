@@ -902,6 +902,50 @@ H.suite("Engine and window (real data)", function()
         ok(not banner:IsShown())
     end)
 
+    test("the zones and the route are shown before the next two hours are worked out", function()
+        local ns = start()
+        local view = ns.Engine.view
+        local before = view.ranked
+        M.set("debugprofilestop", function() M.clock = M.clock + 1; return M.clock end)
+        ns.Engine.Replan(true)
+        local early
+        for _ = 1, 200000 do
+            if #M.timers > 0 then
+                local fns = M.timers
+                M.timers = {}
+                for _, fn in ipairs(fns) do fn() end
+            end
+            local f = M.asyncFrame()
+            if not f and #M.timers == 0 then break end
+            if f then f.scripts.OnUpdate(f, 0.02) end
+            if not early and view.ranked ~= before and ns.Async.IsRunning("itinerary") then
+                early = { busy = view.busy, status = view.status, fraction = view.progress and view.progress.fraction,
+                    text = view.progress and view.progress.text }
+            end
+        end
+        ok(early, "a new ranking was shown while the itinerary was still being worked out")
+        eq(early.status, "ready")
+        ok(early.busy, "still busy: the bar stays")
+        ok(early.fraction and early.fraction >= ns.Engine.SHARE_RANK, "the bar is past the ranking")
+        ok(not view.busy and view.itinerary, "then the itinerary arrives and planning ends")
+        -- a new plan job stops the itinerary, which is worked out again after it from the new result
+        ns.Engine.Replan(true)
+        for _ = 1, 200000 do
+            if #M.timers > 0 then
+                local fns = M.timers
+                M.timers = {}
+                for _, fn in ipairs(fns) do fn() end
+            end
+            local f = M.asyncFrame()
+            if f then f.scripts.OnUpdate(f, 0.02) end
+            if ns.Async.IsRunning("itinerary") then break end
+        end
+        ok(ns.Async.IsRunning("itinerary"), "the itinerary job runs")
+        ns.Engine.Replan()
+        ok(M.settle())
+        ok(not ns.Async.IsRunning("itinerary") and not view.busy and view.itinerary, "worked out again, for the newest plan")
+    end)
+
     test("planning shows its progress: a bar and what the planner is doing", function()
         local ns = start()
         local view, frame = ns.Engine.view, ForeverLevelingFrame

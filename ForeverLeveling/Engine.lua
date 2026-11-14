@@ -13,6 +13,9 @@ Engine.MIN_GAP = 2           -- seconds between plans: a kill quest updates the 
 Engine.RERANK_EVERY = 45     -- seconds between background re-rankings of the other zones
 Engine.PROGRESS = true       -- say what the planner is doing while it runs (view.progress)
 Engine.PROGRESS_EVERY = 0.15 -- seconds between two progress notices to the window, at least
+-- A full re-plan's bar: ranking the zones up to SHARE_RANK, checking the shown route up to
+-- SHARE_CHECK, then the next two hours (its own job) to the end. Shares of measured time.
+Engine.SHARE_RANK, Engine.SHARE_CHECK = 0.75, 0.8
 Engine.MOVE_EVERY = 1        -- seconds between two looks at where the player is (travel speed, see ns.Tracker.OnMove)
 
 --- What the UI shows. status: "starting" | "planning" | "ready" | "paused" | "error".
@@ -126,6 +129,8 @@ function Engine.OnChange(fn) listeners[#listeners + 1] = fn end
 
 local progressListeners = {}
 local scope, zoneSpan           -- the phase's share of the bar, and the current zone's share of that
+local itineraryOwed             -- the plan shown has no itinerary worked out for it yet (see startItinerary)
+local startItinerary
 local lastNotice = -1e9
 
 --- fn(view) is called while a plan is being made, a few times per second at most.
@@ -249,6 +254,57 @@ local function gather()
     }
 end
 
+local function moveOn(plan, ranked, itinerary)
+    local view = Engine.view
+    view.moveOn = Zones.MoveOn(plan, ranked, view.moveOn, itinerary)
+    if view.moveOn.map then
+        view.moveOn.name = Zones.Name(view.moveOn.map) or Game.MapName(view.moveOn.map) or ("Map " .. view.moveOn.map)
+    end
+end
+
+-- The next hours across zones (and the search view's recording), after the zones and the
+-- route are on screen. Worked out after each ranking and kept in between. A new plan job
+-- stops it; it is then worked out again after that job, from its result.
+startItinerary = function(result)
+    local view = Engine.view
+    itineraryOwed = true
+    view.busy = true
+    view.progress = Engine.PROGRESS and (view.progress or { fraction = Engine.SHARE_CHECK, text = "Planning the next two hours" }) or nil
+    local state, zone, plan, ranked = result.state, result.zone, result.plan, view.ranked
+    Async.Run("itinerary", function(checkpoint)
+        state.checkpoint = checkpoint
+        state.progress = view.progress and note or nil
+        local ctx = Zones.Context(state)
+        phase(Engine.SHARE_CHECK, 1, "Planning the next two hours", true)
+        local itinerary = Zones.Itinerary(state, ctx, ranked, { shown = zone, plan = plan, was = view.itinerary })
+        for _, seg in ipairs(itinerary and itinerary.segments or {}) do
+            seg.name = seg.name or Game.MapName(seg.map) or ("Map " .. tostring(seg.map))
+        end
+        -- Debug view: plan the shown zone once more from scratch, recording the search.
+        local trace
+        phase(1, 1, nil, true)
+        if Engine.trace then
+            ctx.trace = zone
+            local traced = Zones.PlanZone(zone, ctx)
+            ctx.trace = nil
+            if traced.trace then trace = { zone = zone, frames = traced.trace } end
+        end
+        return { itinerary = itinerary, trace = trace }
+    end, function(ok, out)
+        itineraryOwed = false
+        view.busy = Async.IsRunning("plan")
+        if not view.busy then view.progress, scope, zoneSpan = nil, nil, nil end
+        if ok then
+            view.itinerary = out.itinerary
+            view.trace = Engine.trace and out.trace or nil
+            moveOn(view.plan, view.ranked, out.itinerary)
+        else
+            ns.Print("|cffff5555Planning the next two hours failed: %s|r", tostring(out))
+        end
+        publish()
+    end)
+end
+
 local function run()
     pending = false
     local full = pendingFull
@@ -278,6 +334,7 @@ local function run()
     scope, zoneSpan = nil, nil
     publish()
 
+    Async.Stop("itinerary") -- worked out again after this job, from its result
     Async.Run("plan", function(checkpoint)
         state.checkpoint = checkpoint
         if view.progress then state.progress = note end
@@ -285,7 +342,7 @@ local function run()
         local ranked = view.ranked
         -- The bar: ranking the zones is most of a full re-plan, then the check of the shown
         -- route, then the itinerary. A quick re-plan is the shown zone's plan and that check.
-        phase(0, 0.7, full and "Ranking zones" or "Planning the route")
+        phase(0, full and Engine.SHARE_RANK or 0.7, full and "Ranking zones" or "Planning the route")
         if full then ranked = Zones.Rank(ctx, chardb.zone) end
         -- Which zone is shown: the chosen one while it has steps, else where we stand, else the best.
         local function planOf(map)
@@ -303,34 +360,17 @@ local function run()
         local fresh = (full and planOf(zone)) or Zones.PlanZone(zone, ctx)
         local plan = fresh
         local shown = view.plan
-        phase(0.7, full and 0.78 or 1, "Checking the shown route", true)
+        phase(full and Engine.SHARE_RANK or 0.7, full and Engine.SHARE_CHECK or 1, "Checking the shown route", true)
         if shown and shown.zone == zone and #shown.steps > 0 then
             local kept = Zones.PlanZone(zone, ctx, shown.order)
             if not Zones.PreferFresh(kept, fresh) then plan = kept end
         end
-        -- The next hours across zones: worked out with the ranking, kept in between.
-        local itinerary = view.itinerary
-        if full then
-            phase(0.78, 1, "Planning the next two hours", true)
-            itinerary = Zones.Itinerary(state, ctx, ranked, { shown = zone, plan = plan, was = view.itinerary })
-            for _, seg in ipairs(itinerary and itinerary.segments or {}) do
-                seg.name = seg.name or Game.MapName(seg.map) or ("Map " .. tostring(seg.map))
-            end
-        end
-        -- Debug view: plan the shown zone once more from scratch, recording the search.
-        local trace
-        phase(1, 1, nil, true)
-        if Engine.trace then
-            ctx.trace = zone
-            local traced = Zones.PlanZone(zone, ctx)
-            ctx.trace = nil
-            if traced.trace then trace = { zone = zone, frames = traced.trace } end
-        end
-        return { ranked = ranked, plan = plan, zone = zone, state = state, full = full, trace = trace, itinerary = itinerary,
-            travel = ctx.travel }
+        return { ranked = ranked, plan = plan, zone = zone, state = state, full = full, travel = ctx.travel }
     end, function(ok, result)
-        view.busy = false
-        view.progress, scope, zoneSpan = nil, nil, nil
+        -- The zones and the route are shown now; the itinerary follows in a job of its own.
+        local more = ok and (result.full or itineraryOwed)
+        view.busy = more and true or false
+        if not more then view.progress, scope, zoneSpan = nil, nil, nil end
         if not ok then
             setStatus("error", "Planning failed: " .. tostring(result))
             return publish()
@@ -338,18 +378,14 @@ local function run()
         if result.full then lastRank = Game.Now() end
         chardb.zone = result.zone
         view.ranked, view.plan, view.zone = result.ranked, result.plan, result.zone
-        view.trace = Engine.trace and result.trace or nil
-        view.itinerary = result.itinerary
         view.zoneName = Zones.Name(result.zone) or Game.MapName(result.zone) or ("Map " .. tostring(result.zone))
         view.level, view.here = result.state.level, result.state.map
         view.logCount, view.capacity = #result.state.log, result.state.capacity
         view.groupSize = result.state.groupSize
         view.xpBonus, view.xpBuffs, view.restedPool = result.state.xpBonus, xpBuffs, result.state.restedPool
         plannedRested = result.state.restedPool
-        view.moveOn = Zones.MoveOn(result.plan, result.ranked, view.moveOn, result.itinerary)
-        if view.moveOn.map then
-            view.moveOn.name = Zones.Name(view.moveOn.map) or Game.MapName(view.moveOn.map) or ("Map " .. view.moveOn.map)
-        end
+        -- until the new itinerary is in, the move-on rule uses the one worked out before
+        moveOn(result.plan, result.ranked, view.itinerary)
         view.updated = Game.Now()
         travel = result.travel
         -- the step log: how long the step that was first really took (see ns.Tracker)
@@ -358,6 +394,7 @@ local function run()
         view.flightsKnown = next(chardb.knownNodes) ~= nil
         setStatus("ready", nil)
         publish()
+        if more then startItinerary(result) end
         if pending then return end
         if pendingFull then Engine.Replan(true) end
     end)
