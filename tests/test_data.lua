@@ -261,16 +261,6 @@ H.suite("Data XP and tags", function()
         ns.data.world.xpEstimate = nil
     end)
 
-    test("a Wowhead count names its source, and a local build says so in the status", function()
-        local Data, ns = load()
-        ns.data.quests[33] = ns.data.quests[33]:gsub("i750:8:C", "i750:8:W")
-        ns.data.meta.localOnly = true
-        Data.Init({ faction = "Alliance", class = "WARRIOR" })
-        eq(Data.GetQuest(33).objectives[1].countSource, "Wowhead")
-        ok(Data.status.localOnly)
-        contains(table.concat(Data.status.notes, " "), "do not distribute")
-    end)
-
     test("tags: data flags first, then elite mobs, else none", function()
         local Data = load()
         eq({ Data.GetQuestTag(166) }, { "dungeon", "data" })

@@ -4,7 +4,6 @@
 #   tools/update.sh            update when ForeverDB has published something newer, else do nothing
 #   tools/update.sh --check    only say whether the baked data is behind (exit 1 when it is)
 #   tools/update.sh --force    re-download nothing that is current, but re-run the import anyway
-#   tools/update.sh --release  build without the Wowhead counts (a distributable build)
 #   tools/update.sh --commit   after a successful update, commit ForeverLeveling/data and the report
 #
 # What it does:
@@ -30,14 +29,13 @@ QUESTIEDB="${QUESTIEDB:-/Applications/World of Warcraft/_forever_/Interface/AddO
 LUA="${LUA:-./.tools/bin/lua5.1}"
 MAX_DROP="${MAX_DROP:-5}"
 
-check=0 force=0 release=0 commit=0
+check=0 force=0 commit=0
 for a in "$@"; do
     case "$a" in
         --check) check=1 ;;
         --force) force=1 ;;
-        --release) release=1 ;;
         --commit) commit=1 ;;
-        *) echo "usage: tools/update.sh [--check] [--force] [--release] [--commit]" >&2; exit 2 ;;
+        *) echo "usage: tools/update.sh [--check] [--force] [--commit]" >&2; exit 2 ;;
     esac
 done
 
@@ -147,24 +145,12 @@ mv "$stage" "$SRC"
 swapped=1
 
 # ---------------------------------------------------------------- 4. import, compare, test
-wow=""
-if [ "$release" -eq 0 ] && [ -f local/wowhead/quest_counts.tsv ]; then wow="local/wowhead"; fi
-say "importing ${wow:+(local build, with Wowhead counts) }..."
-if [ -n "$wow" ]; then
-    "$LUA" tools/import/import.lua --questiedb "$QUESTIEDB" --foreverdb "$SRC" --wowhead "$wow" > "$work/import.out"
-else
-    "$LUA" tools/import/import.lua --questiedb "$QUESTIEDB" --foreverdb "$SRC" > "$work/import.out"
-fi
+say "importing ..."
+"$LUA" tools/import/import.lua --questiedb "$QUESTIEDB" --foreverdb "$SRC" > "$work/import.out"
 
 if [ -f "$work/report.bak" ]; then
-    oldLocal=0; newLocal=0
-    grep -q '^LOCAL BUILD' "$work/report.bak" && oldLocal=1
-    grep -q '^LOCAL BUILD' "$REPORT" && newLocal=1
-    if [ "$oldLocal" -ne "$newLocal" ]; then
-        say "coverage counts not compared: one report is a local (Wowhead) build and the other is not"
-    else
-        say "coverage counts that changed:"
-        awk -v maxdrop="$MAX_DROP" '
+    say "coverage counts that changed:"
+    awk -v maxdrop="$MAX_DROP" '
             function counts(line) { return line ~ /^  [^ ]/ && line ~ / [0-9]+$/ }
             /^counts:/ { on = 1; next }
             on && !counts($0) { on = 0 }
@@ -174,14 +160,12 @@ if [ -f "$work/report.bak" ]; then
                 seen[name] = 1
                 if (!(name in old)) { printf "  %-45s new  %d\n", name, value; next }
                 if (old[name] != value) printf "  %-45s %d -> %d\n", name, old[name], value
-                # "wowhead:" counts are gaps filled from the scrape: fewer means the real sources know more.
-                if (name !~ /^wowhead:/ && old[name] >= 100 && value < old[name] * (1 - maxdrop / 100)) { printf "    ^ fell by more than %s%%\n", maxdrop; bad = 1 }
+                if (old[name] >= 100 && value < old[name] * (1 - maxdrop / 100)) { printf "    ^ fell by more than %s%%\n", maxdrop; bad = 1 }
             }
             END {
                 for (name in old) if (!(name in seen)) { printf "  %-45s gone (was %d)\n", name, old[name]; if (old[name] >= 100) bad = 1 }
                 exit bad
             }' "$work/report.bak" "$REPORT" || fail "a coverage count fell sharply (allow it with MAX_DROP=<percent>)"
-    fi
 fi
 
 say "running the tests (a few minutes) ..."

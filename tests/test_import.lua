@@ -48,48 +48,6 @@ H.suite("Import helpers", function()
         eq({ t[1], t[2], t[3], t[4] }, { 1.5, -3, nil, true })
     end)
 
-    test("Wowhead requirement lines fill only the counts that are still unknown", function()
-        local names = { c = { [6] = "Kobold Vermin", [80] = "Kobold Laborer" }, i = { [750] = "Tough Wolf Meat" }, o = {} }
-        local function nameOf(kind, id) return names[kind][id] end
-        local objs = {
-            { k = "c", ids = { 6 }, count = 10, src = "C" }, -- already known: untouched
-            { k = "i", ids = { 750 } },
-            { k = "c", ids = { 80 } },
-        }
-        local reqs = { { name = "Kobold Vermin", count = 99 }, { name = "kobold  laborer", count = 12 },
-            { name = "Tough Wolf Meat", count = 8 } }
-        eq(Merge.MatchWowheadCounts(objs, reqs, nameOf), 2)
-        eq({ objs[1].count, objs[1].src }, { 10, "C" })
-        eq({ objs[2].count, objs[2].src }, { 8, "W" })
-        eq({ objs[3].count, objs[3].src }, { 12, "W" }, "names match ignoring case and spacing")
-    end)
-
-    test("Wowhead: one unnamed objective pairs with the one requirement left; more stay unknown", function()
-        local function nameOf() return nil end
-        local one = { { k = "c", ids = { 1 } } }
-        eq(Merge.MatchWowheadCounts(one, { { name = "Creatures slain", count = 15 } }, nameOf), 1)
-        eq({ one[1].count, one[1].src }, { 15, "W" })
-        local two = { { k = "c", ids = { 1 } }, { k = "c", ids = { 2 } } }
-        eq(Merge.MatchWowheadCounts(two, { { name = "A", count = 3 }, { name = "B", count = 4 } }, nameOf), 0)
-        eq(two[1].count, nil, "ambiguous: not guessed")
-        local event = { { k = "e", ids = {}, count = 1, src = "Q" }, { k = "r", ids = { 529 } } }
-        eq(Merge.MatchWowheadCounts(event, { { name = "X", count = 5 } }, nameOf), 0, "only kill/object/item counts")
-    end)
-
-    test("Wowhead requirement file: tab-separated, in order; a missing file is a clear error", function()
-        local path = os.tmpname()
-        local f = assert(io.open(path, "wb"))
-        f:write("7\t10\tKobold Vermin\n33\t8\tTough Wolf Meat\n33\t1\tName with: odd | chars\nnot a line\n")
-        f:close()
-        local t, n = Merge.ReadWowheadCounts(path)
-        os.remove(path)
-        eq(n, 2)
-        eq(t[7], { { name = "Kobold Vermin", count = 10 } })
-        eq(t[33][2], { name = "Name with: odd | chars", count = 1 })
-        local okRead, err = pcall(Merge.ReadWowheadCounts, path .. ".missing")
-        ok(not okRead and tostring(err):find("wowhead_tooltips.py", 1, true), "error names the scraper")
-    end)
-
     test("XP estimates: median and quartiles by level and kind, borrowing from nearby levels", function()
         local function q(level, xp, flags, objectives)
             local f = {}

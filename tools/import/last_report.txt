@@ -4,7 +4,7 @@ client build 1.60.1.70938, generated 2026-11-14
 sources: QuestieDB 1.1.1 (contract 4), ForeverDB 0.60.4 (data 2026-11-14.852e11f0)
 
 counts:
-  classic-range all counts known                2620
+  classic-range all counts known                2544
   classic-range all objectives located          1535
   classic-range giver located                   3395
   classic-range quests                          3474
@@ -12,7 +12,7 @@ counts:
   classic-range with objectives                 2629
   dungeon quests                                172
   dungeons                                      18
-  forever-range all counts known                1008
+  forever-range all counts known                562
   forever-range all objectives located          673
   forever-range giver located                   1539
   forever-range quests                          1659
@@ -27,10 +27,6 @@ counts:
   variant Npc                                   9
   variant Object                                9
   variant Quest                                 77
-  wowhead: objective counts filled              740
-  wowhead: quests with a count filled           522
-
-LOCAL BUILD: contains Wowhead data (tooltips 2026-11-13, 1159 quests). Do not distribute.
 
 excluded quests:
      56  ForeverDB: classic quest players have never been offered in Forever

@@ -17,7 +17,6 @@ Leveling planner addon for WoW: Forever (client 1.60.1, Interface 16001).
 | `ForeverLeveling/Tracker.lua` | Collects pace and drop samples from quest progress and kills |
 | `ForeverLeveling/ui/` | The window (`/fl`) |
 | `docs/planner.md` | How the planner works, what is not built, in-game checks |
-| `tools/scrape/` | Local-only Wowhead tooltip scrape (Python 3). Output goes to `local/wowhead/`, which is git-ignored and must not be distributed |
 | `tests/` | Standalone Lua 5.1 harness with mocks of the client and the dependencies |
 | `docs/findings.md` | Verified facts about the client and the data sources, plus open decisions |
 | `docs/data-format.md` | Record layouts, source priorities, how to run the import |
@@ -44,7 +43,7 @@ It reads ForeverDB's manifest (`https://foreverdb.net/downloads/addon-manifest.j
 the addon zip and the changed data files into `local/sources/ForeverDB` (each checked against the
 manifest's SHA-256), runs the import, compares the coverage counts with the previous report and
 runs the tests. If a count falls by more than 5% or a test fails, it puts the old source and data
-back. `--release` builds without Wowhead counts, `--commit` commits the regenerated files, and
+back. `--commit` commits the regenerated files, and
 `--force` re-imports even when nothing is newer. It needs `curl`, `jq` and `unzip`.
 
 To run the import by hand, both QuestieDB and ForeverDB are required:
@@ -52,10 +51,6 @@ To run the import by hand, both QuestieDB and ForeverDB are required:
 ```
 .tools/bin/lua5.1 tools/import/import.lua --questiedb <AddOns>/QuestieDB --foreverdb local/sources/ForeverDB
 ```
-
-For a personal local build, add `--wowhead local/wowhead` to fill missing objective counts from
-the Wowhead tooltip scrape. That build is marked "do not distribute", and
-`RELEASE=1 ./run_tests.sh` fails on it.
 
 The import prints a coverage report, also saved to `tools/import/last_report.txt`. ForeverLeveling
 itself needs no other addon at runtime. TomTom is optional.

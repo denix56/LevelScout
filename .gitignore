@@ -1,5 +1,5 @@
 .tools/
-# Third-party data for personal local use only (Wowhead). Never commit or ship.
+# Downloaded copies of the data sources (ForeverDB). Never commit.
 local/
 # The same two as links (session worktrees link to the main folder's copies).
 /.tools
