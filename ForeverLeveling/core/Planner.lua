@@ -1262,6 +1262,10 @@ local function collect(zoneMap, ctx, lists)
             if m.pickup and not ctx.dungeon and m.pickup.map ~= zoneMap and m.pickup.map ~= ctx.startMap then
                 lists.elsewhere[#lists.elsewhere + 1] = listEntry(m)
             else
+                -- A quest of this zone whose giver is where we stand, outside the zone: it was
+                -- listed to get before going, and we came for it. It is accepted here, not
+                -- weighed out of the route; if it cannot be placed it stays on that list.
+                if m.pickup and not ctx.dungeon and not entry and m.pickup.map ~= zoneMap then m.fetched = true end
                 order[#order + 1] = m
                 for _, t in ipairs(m.tasks) do
                     if t.key then ctx.campKeys[t.key] = true end -- later quests prefer these mobs
@@ -1680,7 +1684,7 @@ function Planner.Plan(zoneMap, ctx, opts)
                         -- (a quest already finished in the log always goes back in: only the
                         -- usual check at the end may drop its turn-in)
                         local entry = ctx.log[m.id]
-                        if floorRatio and ratio < floorRatio and not (entry and entry.isComplete) then
+                        if floorRatio and ratio < floorRatio and not (entry and entry.isComplete) and not m.fetched then
                             parked[m] = true
                         else
                             local key = ratio
@@ -1893,7 +1897,9 @@ function Planner.Plan(zoneMap, ctx, opts)
                 -- after a search, a quest that fits but stayed out is one that did not pay
                 local added, gain
                 if searched and ready(r, m) then added, gain = r:try(m, false) end
-                if m.gate then
+                if m.fetched and not m.gate then
+                    lists.elsewhere[#lists.elsewhere + 1] = listEntry(m) -- (see `fetched` in collect)
+                elseif m.gate then
                     lists.later[#lists.later + 1] = listEntry(m) -- the route does not reach its level (or not in time)
                 elseif added then
                     lists.skipped[#lists.skipped + 1] = listEntry(m,
@@ -1915,7 +1921,7 @@ function Planner.Plan(zoneMap, ctx, opts)
             if t0 <= 0 then break end
             local worst, worstRatio
             for _, m in ipairs(candidates) do
-                if r.routed[m] and #(m.dependents or {}) == 0 then
+                if r.routed[m] and #(m.dependents or {}) == 0 and not m.fetched then
                     local t1, x1 = r:totals(m)
                     local ratio = (x0 - x1) / max(t0 - t1, 1)
                     local rest = x1 / max(t1, 1) -- what the route earns per second without this quest

@@ -548,6 +548,10 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
 - **Get before you go**: quests for the shown zone whose giver is in another zone or city are
   named in the Route tab, one row per place: above the route while you are not in the zone yet,
   below it once you are. The Zones tab shows the count per zone.
+  - When you stand in the giver's zone, such a quest becomes part of the route: its accept
+    step is planned there. It is not weighed out as slow (you came for it); one that cannot
+    be placed at all stays in "Get before you go". Before, standing at Archmage Ansirem's
+    spot made Ansirem's Key drop out of both the route and the list.
 - **Zones**: the zone you are working in is always first. The others follow, best first, with
   XP per hour, a bar, and what leaving now would gain or lose over the next hour ("+12%",
   "-8%"). While you are inside your zone, the other zones are judged as if you left from its

@@ -786,6 +786,25 @@ H.suite("Dungeons", function()
         ok(inLog, "a dungeon quest in the log: offered whatever the level")
     end)
 
+    test("a quest to get elsewhere: listed from afar; at its giver it is accepted, not weighed out as slow", function()
+        local ns = load(function(data)
+            -- a quest of zone 1 whose giver stands on map 2, worth almost nothing
+            data.npcs[102] = "Far Giver|10|10|0|2|A|" .. S(2, 30, 50)
+            data.quests[41] = quest({ name = "Errand", xp = 1, starts = "n102", ends = "n100" })
+        end)
+        local function where(extra)
+            local p = ns.Zones.PlanZone(1, ns.Zones.Context(state(extra)))
+            for _, k in ipairs(p.order) do if k == "P:41" then return "route" end end
+            for name, list in pairs(p.lists) do
+                for _, e in ipairs(list) do if e.id == 41 then return name end end
+            end
+            return "nowhere"
+        end
+        eq(where(), "elsewhere", "standing in the zone: get it before going")
+        eq(where({ map = 2, x = 0.30, y = 0.50 }), "route", "at the giver: accepted there")
+        eq(where({ map = 2, x = 0.30, y = 0.50, ignored = { [41] = true } }), "ignored", "skipped by the player: stays out")
+    end)
+
     test("flight points to unlock: an unknown one close to the route is a stop where the detour is smallest", function()
         local ns = load()
         local function stops(extra, skip)
