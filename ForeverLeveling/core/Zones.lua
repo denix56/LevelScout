@@ -445,12 +445,13 @@ Zones.HORIZON = 7200           -- seconds an itinerary covers
 Zones.ITINERARY_ZONES = 5      -- best-ranked zones that may appear in it
 Zones.ITINERARY_STOPS = 3      -- zones in a row at most
 Zones.LEAVE_EVERY = 900        -- a zone may be left at the first turn-in after each quarter of an hour
-Zones.MIN_STAY = 600           -- a zone is not visited for less than this
+Zones.MIN_STAY = 600           -- a zone is not visited for less than this (the zone on screen may be: we are in it already)
 -- Search rounds when a later zone is planned again (nil: as many as a full plan). Measured on
 -- six characters: 40, 60 or 80 rounds cut the time to a quarter or a third but gave two of them
 -- a worse itinerary (5% and 11% less XP), so the full search is kept.
 Zones.ITINERARY_ROUNDS = 40 -- with ITINERARY_WARM: the later zones start from their ranked plans
 Zones.KEEP_ITINERARY = 1.05    -- a different order of zones replaces the shown one only when 5% better
+Zones.SHORT_IN_HAND = true     -- the zone on screen may be left after less than MIN_STAY: we are in it already
 
 -- Step indices after which a plan may be left: its best moment, the first turn-in after each
 -- quarter of an hour, and its end.
@@ -611,7 +612,10 @@ Zones.Project = project -- (for the tests)
 --- The best way through the next hours. `state` and `ctx` as for Zones.Context / Zones.Rank,
 --- `ranked` from Zones.Rank.
 --- opts = { shown = map of the zone on screen, plan = its plan (used instead of the ranked one),
----          was = the previous itinerary (its order of zones is kept unless clearly beaten) }
+---          was = the previous itinerary (its order of zones is kept unless clearly beaten; zones
+---                at its front that have nothing left by now are passed over) }
+--- The zone on screen is the one in hand: as an itinerary's first zone it may be left however
+--- little is left in it (Zones.MIN_STAY is for zones that take a trip to reach).
 --- Returns nil when nothing can be planned, else
 ---   { horizon, xp, rate (XP per hour over the horizon), stay = XP of the best single zone,
 ---     shown = opts.shown, here = XP of the best itinerary that starts in the shown zone
@@ -619,7 +623,8 @@ Zones.Project = project -- (for the tests)
 ---     segments = { { map, name, travel (seconds to get there), seconds (spent there), xp,
 ---                    leave = step index left after (nil: until the horizon), leaveKey,
 ---                    carried, carriedXP = quests brought along from the zones before and turned
----                    in here, and their XP (part of xp) } } }.
+---                    in here, and their XP (part of xp),
+---                    plan = the plan the zone is followed by (later zones: as made here) } } }.
 --- `leave` and `leaveKey` of the first zone refer to its plan as given; those of later zones
 --- to the plan made for them here (from where the zone before is left).
 function Zones.Itinerary(state, ctx, ranked, opts)
@@ -686,7 +691,8 @@ function Zones.Itinerary(state, ctx, ranked, opts)
                             used[z.map] = true
                             for _, p in ipairs(leavesOf(plan)) do
                                 local t = start + since(plan, p)
-                                if t + Zones.MIN_STAY <= H and since(plan, p) >= Zones.MIN_STAY
+                                local inHand = Zones.SHORT_IN_HAND and depth == 1 and opts.shown ~= nil and z.map == opts.shown
+                                if t + Zones.MIN_STAY <= H and (inHand or since(plan, p) >= Zones.MIN_STAY)
                                     and not (fixed and fixed[depth] and p ~= fixed[depth]) then
                                     segs[depth] = { map = z.map, plan = plan, travel = lead, seconds = t - start,
                                         xp = plan.steps[p].cumXP, leave = p }
@@ -709,10 +715,14 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     local best = search()
     if not best then return nil end
     -- keep the shown order of zones unless another is clearly better
+    -- (zones at its front with nothing left by now are finished: the rest of the order stands)
     if opts.was and opts.was.segments then
-        local order = {}
-        for i, seg in ipairs(opts.was.segments) do order[i] = seg.map end
-        local kept = search(order)
+        local open, order = {}, {}
+        for _, z in ipairs(zones) do open[z.map] = true end
+        for _, seg in ipairs(opts.was.segments) do
+            if #order > 0 or open[seg.map] then order[#order + 1] = seg.map end
+        end
+        local kept = #order > 0 and search(order) or nil
         if kept and #kept.segments == #order and best.xp <= kept.xp * Zones.KEEP_ITINERARY then best = kept end
     end
     -- The zones after the first as they will really be found: each is planned again from where
@@ -798,7 +808,19 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         end
         out.segments[i] = { map = seg.map, name = Zones.Name(seg.map), travel = seg.travel, seconds = seg.seconds, xp = math.floor(seg.xp),
             leave = seg.leave, leaveKey = seg.leave and seg.plan.order[seg.leave] or nil,
-            carried = carried, carriedXP = carriedXP }
+            carried = carried, carriedXP = carriedXP, plan = seg.plan }
     end
     return out
+end
+
+--- The zone to show when the zone on screen (`finished`) has nothing left: the one the
+--- itinerary made for it goes to next. nil when the itinerary was made for another zone or
+--- names nothing else: the caller then chooses as it does without an itinerary.
+function Zones.NextZone(itinerary, finished)
+    if not finished or not itinerary or not itinerary.segments or itinerary.shown ~= finished then return nil end
+    local segs = itinerary.segments
+    for i, seg in ipairs(segs) do
+        if seg.map == finished then return segs[i + 1] and segs[i + 1].map or nil end
+    end
+    return segs[1] and segs[1].map or nil -- it starts elsewhere: that is where it wanted us already
 end
