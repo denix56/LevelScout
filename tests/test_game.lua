@@ -438,6 +438,22 @@ H.suite("Engine and window (real data)", function()
         eq(ForeverLevelingCharDB.zone, ns.Engine.view.zone, "the choice is saved")
     end)
 
+    test("a level-up plans everything again, at the new level", function()
+        local ns = start()
+        eq(ns.Engine.view.level, 12)
+        local ranked = ns.Engine.view.ranked
+        -- The game still reports the old level when the event arrives: the event's level counts.
+        M.fire("PLAYER_LEVEL_UP", 13)
+        ok(M.settle())
+        eq(ns.Engine.view.level, 13)
+        ok(ns.Engine.view.ranked ~= ranked, "the zones are ranked again, not only the shown one")
+        M.set("UnitLevel", function() return 13 end)
+        M.clock = M.clock + 5000
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        eq(ns.Engine.view.level, 13)
+    end)
+
     test("joining or leaving a group re-plans with shared kill XP", function()
         local ns = start()
         local function killXP()

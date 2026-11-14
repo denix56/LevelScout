@@ -30,6 +30,7 @@ local listeners = {}
 local db, chardb
 local completed            -- { [questId] = true }, kept between plans
 local pending, pendingFull -- a replan is scheduled; it must re-rank all zones
+local leveledTo -- the level PLAYER_LEVEL_UP announced, until the game reports it itself
 local lastRank, lastRun = -1e9, -1e9
 local lastAltRate -- surplus goal: the last ranking's best score (XP per second), the next plans' R
 local lastSignature
@@ -259,6 +260,8 @@ local function gather()
     local player = Game.GetPlayer()
     local pctx = Game.GetPlayerContext()
     if not player.level then return nil, "Waiting for character data" end
+    -- Right after a level-up the game can still report the old level: the event's own figure wins.
+    if leveledTo and leveledTo > player.level then player.level = leveledTo else leveledTo = nil end
     local map, x, y = Game.GetPosition(Geo.HasMap)
     if not map then return nil, Game.InInstance() and "Paused inside an instance" or "Position unknown here" end
     local log = Game.GetQuestLog()
@@ -629,7 +632,11 @@ function Engine.TrackMove()
     end
     return Tracker.OnMove(info)
 end
-function handlers.PLAYER_LEVEL_UP() Engine.Replan(true) end
+-- A new level: everything is planned again (zones, dungeons, the route), at the new level.
+function handlers.PLAYER_LEVEL_UP(level)
+    leveledTo = tonumber(level)
+    Engine.Replan(true)
+end
 -- A buff came or went: re-plan if the XP bonus changed (sleeping bag, food).
 local function buffsChanged()
     local before = xpBonus
