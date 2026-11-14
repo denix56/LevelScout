@@ -449,7 +449,13 @@ Zones tab). This reverses the original design, which left dungeons out.
   hours); it has 20 kills plus 12 per boss, each paying an elite's XP at the dungeon's middle
   level shared by five. No time is charged for finding the group. Loot is not valued.
 - Inside the dungeon the planner is paused, as in any instance.
-- Zone plans still never include dungeon quests.
+- Zone plans still never include dungeon quests, with one exception: a dungeon or raid quest
+  that is in the log and complete has only its turn-in left, and that is planned like any other
+  turn-in (in the zone where it is, or carried along in an itinerary).
+- A dungeon plan also takes such a finished quest when it is not on the dungeon's own list (a
+  follow-up started inside, like Return of the Ring): when its turn-in is on the map of the
+  dungeon's door or on the map you stand on, or the quest belongs to the door's zone. It is
+  turned in before the run.
 
 ## How a quest is modelled (`core/Model.lua`)
 
@@ -481,7 +487,7 @@ Zones tab). This reverses the original design, which left dungeons out.
 - **Drops from several kinds of mob**: an item is taken from the kind another planned quest
   already has you killing, so both quests share one stop and one set of kills.
 - **Left out of zone plans**: dungeon and raid quests (dungeon quests are planned under their
-  dungeon, see above), elite quests when the option is off, quests and mobs for a
+  dungeon, and a finished one gets its turn-in planned, see above), elite quests when the option is off, quests and mobs for a
   higher level, repeatables and seasonal quests, quests that start from an item, quests with an
   objective no database can locate.
 

@@ -392,6 +392,12 @@ H.suite("Planner", function()
             for _, e in ipairs(list) do ok(e.id ~= 5, "dungeon quests are in no list") end
         end
         eq(listed(plan.lists.group), { 6 }, "elite target")
+        local function withLog(done)
+            return ns.Zones.PlanZone(1, ns.Zones.Context(state({ routeElite = false,
+                log = { { id = 5, isComplete = done, objectives = { { have = done and 1 or 0, need = 1, finished = done } } } } })))
+        end
+        eq(indexOf(withLog(false), "T:5"), nil, "a dungeon quest in the log with work left stays out")
+        ok(indexOf(withLog(true), "T:5"), "a finished dungeon quest: its turn-in is planned")
         eq(listed(plan.lists.later), { 7, 9 }, "mobs 5 levels up; level requirement")
         eq(plan.lists.later[1].needLevel, 10, "High Wolves at level 10 (mob 13, cutoff 4)")
         eq(plan.lists.later[2].needLevel, 12)
@@ -709,6 +715,19 @@ H.suite("Dungeons", function()
         near(turnin.loc.mx, 80, 0.01)
         ok(turnin.target:find("in Test Keep", 1, true))
         ok(plan.xp >= 5000 + 1500 + 300 + run.xp)
+    end)
+
+    test("a finished dungeon quest that is not on the dungeon's list is turned in before the run", function()
+        local ns = load(function(data)
+            data.quests[40] = quest({ name = "Follow-up From Inside", xp = 900, flags = "d", starts = "n100", ends = "n101" })
+        end)
+        local function plan(done)
+            return ns.Zones.PlanZone(-900, ns.Zones.Context(state({ log = { { id = 40, isComplete = done, objectives = {} } } })))
+        end
+        eq(indexOf(plan(false), "T:40"), nil, "not finished: not this dungeon's quest, left out")
+        local p = plan(true)
+        ok(indexOf(p, "T:40"), "finished: turned in")
+        ok(indexOf(p, "T:40") < indexOf(p, "W:D900"), "before the run")
     end)
 
     test("dungeons are shortlisted by level and ranked with the zones", function()

@@ -1318,8 +1318,18 @@ local function collect(zoneMap, ctx, lists)
     -- itinerary (ctx.carried: quests brought along from the zone before), a finished one is
     -- considered wherever its turn-in is: a city on the way is worth the stop, anything else
     -- is dropped by the usual value check.
+    -- A dungeon plan takes only finished dungeon quests that are not on the dungeon's own list
+    -- (a follow-up started inside, like Return of the Ring): their turn-in is planned when it
+    -- is on the map of the dungeon's door, on the map we stand on, or the quest belongs there.
     for id, entry in pairs(ctx.log) do
-        if not seen[id] and not ctx.dungeon then
+        if not seen[id] and ctx.dungeon then
+            local m = Model.Build(id, ctx)
+            local door = ctx.dungeon.loc.map
+            if m and m.leftover and m.turnin
+                and (m.turnin.map == door or m.turnin.map == ctx.startMap or m.zone == door) then
+                consider(id, m)
+            end
+        elseif not seen[id] then
             local m = Model.Build(id, ctx)
             local here = m and m.turnin and m.turnin.map == zoneMap
             for _, t in ipairs(m and m.tasks or {}) do

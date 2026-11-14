@@ -69,7 +69,8 @@ end
 --- ctx = { level, xpBonus (0.05 = +5% from buffs), pace, drops, dropBias (own drop counts and what they say about each data source, see ns.Learn; optional), near (location), log = { [questId] = log entry },
 ---         tagOf = function(questId) -> "dungeon"|"raid"|"elite"|nil (optional) }
 --- Returns nil for an unknown quest. `status` is "ok", or why the quest is not routed:
----   "dungeon"   dungeon or raid quest (never planned)
+---   "dungeon"   dungeon or raid quest (planned only under its dungeon, or once it is complete:
+---               then only its turn-in is left)
 ---   "group"     elite quest, when ctx.routeElite is off (otherwise it is routed, `elite` set)
 ---   "later"     needs a higher level (`needLevel`)
 ---   "excluded"  repeatable, daily, weekly or seasonal
@@ -92,8 +93,13 @@ function Model.Build(questId, ctx)
     if inDungeon then
         m.dungeon, m.elite, tag = true, true, nil
     elseif tag == "dungeon" or tag == "raid" then
-        m.status = "dungeon"
-        return m
+        -- Finished already (in the log, complete): only the turn-in is left, and that is a walk
+        -- like any other. It is planned wherever the turn-in is (`leftover`).
+        if not (entry and entry.isComplete) then
+            m.status = "dungeon"
+            return m
+        end
+        m.leftover, tag = true, nil
     end
     if tag == "elite" then
         if ctx.routeElite then m.elite = true else m.status = "group" end
