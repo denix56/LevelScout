@@ -122,6 +122,7 @@ end
 Zones.EntryPoint = entryPoint
 
 --- Zones worth planning: the right side and level, ordered by how many quests give XP now.
+--- A zone whose suggested range starts above the character's level is not offered.
 --- Always includes ctx.startMap and `always` (the active zone) when they have quests.
 function Zones.Shortlist(ctx, always)
     local Data = ns.Data
@@ -132,7 +133,7 @@ function Zones.Shortlist(ctx, always)
         local sideOk = info and (info.side == "C" or info.side == "B"
             or (info.side == "A" and ctx.side == "a") or (info.side == "H" and ctx.side == "h"))
         local forced = map == ctx.startMap or map == always
-        if info and info.lo and (forced or (sideOk and ctx.level >= info.lo - 1 and ctx.level <= info.hi + 2)) then
+        if info and info.lo and (forced or (sideOk and ctx.level >= info.lo and ctx.level <= info.hi + 2)) then
             local n = 0
             for i, e in ipairs(Data.QuestsInZone(map) or {}) do
                 if ctx.checkpoint and i % 8 == 0 then ctx.checkpoint() end
@@ -219,7 +220,7 @@ function Zones.DungeonShortlist(ctx, always, max)
                 n = n + 1
             end
         end
-        local fits = ctx.level >= (d.min or d.lo) and ctx.level <= d.hi + 2
+        local fits = ctx.level >= d.lo and ctx.level <= d.hi + 2 -- not below its suggested range
         local forced = zone == always
         if n > 0 and (fits or forced or inLog > 0) then
             out[#out + 1] = { map = zone, quests = n, forced = forced, lo = d.lo, hi = d.hi, dungeon = true, name = d.name }
