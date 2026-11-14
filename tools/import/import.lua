@@ -75,7 +75,10 @@ local model, report = Merge.Build(L, state, F, { log = log, wowheadCounts = wowh
 model.meta = {
     build = build,
     generated = os.date("!%Y-%m-%d"),
-    sources = { QuestieDB = qdbVersion, QuestieDBContract = L.contractVersion, ForeverDB = finfo.version },
+    -- ForeverDBData is ForeverDB's daily data version (Data/Meta.lua), which changes more often than
+    -- the addon version; tools/update.sh compares it with the site's manifest.
+    sources = { QuestieDB = qdbVersion, QuestieDBContract = L.contractVersion, ForeverDB = finfo.version,
+        ForeverDBData = type(F.meta) == "table" and F.meta.version or nil },
     counts = report.counts,
 }
 if wowheadCounts then

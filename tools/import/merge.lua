@@ -964,8 +964,9 @@ end
 function M.FormatReport(report, meta)
     local lines = { "ForeverLeveling data import report", "",
         string.format("client build %s, generated %s", meta.build, meta.generated),
-        string.format("sources: QuestieDB %s (contract %s), ForeverDB %s", tostring(meta.sources.QuestieDB),
-            tostring(meta.sources.QuestieDBContract), tostring(meta.sources.ForeverDB)), "", "counts:" }
+        string.format("sources: QuestieDB %s (contract %s), ForeverDB %s (data %s)", tostring(meta.sources.QuestieDB),
+            tostring(meta.sources.QuestieDBContract), tostring(meta.sources.ForeverDB),
+            tostring(meta.sources.ForeverDBData)), "", "counts:" }
     local keys = {}
     for k in pairs(report.counts) do keys[#keys + 1] = k end
     sort(keys)
