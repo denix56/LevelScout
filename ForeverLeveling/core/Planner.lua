@@ -43,6 +43,7 @@ Planner.SEARCH_ITERATIONS = 120 -- take-out-and-put-back rounds on a fresh plan 
 Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much worse, to get out of a dead end
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
+Planner.VALUE_CACHE = true     -- remember each stop's value and the route's level-up profile (a pure speed-up: same plans)
 Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible order at a time (0 = none)
 
 ---------------------------------------------------------------------------------------------
@@ -64,7 +65,9 @@ local function newRoute(ctx)
     self.memo = {}        -- travel seconds between nodes
     self.count = 0
     self.work = 0         -- deterministic CPU proxy: inner-loop steps taken so far (see Search budgets)
-    self.version = 0      -- bumped whenever the route's order or any stop's reqs change (R:touch)
+    self.version = 0      -- bumped whenever the route's order or any stop's reqs change (R:touch);
+                          -- equal versions mean the same route, and a version is never reused for another
+    self.vseq = 0         -- the last version handed out
     self.routed = {}      -- quest model -> true
     self.restedBonus = ctx.restedBonus or 0 -- bonus XP the rested pool still pays on kills
     self.level = ctx.level
@@ -103,11 +106,15 @@ function R:tt(a, b)
 end
 
 -- Version: bumped whenever the route's order or any stop's reqs change.
-function R:touch() self.version = (self.version or 0) + 1 end
+function R:touch()
+    local v = self.vseq + 1
+    self.vseq, self.version = v, v
+end
 
 -- A stop's reqs are changed only through these three (each touches the version).
 function R:addReq(node, req)
     node.reqs[#node.reqs + 1] = req
+    node.vc = nil
     self:touch()
 end
 
@@ -120,11 +127,13 @@ function R:dropReq(node, quest, all)
             if not all then break end
         end
     end
+    node.vc = nil
     self:touch()
 end
 
 function R:setReqs(node, list)
     node.reqs = list
+    node.vc = nil
     self:touch()
 end
 
@@ -232,15 +241,47 @@ Planner.GateOf = gateOf
 -- Seconds at a stop and the XP it pays, `d` level-ups into the route.
 function R:value(node, skip, d)
     local lv = d > 0 and (self.level + d) or nil
-    if node.kind == "W" then return taskTotals(node, skip, lv, self.fix) end
-    if node.kind == "T" then
-        return Cost.INTERACT_SECONDS * self.talk, lv and Model.QuestXPAt(node.quest, lv) or (node.quest.xp or 0), 0
+    if not Planner.VALUE_CACHE then
+        if node.kind == "W" then return taskTotals(node, skip, lv, self.fix) end
+        if node.kind == "T" then
+            return Cost.INTERACT_SECONDS * self.talk, lv and Model.QuestXPAt(node.quest, lv) or (node.quest.xp or 0), 0
+        end
+        return Cost.INTERACT_SECONDS * self.talk, 0, 0
     end
-    return Cost.INTERACT_SECONDS * self.talk, 0, 0
+    local isW = node.kind == "W"
+    if skip and isW then
+        -- as if a quest were not there: only a stop that has it differs from the remembered value
+        local reqs, has = node.reqs, false
+        for i = 1, #reqs do if reqs[i].quest == skip then has = true; break end end
+        if has then return taskTotals(node, skip, lv, self.fix) end
+    end
+    -- (P and T stops never look at `skip`.) Remembered per stop and level; the stop forgets
+    -- it when its reqs change (addReq, dropReq, setReqs) and it belongs to one route.
+    local c = node.vc
+    if not c or c.r ~= self then c = { r = self }; node.vc = c end
+    local i = d * 4
+    local s = c[i + 1]
+    if s then return s, c[i + 2], c[i + 3], c[i + 4] or nil end
+    local x, k, a
+    if isW then
+        s, x, k, a = taskTotals(node, nil, lv, self.fix)
+    elseif node.kind == "T" then
+        s, x, k = Cost.INTERACT_SECONDS * self.talk, lv and Model.QuestXPAt(node.quest, lv) or (node.quest.xp or 0), 0
+    else
+        s, x, k = Cost.INTERACT_SECONDS * self.talk, 0, 0
+    end
+    c[i + 1], c[i + 2], c[i + 3], c[i + 4] = s, x, k, a or false
+    return s, x, k, a
 end
 
 -- Level-ups reached after each stop: after[i] for route index i.
 function R:profile()
+    local cache = Planner.VALUE_CACHE
+    if cache then -- the route has not changed since one of the two remembered profiles
+        local v = self.version
+        if self.profV == v then return self.profA end
+        if self.anchorV == v then return self.anchorA end
+    end
     local route, ups, after = self.route, self.ups, { 0 }
     self.work = self.work + #route
     local xp, d, nextUp, pool = 0, 0, self.ups[1], self.restedBonus
@@ -255,16 +296,73 @@ function R:profile()
         while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
         after[i] = d
     end
+    if cache then
+        -- the profile of the route a trial started from is kept apart: the trial's own changes
+        -- would push it out, and the next trial starts from that same route again
+        if self.version == self.tryV then self.anchorV, self.anchorA = self.version, after
+        else self.profV, self.profA = self.version, after end
+    end
     return after
 end
 
 -- The route index after which we are `gate` level-ups on (nil: the route never gets there).
 function R:gateIndex(gate)
     local after = self:profile()
+    if Planner.VALUE_CACHE then
+        -- level-ups only ever grow along the route: the first index at or past `gate`, by halving
+        local lo, hi = 1, #after
+        if after[hi] < gate then return nil end
+        while lo < hi do
+            local mid = floor((lo + hi) / 2)
+            if after[mid] >= gate then hi = mid else lo = mid + 1 end
+        end
+        return lo
+    end
     for i = 1, #after do
         if after[i] >= gate then return i end
     end
     return nil
+end
+
+-- The route's running totals, stop by stop, for the objective (ns.Objective) and for working out
+-- a changed stretch of the route without going over all of it again. Arrays by route index i
+-- (1 = the start), valid for this version of the route and `overhead`:
+--   T[i]  seconds from the start of the plan (overhead included) after stop i
+--   X[i]  XP after stop i (rested bonus included)    P[i]  rested bonus left
+--   D[i]  level-ups reached after stop i               OK[i] no stop up to i is before its level
+--   BR[i] the best XP per second over a prefix up to i (the score, so far)
+-- also firstBad (index of the first stop before its level, or nil) and xpBad (XP before it).
+-- The sums are made exactly as R:score makes them.
+function R:prefix(overhead)
+    local c = self.pc
+    if c and c.version == self.version and c.overhead == overhead then return c end
+    local route, ups, H = self.route, self.ups, Planner.MIN_HORIZON
+    local T, X, P, D, OK, BR = {}, {}, {}, {}, {}, {}
+    local t, xp, pool, d, nextUp, ok, br = overhead or 0, 0, self.restedBonus, 0, ups[1], true, 0
+    T[1], X[1], P[1], D[1], OK[1], BR[1] = t, 0, pool, 0, true, 0
+    local gated, firstBad, xpBad = self.gated, nil, nil
+    for i = 2, #route do
+        local node = route[i]
+        if ok and gated and gateOf(node) > d then ok, firstBad, xpBad = false, i, xp end
+        local s, gain = self:value(node, nil, d)
+        if node.kind == "W" then
+            local bonus = min(gain, pool)
+            pool, gain = pool - bonus, gain + bonus
+        end
+        t = t + self:tt(route[i - 1], node) + s
+        xp = xp + gain
+        while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
+        if ok and gain > 0 then
+            local rate = xp / max(t, H)
+            if rate > br then br = rate end
+        end
+        T[i], X[i], P[i], D[i], OK[i], BR[i] = t, xp, pool, d, ok, br
+    end
+    self.work = self.work + #route
+    c = { version = self.version, overhead = overhead, T = T, X = X, P = P, D = D, OK = OK, BR = BR,
+        firstBad = firstBad, xpBad = xpBad, n = #route }
+    self.pc = c
+    return c
 end
 
 -- A quest that sits in the route before the level it needs, or nil.
@@ -284,16 +382,28 @@ function R:brokenGate()
 end
 
 function R:service(node)
-    if node.kind == "W" then return (taskTotals(node, nil, nil, self.fix)) end
+    if node.kind == "W" then
+        if Planner.VALUE_CACHE then return (self:value(node, nil, 0)) end
+        return (taskTotals(node, nil, nil, self.fix))
+    end
     if node.kind == "S" then return 0 end
     return Cost.INTERACT_SECONDS * self.talk
 end
 
--- Allowed insertion range for a node: it may go after route index lo..hi.
-function R:bounds(node)
+-- The order rules' range for a node: it may go after route index lo..hi. With `i, len`, as
+-- if the run route[i .. i + len - 1] were not in the route (indices as they would then be).
+local function orderRange(self, node, i, len)
     local pos, lo, hi = self.pos, 1, #self.route
-    local function after(n) local p = n and pos[n]; if p and p > lo then lo = p end end
-    local function before(n) local p = n and pos[n]; if p and p - 1 < hi then hi = p - 1 end end
+    local function at(n)
+        local p = n and pos[n]
+        if p and i then
+            if p >= i + len then p = p - len elseif p >= i then p = nil end
+        end
+        return p
+    end
+    if i then hi = hi - len end
+    local function after(n) local p = at(n); if p and p > lo then lo = p end end
+    local function before(n) local p = at(n); if p and p - 1 < hi then hi = p - 1 end end
     if node.kind == "P" then
         local m = node.quest
         for _, d in ipairs(m.deps or {}) do after(d.T) end
@@ -315,8 +425,15 @@ function R:bounds(node)
         for _, w in ipairs(m.W or {}) do after(w) end
         for _, d in ipairs(m.dependents or {}) do before(d.P) end
     end
+    return lo, hi
+end
+
+-- Allowed insertion range for a node: it may go after route index lo..hi. With `noGate`, the
+-- order rules alone (the level a quest needs is then left to whoever judges the route).
+function R:bounds(node, noGate)
+    local lo, hi = orderRange(self, node)
     -- a quest that needs a later level: only after the route has got us there
-    if self.gated then
+    if self.gated and not noGate then
         local g = gateOf(node)
         if g > 0 then
             local at = self:gateIndex(g)
@@ -326,11 +443,74 @@ function R:bounds(node)
     return lo, hi
 end
 
+-- Where the run route[i .. i + len - 1] may go as a whole (after which index of the route
+-- without it): every stop's own order range, intersected. Gates are not looked at.
+function R:runBounds(i, len)
+    local lo, hi = 1, #self.route - len
+    for k = i, i + len - 1 do
+        local l, h = orderRange(self, self.route[k], i, len)
+        if l > lo then lo = l end
+        if h < hi then hi = h end
+    end
+    return lo, hi
+end
+
+-- Move the run route[i .. i + len - 1] to just after index p of the route without it (the
+-- convention of `improve`), rewriting `pos` only where stops moved. Returns the version it had.
+function R:shift(i, len, p)
+    local route, pos = self.route, self.pos
+    local v = self.version
+    if p == i - 1 then return v end
+    local seg = {}
+    for k = 1, len do seg[k] = route[i + k - 1] end
+    local lo, hi
+    if p >= i then -- later: what stood between slides back over the run's old place
+        for j = i, p do route[j] = route[j + len] end
+        lo, hi = i, p + len
+    else
+        for j = i + len - 1, p + 1 + len, -1 do route[j] = route[j - len] end
+        lo, hi = p + 1, i + len - 1
+    end
+    for k = 1, len do route[p + k] = seg[k] end
+    for j = lo, hi do pos[route[j]] = j end
+    self.work = self.work + (hi - lo + 1)
+    self:touch()
+    return v
+end
+
+-- Undo `shift(i, len, p)`; `version` (what shift returned) puts the version back, the route
+-- being exactly as it was then.
+function R:unshift(i, len, p, version)
+    if p == i - 1 then return end
+    self:shift(p + 1, len, i - 1)
+    if version then self.version = version end
+end
+
 -- Cheapest place for a node within lo..hi: returns index to insert after, added travel seconds.
 function R:best(node, lo, hi)
     local route = self.route
     local bestP, bestD, second = nil, huge, huge
     self.work = self.work + (hi - lo + 1)
+    if Planner.VALUE_CACHE then
+        -- the same sums with the travel memo read in place (a function call per lookup was a fifth of all CPU)
+        local memo, tt, n = self.memo, self.tt, node.n * 1
+        for p = lo, hi do
+            local a, b = route[p], route[p + 1]
+            local an = a.n * 65536
+            local d = memo[an + n]
+            if d == nil then d = tt(self, a, node) end
+            if b then
+                local bn = b.n
+                local x = memo[n * 65536 + bn]
+                if x == nil then x = tt(self, node, b) end
+                local y = memo[an + bn]
+                if y == nil then y = tt(self, a, b) end
+                d = d + x - y
+            end
+            if d < bestD then bestP, bestD, second = p, d, bestD elseif d < second then second = d end
+        end
+        return bestP, bestD, min(second - bestD, Planner.REGRET_CAP)
+    end
     for p = lo, hi do
         local a, b = route[p], route[p + 1]
         local d = self:tt(a, node)
@@ -392,9 +572,9 @@ function R:add(m, private, undo)
             if not at or self.pos[node] <= at then return nil end
         end
         if node and self.pos[node] then
-            local s0, x0 = taskTotals(node, nil, nil, self.fix)
+            local s0, x0 = self:value(node, nil, 0)
             self:addReq(node, { quest = m, task = task })
-            local s1, x1 = taskTotals(node, nil, nil, self.fix)
+            local s1, x1 = self:value(node, nil, 0)
             added, gain = added + s1 - s0, gain + x1 - x0
             undo[#undo + 1] = { "req", node }
             -- a T of this quest must come after this node: checked when T is placed
@@ -410,7 +590,7 @@ function R:add(m, private, undo)
             local p, d, g = self:best(node, lo, hi)
             self:place(node, p)
             undo[#undo + 1] = { "node", node, j[1] }
-            local s, x = taskTotals(node, nil, nil, self.fix)
+            local s, x = self:value(node, nil, 0)
             added, gain, regret = added + d + s, gain + x, regret + g
         end
         m.W[#m.W + 1] = node
@@ -441,6 +621,10 @@ end
 
 -- Try a quest: shared camps first, private stops when sharing breaks the order rules.
 function R:try(m, commit)
+    -- A trial that is taken back leaves the route exactly as it was: it gets its version (and
+    -- the level-up profile worked out for it) back, so the next trial need not work it out again.
+    local v0 = self.version
+    self.tryV = v0
     for attempt = 1, m.dungeon and 1 or 2 do -- a dungeon is run once: its quests never get a stop of their own
         local undo = {}
         local added, gain, regret = self:add(m, attempt == 2, undo)
@@ -453,10 +637,12 @@ function R:try(m, commit)
                 end
             else
                 self:rollback(m, undo)
+                if Planner.VALUE_CACHE then self.version = v0 end
             end
             return added, gain, regret
         end
         self:rollback(m, undo)
+        if Planner.VALUE_CACHE then self.version = v0 end
     end
     return nil
 end

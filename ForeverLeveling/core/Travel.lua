@@ -40,6 +40,7 @@ function Travel.New(world, opts)
         end
     end
     self.nodes, self.edges, self.fromCache = {}, {}, {}
+    self.nearCache = setmetatable({}, { __mode = "k" }) -- location -> its two nearest flight nodes
     self.nodeNames, self.nodePoints = {}, {} -- for Route: the flight master's name and map point
     local travel = world and world.travel
     if travel and opts.knownNodes and next(opts.knownNodes) then
@@ -95,6 +96,11 @@ end
 
 -- The two known flight nodes closest to a location: { {id, walkSeconds}, ... }.
 function T:NearestNodes(loc)
+    -- (remembered per location table; the planner's VALUE_CACHE switch covers it, for the bench)
+    local cache = self.nearCache
+    if ns.Planner and ns.Planner.VALUE_CACHE == false then cache = nil end
+    local hit = cache and cache[loc]
+    if hit then return hit[1], hit[2] end
     local a, b
     for id, nloc in pairs(self.nodes) do
         local w = self:Walk(loc, nloc)
@@ -103,6 +109,7 @@ function T:NearestNodes(loc)
             elseif not b or w < b[2] then b = { id, w } end
         end
     end
+    if cache then cache[loc] = { a, b } end
     return a, b
 end
 
