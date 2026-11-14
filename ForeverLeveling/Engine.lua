@@ -18,6 +18,8 @@ Engine.PROGRESS_EVERY = 0.15 -- seconds between two progress notices to the wind
 Engine.SHARE_RANK, Engine.SHARE_CHECK = 0.75, 0.8
 Engine.MOVE_EVERY = 1        -- seconds between two looks at where the player is (travel speed, see ns.Tracker.OnMove)
 
+local memory = ns.Memory.New()   -- plans kept between rankings (reused) and as warm starts (ns.Memory); never saved
+
 --- Forget the kept plans: the next plans start from scratch and nothing is reused.
 function Engine.ResetMemory() ns.Memory.Reset(memory) end
 
@@ -35,7 +37,6 @@ local started = false
 local publish                    -- defined below; used by the buff reminders
 local xpBonus, xpBuffs = 0, {}   -- last XP buffs read out of combat
 local plannedRested = 0          -- rested pool the shown plan was made with
-local memory = ns.Memory.New()   -- plans kept between rankings (reused) and as warm starts (ns.Memory); never saved
 local travel                     -- the ns.Travel object of the shown plan: the way to the current step (ns.Guide)
 
 Engine.REMIND_SLEEPING_BAG = 600 -- seconds before the sleeping-bag buff ends

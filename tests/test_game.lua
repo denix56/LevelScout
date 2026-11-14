@@ -891,17 +891,24 @@ H.suite("Engine and window (real data)", function()
         -- once with the recording on and once with it off
         local view = ns.Engine.view
         local shown, itinerary = view.plan, view.itinerary
-        ns.Engine.Replan(true)
-        ok(M.settle())
-        local with = table.concat(view.plan.order, " ")
+        -- Each re-plan also feeds the plan memory and the step log, so each one starts from the
+        -- same shown plan, an empty memory and no step log.
+        local onPlan = ns.Tracker.OnPlan
+        ns.Tracker.OnPlan = function() end
+        local function again()
+            view.plan, view.itinerary = shown, itinerary
+            ns.Engine.ResetMemory()
+            ns.Engine.Replan(true)
+            ok(M.settle())
+            return table.concat(view.plan.order, " ")
+        end
+        local with = again()
         ok(view.trace, "recorded")
         slash("debug")
         ok(not ns.Debug.IsShown())
         ok(not view.trace, "closing stops the recording")
-        view.plan, view.itinerary = shown, itinerary
-        ns.Engine.Replan(true)
-        ok(M.settle())
-        eq(table.concat(view.plan.order, " "), with, "recording does not change the plan")
+        eq(again(), with, "recording does not change the plan")
+        ns.Tracker.OnPlan = onPlan
     end)
 
     test("plan memory: forgotten on /fl learn reset and on entering the world; the search view writes none", function()
