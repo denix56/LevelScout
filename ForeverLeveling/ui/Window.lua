@@ -21,9 +21,9 @@ local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
 local DIVIDER_H = 12 -- a line across the list, with room above and below
 -- The divider looks like the line under the quest tracker's headers: a thin cream line, full
 -- strength in the middle and fading out towards both ends, with a soft glow and a dark line
--- under it. The fade is made of short pieces of falling alpha (no gradient call: those differ
+-- under it. The fade is made of pieces 2 pixels wide, each a little fainter (no gradient call: those differ
 -- between clients, and one did not show here).
-local DIVIDER_PIECES, DIVIDER_RAMP = 16, 5 -- pieces in all; pieces over which each end fades in
+local DIVIDER_FADE, DIVIDER_STEP = 0.3, 2 -- share of the width each end fades over; pixels per piece of the fade
 local DIVIDER_COLOR = { 1.00, 0.93, 0.78 }
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
@@ -647,19 +647,10 @@ local function newRow(parent)
     r.rule:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.rule:SetHeight(1)
     -- a divider row: a line across the list (between "Get before you go" and the route), as
-    -- under the quest tracker's headers: a thin pale line, bright on the left and fading out
-    -- to the right, with a dark line under it
-    -- (the pieces: per piece a glow 3 pixels high, the line, and a dark line under it; laid out
-    -- across the row's width when the divider is drawn, see layDivider)
+    -- under the quest tracker's headers: a thin pale line, bright in the middle and fading out
+    -- towards both ends, with a dark line under it
+    -- (its pieces are made the first time this row is a divider, see layDivider)
     r.divider = {}
-    for i = 1, DIVIDER_PIECES do
-        local c = DIVIDER_COLOR
-        r.divider[i] = {
-            glow = tex(r, "BORDER", { c[1], c[2], c[3], 1 }),
-            line = tex(r, "ARTWORK", { c[1], c[2], c[3], 1 }),
-            shade = tex(r, "ARTWORK", { 0, 0, 0, 1 }),
-        }
-    end
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
@@ -697,25 +688,42 @@ local function newRow(parent)
     return r
 end
 
--- The divider's pieces across the row, all as wide: full strength in the middle, each of the
--- DIVIDER_RAMP pieces at either end fainter towards the edge, the same on both sides.
+-- One piece of the divider: a glow 3 pixels high, the line, and a dark line under it.
+local function dividerPiece(r)
+    local c = DIVIDER_COLOR
+    return { glow = tex(r, "BORDER", { c[1], c[2], c[3], 1 }), line = tex(r, "ARTWORK", { c[1], c[2], c[3], 1 }),
+        shade = tex(r, "ARTWORK", { 0, 0, 0, 1 }) }
+end
+
+local function placePiece(r, piece, left, wide, strength)
+    piece.glow:ClearAllPoints(); piece.glow:SetPoint("LEFT", r, "LEFT", left, 0); piece.glow:SetSize(wide, 3)
+    piece.glow:SetAlpha(0.15 * strength)
+    piece.line:ClearAllPoints(); piece.line:SetPoint("LEFT", r, "LEFT", left, 0); piece.line:SetSize(wide, 1)
+    piece.line:SetAlpha(0.85 * strength)
+    piece.shade:ClearAllPoints(); piece.shade:SetPoint("TOPLEFT", piece.line, "BOTTOMLEFT", 0, 0); piece.shade:SetSize(wide, 1)
+    piece.shade:SetAlpha(0.55 * strength)
+    piece.glow:Show(); piece.line:Show(); piece.shade:Show()
+end
+
+-- The divider across the row: one piece at full strength in the middle, and at each end
+-- DIVIDER_FADE of the width in pieces DIVIDER_STEP pixels wide, fainter towards the edge (the
+-- same on both sides). Each piece is about 1/k fainter than the next: steps of a few percent,
+-- too small to see.
 local function layDivider(r)
-    local width = WIDTH - 2 * PAD
-    local n = #r.divider
-    local x = PAD
-    for i, piece in ipairs(r.divider) do
-        local w = width / n
-        local strength = math.min(1, (i - 0.5) / DIVIDER_RAMP, (n - i + 0.5) / DIVIDER_RAMP)
-        local wide = math.max(1, math.floor(x + w + 0.5) - math.floor(x + 0.5))
-        local left = math.floor(x + 0.5)
-        piece.glow:ClearAllPoints(); piece.glow:SetPoint("LEFT", r, "LEFT", left, 0); piece.glow:SetSize(wide, 3)
-        piece.glow:SetAlpha(0.18 * strength)
-        piece.line:ClearAllPoints(); piece.line:SetPoint("LEFT", r, "LEFT", left, 0); piece.line:SetSize(wide, 1)
-        piece.line:SetAlpha(0.85 * strength)
-        piece.shade:ClearAllPoints(); piece.shade:SetPoint("TOPLEFT", piece.line, "BOTTOMLEFT", 0, 0); piece.shade:SetSize(wide, 1)
-        piece.shade:SetAlpha(0.55 * strength)
-        piece.glow:Show(); piece.line:Show(); piece.shade:Show()
-        x = x + w
+    local width = math.floor(WIDTH - 2 * PAD)
+    local k = math.max(1, math.floor(width * DIVIDER_FADE / DIVIDER_STEP))
+    local fadeW = k * DIVIDER_STEP
+    local need = 2 * k + 1
+    for i = #r.divider + 1, need do r.divider[i] = dividerPiece(r) end
+    for i = 1, k do
+        local strength = (i - 0.5) / k
+        placePiece(r, r.divider[i], PAD + (i - 1) * DIVIDER_STEP, DIVIDER_STEP, strength)
+        placePiece(r, r.divider[k + i], PAD + width - i * DIVIDER_STEP, DIVIDER_STEP, strength)
+    end
+    placePiece(r, r.divider[need], PAD + fadeW, math.max(1, width - 2 * fadeW), 1)
+    for i = need + 1, #r.divider do
+        local piece = r.divider[i]
+        piece.glow:Hide(); piece.line:Hide(); piece.shade:Hide()
     end
 end
 
