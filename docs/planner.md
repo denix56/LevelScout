@@ -53,6 +53,12 @@ Not searched: dungeon plans (one run with its lead-up). No beam search was built
 
 The search uses its own random numbers, seeded from the zone, the level and the number of quests, so the same situation always gives the same plan. Before this work the planner did not have that property: quests were walked in memory order, and plans for identical input differed by up to 9%. Quests are now always walked by id.
 
+### Nearby insertion places
+
+`Planner.NEAR_K` (default `nil` = off = today's exact scan). When set, `R:best` does not try every place the order rules allow, only: the range's edges (`lo`, `hi`), the place right after the start, and both sides of each of the stop's K nearest stops that are in the route (the stops are ranked once per stop by straight-line `Geo.Dist`, other continents last, ties by creation number; the list is cached in `r.nbr` and rebuilt when more stops have been made). The "second best" for the regret is the second best among the candidates. `R:improve` uses the same rule for a moved run (neighbours of its first and last stop; `Planner.NEAR_IMPROVE = false` turns that part off). Routes of at most 2K + 2 stops are scanned fully. With K off or huge the plans are byte-identical to before. The work counter counts evaluated places plus list walk steps, so equal-work comparisons give a cheaper trial more rounds.
+
+Measured (8 characters, 3 salts, CPU ms = min of 2 runs, machine shared so about +-10% noise per figure): base 1017 ms/char, mean zone +7.7%, worst 0.0%, itinerary 41193 XP. K=6: 715 ms (-30%), mean +8.8%, worst -1.9%, itin 40626. K=10: 762 ms, +7.5%, worst -1.8%, itin 39300. K=16: 815 ms, +7.6%, worst -4.4%, itin 40971. K=24: 856 ms (-16%), +7.7%, worst 0.0%, itin 40582. Equal work (x0.5 / x1 / x2 of base's work), mean zone (worst): base +6.7 / +7.4 / +8.6 (0.0 each); K=6 +7.3 (-2.6) / +8.3 (-3.5) / +9.0 (-2.3); K=24 +6.7 (-0.5) / +7.3 (-0.3) / +8.7 (0.0). It is faster per plan but some zones get a little worse (worst zone below 0) and itinerary XP drops about 1.5%, so it stays off.
+
 ### Objective and polish
 
 `core/Objective.lua` and the route object in `core/Planner.lua`.
