@@ -18,6 +18,7 @@ local PAD = 10
 local HEADER_H, SUMMARY_H, BANNER_H, TABS_H, FOOTER_H = 30, 40, 30, 24, 20
 local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
+local DIVIDER_H = 12 -- a line across the list, with room above and below
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
 local SIZES = { { "Compact", 4 }, { "Normal", 7 }, { "Tall", 12 } }
@@ -258,8 +259,6 @@ local function pickupRows(view, out)
         out[#out + 1] = {
             h = (pointed and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
             current = pointed or nil, pointedWay = pointed and (way or "") or nil,
-            -- told apart from the route's steps: the heading's colour on the title and down the left edge
-            warn = true,
             pill = "PICK UP", icon = ICON.accept,
             title = string.format("%s: %d quest%s", place.name, #place.quests, #place.quests == 1 and "" or "s"),
             detail = detail,
@@ -352,10 +351,10 @@ local function routeRows(view)
                 state.skipped = nil
             end }
     end
-    -- (above the route they are followed by a heading of its own, so the route's first step
+    -- (above the route they are followed by a line across the list, so the route's first step
     -- does not read as one more quest to get)
     local above = not there and pickupRows(view, out)
-    if above and #plan.steps > 0 then out[#out + 1] = { section = "Route", h = SECTION_H } end
+    if above and #plan.steps > 0 then out[#out + 1] = { divider = true, h = DIVIDER_H } end
     if #plan.steps == 0 then
         if there then pickupRows(view, out) end
         return out
@@ -639,11 +638,11 @@ local function newRow(parent)
     r.rule:SetPoint("BOTTOMLEFT", PAD, 0)
     r.rule:SetPoint("BOTTOMRIGHT", -PAD, 0)
     r.rule:SetHeight(1)
-    -- a "Get before you go" row: a stripe down its left edge
-    r.stripe = tex(r, "ARTWORK", C.warn)
-    r.stripe:SetPoint("TOPLEFT", 2, -3)
-    r.stripe:SetPoint("BOTTOMLEFT", 2, 3)
-    r.stripe:SetWidth(2)
+    -- a divider row: a line across the list (between "Get before you go" and the route)
+    r.divider = tex(r, "ARTWORK", { C.warn[1], C.warn[2], C.warn[3], 0.85 })
+    r.divider:SetPoint("LEFT", PAD, 0)
+    r.divider:SetPoint("RIGHT", -PAD, 0)
+    r.divider:SetHeight(2)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ICON_SIZE, ICON_SIZE)
     r.rank = text(r, "GameFontNormal", C.accent, "CENTER")
@@ -684,10 +683,14 @@ end
 local function drawRow(r, m)
     r.model = m
     r:SetSize(WIDTH, m.h)
-    local isSection = m.section ~= nil
-    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.stripe }) do part:Hide() end
+    local isSection = m.section ~= nil or m.divider == true
+    for _, part in ipairs({ r.icon, r.rank, r.title, r.detail, r.right, r.rightSub, r.bar, r.fill, r.rule, r.skip, r.divider }) do part:Hide() end
     r.section:Hide()
     r:EnableMouse(not isSection)
+    if m.divider then
+        r.divider:Show()
+        return
+    end
     if isSection then
         local c = m.warn and C.warn or C.accent
         r.section:SetText(m.section)
@@ -697,7 +700,6 @@ local function drawRow(r, m)
     end
     r.rule:Show()
     if m.current then r.fill:Show() end
-    if m.warn then r.stripe:Show() end
     local alpha = m.dim and 0.55 or 1
     local left = PAD
     local top = m.current and -8 or -6
@@ -716,7 +718,7 @@ local function drawRow(r, m)
         left = TEXT_LEFT
     end
     local rightW = m.right and 58 or 0
-    local title = m.warn and C.warn or (m.current and m.step) and C.accent or C.text -- the current step reads like a quest title
+    local title = (m.current and m.step) and C.accent or C.text -- the current step reads like a quest title
     r.title:ClearAllPoints()
     r.title:SetPoint("TOPLEFT", left, top)
     r.title:SetWidth(WIDTH - left - PAD - rightW)
