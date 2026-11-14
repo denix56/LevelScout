@@ -89,6 +89,7 @@ function Format.StepDetail(step)
         if step.target then bits[#bits + 1] = step.target end
         if step.guessed then bits[#bits + 1] = "turn-in place is a guess" end
         if step.needLevel and step.kind == "accept" then bits[#bits + 1] = "needs level " .. step.needLevel end
+        if step.ready then bits[#bits + 1] = "|cff59ff59ready to turn in|r" end
     else
         local parts = step.parts or {}
         if Format.IsShared(step) then
@@ -104,7 +105,13 @@ function Format.StepDetail(step)
     end
     if step.action == "run" then
         local n = #(step.quests or {})
-        bits[#bits + 1] = string.format("%d quest%s inside", n, n == 1 and "" or "s")
+        if step.live and #step.live > 0 then
+            -- inside the dungeon: each quest's progress from the quest log, a line each
+            lines = {}
+            for i, text in ipairs(step.live) do lines[i] = text end
+        else
+            bits[#bits + 1] = string.format("%d quest%s inside", n, n == 1 and "" or "s")
+        end
     end
     if step.group then bits[#bits + 1] = "|cffffcc40group|r" end
     bits[#bits + 1] = Format.Duration((step.travel or 0) + (step.seconds or 0))

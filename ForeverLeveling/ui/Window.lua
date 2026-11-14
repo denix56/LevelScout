@@ -1039,11 +1039,14 @@ function UI.Refresh()
     if not root or not root:IsShown() then return end
     local view = Engine.view
     local plan = view.plan
-    local ready = view.status == "ready" or (view.status == "planning" and plan ~= nil)
+    -- paused (inside an instance): the last route stays, brought up to date from the quest log
+    local paused = view.status == "paused" and plan ~= nil
+    local ready = view.status == "ready" or ((view.status == "planning" or paused) and plan ~= nil)
 
     root.title:SetText(ready and view.zoneName or "ForeverLeveling")
     if ready and plan and #plan.steps > 0 then
-        root.summaryText:SetText(Format.PlanSummary(plan))
+        root.summaryText:SetText(paused and (hex(C.warn) .. (view.message or "Paused") .. "|r  |cff5f646e·|r  the route goes on outside")
+            or Format.PlanSummary(plan))
         root.rate:SetText(Format.Number(plan.rate))
         root.rate:Show(); root.rateSub:Show()
     else

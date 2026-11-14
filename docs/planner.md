@@ -485,6 +485,8 @@ Zones tab). This reverses the original design, which left dungeons out.
 
 ## The window
 
+**Inside an instance** the game gives no usable position, so nothing is planned and the waypoint is removed. The last route stays on screen, with "Paused inside an instance · the route goes on outside" above it, and its steps are brought up to date from the quest log on every log change: counts on work steps, "ready to turn in" on turn-ins, and on the dungeon's run step one line per quest ("Kobold Camp Cleanup: 3/10", "done", "not in the log"). Leaving the instance plans again as usual.
+
 `/fl` shows or hides it. So does the round button on the minimap's edge (drag it to move it
 around the minimap; the options menu can hide it), and the entry in the minimap addon list.
 

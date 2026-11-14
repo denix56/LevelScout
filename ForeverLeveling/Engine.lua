@@ -348,6 +348,43 @@ startItinerary = function(result)
     end)
 end
 
+-- Inside an instance nothing is planned (no position), but the route stays on screen: its
+-- steps are brought up to date from the quest log, so the dungeon's quests show their progress.
+local function applyLive(plan)
+    if not plan then return end
+    local byId = {}
+    for _, q in ipairs(Game.GetQuestLog()) do byId[q.id] = q end
+    for _, step in ipairs(plan.steps) do
+        for _, p in ipairs(step.parts or {}) do
+            local entry = byId[p.quest]
+            local o = entry and entry.objectives[p.index]
+            if o and type(o.need) == "number" and o.need > 0 then p.have, p.total = o.have or 0, o.need end
+        end
+        if step.action == "run" or step.kind == "turnin" then
+            local live = {}
+            for _, q in ipairs(step.quests or {}) do
+                local entry = byId[q.id]
+                local text
+                if not entry then
+                    text = "not in the log"
+                elseif entry.isComplete then
+                    text = "|cff59ff59done|r"
+                else
+                    local bits = {}
+                    for _, o in ipairs(entry.objectives) do
+                        if type(o.need) == "number" and o.need > 0 then bits[#bits + 1] = string.format("%d/%d", o.have or 0, o.need)
+                        elseif o.finished then bits[#bits + 1] = "done" end
+                    end
+                    text = #bits > 0 and table.concat(bits, ", ") or "in progress"
+                end
+                live[#live + 1] = q.name .. ": " .. text
+                if step.kind == "turnin" then step.ready = entry and entry.isComplete or nil end
+            end
+            if step.action == "run" then step.live = live end
+        end
+    end
+end
+
 local function run()
     pending = false
     local full = pendingFull
@@ -362,8 +399,9 @@ local function run()
     end
     local state, why = gather()
     if not state then
-        Tracker.Interrupt() -- no plan is shown: the step that was being timed is not followed any more
+        Tracker.Interrupt() -- no plan is followed: the step that was being timed is not timed any more
         setStatus("paused", why)
+        applyLive(Engine.view.plan)
         return publish()
     end
     lastSignature = signature(state.log)

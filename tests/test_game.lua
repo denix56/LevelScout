@@ -1173,7 +1173,51 @@ H.suite("Engine and window (real data)", function()
         eq(ns.Engine.view.status, "paused")
         contains(ns.Engine.view.message, "instance")
         eq(ns.Guide.mode, "none")
-        contains(ForeverLevelingFrame.empty.text, "instance")
+        contains(ForeverLevelingFrame.empty.text, "instance", "no route planned yet: nothing but the message")
+    end)
+
+    test("entering an instance keeps the route on screen, with the quest log's progress", function()
+        local over = {}
+        local ns = start(over)
+        local view = ns.Engine.view
+        local plan = view.plan
+        ok(plan and #plan.steps > 0)
+        -- a step working the kobolds (quest 7, 3/10 in the log)
+        local part
+        for _, s in ipairs(plan.steps) do
+            for _, p in ipairs(s.parts or {}) do if p.quest == 7 then part = p end end
+        end
+        -- in we go
+        over.inInstance = true
+        M.set("IsInInstance", function() return true end)
+        ns.Engine.Replan()
+        ok(M.settle())
+        eq(view.status, "paused")
+        ok(view.plan == plan, "the route is kept")
+        eq(ns.Guide.mode, "none", "no waypoint inside")
+        ok(ns.UI.state.models[1] and (ns.UI.state.models[1].step or ns.UI.state.models[1].section), "the rows are drawn")
+        contains(ForeverLevelingFrame.summaryText.text, "the route goes on outside")
+        ok(not ForeverLevelingFrame.empty:IsShown(), "not the empty message")
+        if part then eq({ part.have, part.total }, { 3, 10 }, "progress from the log") end
+        -- the dungeon step lists its quests' progress, a line each
+        local Format = ns.Format
+        local run = { kind = "work", action = "run", target = "Gnomeregan", quests = { { id = 7, name = "Kobold Camp Cleanup" }, { id = 33, name = "Wolves Across the Border" }, { id = 5, name = "Elsewhere" } },
+            parts = {}, travel = 0, seconds = 1800 }
+        plan.steps[#plan.steps + 1] = run
+        ns.Engine.Replan()
+        ok(M.settle())
+        local detail, lines = Format.StepDetail(run)
+        eq(lines, 4)
+        contains(detail, "Kobold Camp Cleanup: 3/10")
+        contains(detail, "Wolves Across the Border: |cff59ff59done|r")
+        contains(detail, "Elsewhere: not in the log")
+        -- out again: planned as usual
+        M.set("IsInInstance", function() return false end)
+        over.inInstance = false
+        ns.Engine.Replan(true)
+        ok(M.settle())
+        eq(view.status, "ready")
+        ok(view.plan ~= plan, "a new plan outside")
     end)
 
     test("without TomTom the game's map pin is used, and only our pin is cleared", function()
