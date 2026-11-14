@@ -1287,6 +1287,7 @@ function UI.Start()
     Engine.OnProgress(function() UI.Progress() end)
     if settings.hidden then root:Hide() else root:Show(); UI.Refresh() end
     if ns.MinimapButton then ns.MinimapButton.Start(settings) end
+    if ns.FlightMap then ns.FlightMap.Start() end
 end
 
 -- Addon compartment (the minimap addon list) click.

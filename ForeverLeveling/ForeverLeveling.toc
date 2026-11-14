@@ -50,6 +50,7 @@ Engine.lua
 ui\Format.lua
 ui\Window.lua
 ui\Minimap.lua
+ui\FlightMap.lua
 ui\Debug.lua
 
 Commands.lua
