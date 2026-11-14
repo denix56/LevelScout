@@ -63,6 +63,9 @@ function Learn.PaceFactor(store, key)
 end
 
 Learn.SPEED_KEY = "r"       -- where the travel speed is kept in the pace store (Cost.Pace's key for it)
+Learn.RIDE_KEY = "rm"       -- the same for the speed on a mount (kept apart: a walk is costed on foot or mounted)
+Learn.RIDE_TYPICAL = 11.2   -- yards per second on a mount when the data does not say (60% faster than running)
+Learn.RIDE_MIN = 3          -- samples on a mount before the character counts as riding
 Learn.SPEED_PRIOR = 12      -- the typical speed counts as this many samples of our own (two minutes of travel)
 Learn.SPEED_MEMORY = 60     -- samples after which older ones fade (ten minutes of travel)
 Learn.SPEED_MAX_RATIO = 2.5 -- a sample counts as at most this many times faster or slower than typical
@@ -71,14 +74,15 @@ Learn.SPEED_MAX_RATIO = 2.5 -- a sample counts as at most this many times faster
 --- stretch of steady travel (see ns.Tracker.OnMove). Kept in the pace store under "r" in the
 --- same form as the other paces: { n = samples counted (capped), m = mean of log(ratio) }.
 --- Returns true when the sample was taken.
-function Learn.AddSpeed(store, ratio)
+function Learn.AddSpeed(store, ratio, key)
+    key = key or Learn.SPEED_KEY
     if type(store) ~= "table" then return false end
     if type(ratio) ~= "number" or ratio ~= ratio or ratio <= 0 or ratio == math.huge then return false end
     local x = log(max(1 / Learn.SPEED_MAX_RATIO, min(Learn.SPEED_MAX_RATIO, ratio)))
-    local rec = store[Learn.SPEED_KEY]
+    local rec = store[key]
     if type(rec) ~= "table" or type(rec.n) ~= "number" or type(rec.m) ~= "number" then
         rec = { n = 0, m = 0 }
-        store[Learn.SPEED_KEY] = rec
+        store[key] = rec
     end
     rec.n = min(rec.n + 1, Learn.SPEED_MEMORY)
     rec.m = rec.m + (x - rec.m) / rec.n
@@ -87,12 +91,20 @@ end
 
 --- What to multiply the typical travel speed by: 1 with no samples, the character's own ratio
 --- once it has many; within 1/SPEED_MAX_RATIO to SPEED_MAX_RATIO whatever the store holds.
-function Learn.SpeedFactor(store)
-    local rec = type(store) == "table" and store[Learn.SPEED_KEY] or nil
+function Learn.SpeedFactor(store, key)
+    local rec = type(store) == "table" and store[key or Learn.SPEED_KEY] or nil
     if type(rec) ~= "table" or type(rec.n) ~= "number" or type(rec.m) ~= "number" or rec.n <= 0 or rec.m ~= rec.m then return 1 end
     local limit = log(Learn.SPEED_MAX_RATIO)
     local n = min(rec.n, Learn.SPEED_MEMORY)
     return exp(max(-limit, min(limit, rec.m)) * n / (n + Learn.SPEED_PRIOR))
+end
+
+--- Yards per second on a mount: `typical` (nil: RIDE_TYPICAL) adjusted to what this character
+--- has ridden, or nil while it has not been seen riding (fewer than RIDE_MIN samples).
+function Learn.RideSpeed(store, typical)
+    local rec = type(store) == "table" and store[Learn.RIDE_KEY] or nil
+    if type(rec) ~= "table" or type(rec.n) ~= "number" or rec.n < Learn.RIDE_MIN then return nil end
+    return (typical or Learn.RIDE_TYPICAL) * Learn.SpeedFactor(store, Learn.RIDE_KEY)
 end
 
 --- The typical pace (from Cost.Pace) adjusted to this character. Returns a new table.

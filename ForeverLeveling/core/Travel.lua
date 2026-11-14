@@ -24,6 +24,12 @@ Travel.CHAIN = true            -- boats, ferries and lifts can follow one anothe
 Travel.MIN_FOR_LINK = 240     -- seconds: a shorter trip inside a continent never takes a boat or a lift
 Travel.LAND_MASSES = true     -- no walking between two land masses that a boat, a ferry or a portal joins
                               -- (off: every walk on a continent is possible, over water too)
+Travel.LAND_PATH = true       -- a walk that would cross water goes round it on the land-mass grid, or swims
+Travel.SWIM = 1.5             -- a yard swum counts as this many walked (swimming is two thirds as fast)
+Travel.LAND_PATH_MAX = 4000   -- yards in a straight line: longer walks are left to the walk table
+Travel.LAND_PATH_MARGIN = 6   -- cells beyond the two ends that the way round may use
+Travel.LAND_PATH_CACHE = 20000 -- ways remembered per continent (pairs of cells); then it starts afresh
+Travel.MOUNT_UP = 3           -- seconds to get on a mount: a walk is ridden when that still makes it shorter
 Travel.TRAM_NAME = "Deeprun Tram"              -- the link's name starts with this
 Travel.TRAM_CITIES = { "Stormwind", "Ironforge" } -- its ends, by the names of their flight points
 Travel.NO_ROUTE = 1800        -- no known way between the points: a long, fixed cost
@@ -135,6 +141,125 @@ local function massAt(comps, loc)
     return m ~= 0 and (loc.c * 64 + m) or 0
 end
 
+---------------------------------------------------------------------------------------------
+-- The way round water. The grid's cells are 400 yards: a step between two cells of the same
+-- land mass costs its length, a step through a cell without one (water) or between two masses
+-- SWIM times that. The cheapest way from a's cell to b's (A*, inside the box around the two
+-- ends plus LAND_PATH_MARGIN cells) is how far the walk is at least, less one cell for where
+-- in their cells the ends are. Only looked for when the straight line crosses water; remembered
+-- per pair of cells (the grid never changes).
+---------------------------------------------------------------------------------------------
+
+local pathCache = setmetatable({}, { __mode = "k" }) -- grid -> { n, swim, [cell * 2048 + cell] = yards | false }
+local heapK, heapV, cost, seenAt, searches = {}, {}, {}, {}, 0
+local SQRT2 = math.sqrt(2)
+
+local function landPath(g, ac, ar, bc, br)
+    local rows, cols, cell, swim = g.rows, g.cols, g.cell, Travel.SWIM
+    local dc, dr = bc - ac, br - ar
+    -- does the straight line leave the land (or change land mass) at all?
+    local steps = 2 * math.max(math.abs(dc), math.abs(dr))
+    local wet, mass = false, nil
+    for s = 1, steps - 1 do
+        local c, r = floor(ac + 0.5 + dc * s / steps), floor(ar + 0.5 + dr * s / steps)
+        if not ((c == ac and r == ar) or (c == bc and r == br)) then
+            local m = cellMass(g, c, r)
+            if m == 0 or (mass and m ~= mass) then wet = true break end
+            mass = m
+        end
+    end
+    if not wet then return false end
+    local margin = Travel.LAND_PATH_MARGIN
+    local c0, c1 = math.max(0, math.min(ac, bc) - margin), math.min(cols - 1, math.max(ac, bc) + margin)
+    local r0, r1 = math.max(0, math.min(ar, br) - margin), math.min(rows - 1, math.max(ar, br) + margin)
+    local from, goal = ac * rows + ar, bc * rows + br
+    searches = searches + 1
+    local run, n = searches, 1
+    cost[from], seenAt[from] = 0, run
+    heapK[1], heapV[1] = 0, from
+    while n > 0 do
+        -- take the cheapest (a binary heap of estimate, cell)
+        local k, u = heapK[1], heapV[1]
+        local lastK, lastV = heapK[n], heapV[n]
+        n = n - 1
+        local i = 1
+        while true do
+            local child = 2 * i
+            if child > n then break end
+            if child < n and heapK[child + 1] < heapK[child] then child = child + 1 end
+            if heapK[child] >= lastK then break end
+            heapK[i], heapV[i] = heapK[child], heapV[child]
+            i = child
+        end
+        if n > 0 then heapK[i], heapV[i] = lastK, lastV end
+        if u == goal then return cost[u] end
+        local uc = floor(u / rows)
+        local ur = u - uc * rows
+        local base = cost[u]
+        -- (an entry put in before a cheaper way to this cell was found is skipped)
+        local hc, hr = math.abs(bc - uc), math.abs(br - ur)
+        if k <= base + (math.max(hc, hr) + (SQRT2 - 1) * math.min(hc, hr)) * cell + 0.001 then
+            local mu = (u == from or u == goal) and -1 or cellMass(g, uc, ur) -- (-1: an end's own cell is land)
+            for oc = -1, 1 do
+                for orow = -1, 1 do
+                    local vc, vr = uc + oc, ur + orow
+                    if (oc ~= 0 or orow ~= 0) and vc >= c0 and vc <= c1 and vr >= r0 and vr <= r1 then
+                        local v = vc * rows + vr
+                        local mv = (v == from or v == goal) and -1 or cellMass(g, vc, vr)
+                        local f = ((mu == 0 and swim or 1) + (mv == 0 and swim or 1)) / 2
+                        if mu > 0 and mv > 0 and mu ~= mv then f = swim end
+                        local t = base + ((oc ~= 0 and orow ~= 0) and SQRT2 or 1) * cell * f
+                        if seenAt[v] ~= run or t < cost[v] then
+                            cost[v], seenAt[v] = t, run
+                            -- estimate: what is left at the least, a straight diagonal-and-straight way over land
+                            local ec, er = math.abs(bc - vc), math.abs(br - vr)
+                            local est = t + (math.max(ec, er) + (SQRT2 - 1) * math.min(ec, er)) * cell
+                            n = n + 1
+                            local j = n
+                            while j > 1 do
+                                local parent = floor(j / 2)
+                                if heapK[parent] <= est then break end
+                                heapK[j], heapV[j] = heapK[parent], heapV[parent]
+                                j = parent
+                            end
+                            heapK[j], heapV[j] = est, v
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Yards the walk from a to b is at least, going round water or swimming it; nil when the
+-- straight line stays on land (or the ends are in neighbouring cells, or off the grid).
+local function landYards(comps, a, b)
+    local g = comps[a.c]
+    if not g or not (a.x and a.y and b.x and b.y) then return nil end
+    local rows, cell = g.rows, g.cell
+    local ac, ar = floor((a.x - g.x0) / cell), floor((a.y - g.y0) / cell)
+    local bc, br = floor((b.x - g.x0) / cell), floor((b.y - g.y0) / cell)
+    local dc, dr = bc - ac, br - ar
+    if dc >= -1 and dc <= 1 and dr >= -1 and dr <= 1 then return nil end
+    if ac < 0 or ar < 0 or bc < 0 or br < 0 or ac >= g.cols or bc >= g.cols or ar >= rows or br >= rows then return nil end
+    local ia, ib = ac * rows + ar, bc * rows + br
+    local key = ia < ib and ia * 2048 + ib or ib * 2048 + ia
+    local cache = pathCache[g]
+    if not cache or cache.swim ~= Travel.SWIM or cache.margin ~= Travel.LAND_PATH_MARGIN or cache.n >= Travel.LAND_PATH_CACHE then
+        cache = { n = 0, swim = Travel.SWIM, margin = Travel.LAND_PATH_MARGIN }
+        pathCache[g] = cache
+    end
+    local hit = cache[key]
+    if hit == nil then
+        -- (always from the lower cell to the higher, so both directions get the same answer)
+        if ia < ib then hit = landPath(g, ac, ar, bc, br) else hit = landPath(g, bc, br, ac, ar) end
+        hit = hit and (hit - cell) or false
+        cache[key], cache.n = hit, cache.n + 1
+    end
+    return hit or nil
+end
+
 local T = {}
 T.__index = T
 
@@ -162,7 +287,8 @@ function T:Apart(a, b)
     return ga ~= nil and ga == groups[mb]
 end
 
---- world = ns.data.world; opts = { speed = yards per second, side = "a"|"h",
+--- world = ns.data.world; opts = { speed = yards per second on foot, side = "a"|"h",
+--- ride = yards per second mounted (nil: the character does not ride),
 --- knownNodes = { [flightNodeId] = true } or nil (nil: no flight paths known),
 --- tram = "on" | "off" | "auto" (nil: auto): the Deeprun Tram; auto takes it only while the
 ---        flight between Stormwind and Ironforge is not known }.
@@ -171,6 +297,7 @@ function Travel.New(world, opts)
     opts = opts or {}
     local self = setmetatable({}, T)
     self.speed = opts.speed or 7
+    self.ride = opts.ride and opts.ride > self.speed and opts.ride or nil
     self.side = opts.side
     self.world = world
     self.links = {}
@@ -248,7 +375,7 @@ function Travel.New(world, opts)
     end
     -- the fastest we ever get over the ground in a straight line (yards per second): on foot,
     -- or the fastest flight between two flight points. For ruling links out early (see `chain`).
-    self.vmax = self.speed
+    self.vmax = self.ride or self.speed
     local known = {}
     for id in pairs(self.nodes) do known[#known + 1] = id end
     table.sort(known)
@@ -259,7 +386,8 @@ function Travel.New(world, opts)
         end
     end
     -- what the times between the links depend on (see `hops`)
-    self.chainKey = table.concat({ tostring(self.speed), tostring(self.side), table.concat(known, ","), tostring(self.tramUsed),
+    self.chainKey = table.concat({ tostring(self.speed), tostring(self.ride), tostring(Travel.MOUNT_UP),
+        tostring(Travel.LAND_PATH), tostring(Travel.SWIM), tostring(Travel.LAND_PATH_MAX), tostring(Travel.LAND_PATH_MARGIN), tostring(self.side), table.concat(known, ","), tostring(self.tramUsed),
         tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.LAND_MASSES), tostring(Travel.FLIGHT_OVERHEAD),
         tostring(Travel.MIN_WALK_FOR_FLIGHT), tostring(Travel.HUB_WALK_MIN), tostring(Travel.HUB_SECOND_MAX) }, "|")
     self.terrain = Travel.HUB_WALK and terrain(travel) or nil
@@ -301,6 +429,12 @@ function T:WalkYards(a, b, always)
     if not d then return nil end
     if self.massGroup and self:Apart(a, b) then return huge end -- no way on foot
     local yards = d * Travel.DETOUR
+    -- round the water, or through it at swimming speed, when that is more
+    if self.comps and Travel.LAND_PATH and d <= Travel.LAND_PATH_MAX then
+        -- (the way round is as crooked as any other: it takes the detour factor too)
+        local round = landYards(self.comps, a, b)
+        if round and round * Travel.DETOUR > yards then yards = round * Travel.DETOUR end
+    end
     local t = self.terrain
     if t and (always or d >= Travel.HUB_WALK_MIN) then
         local ha, hb = self:NearHubs(a), self:NearHubs(b)
@@ -319,9 +453,19 @@ function T:WalkYards(a, b, always)
     return yards
 end
 
+--- Seconds on the ground from a to b (nil, math.huge: as WalkYards). On foot, or mounted when
+--- the character rides (self.ride) and the walk is long enough to be worth getting on the
+--- mount (MOUNT_UP). (Where mounts cannot be used, in caves and buildings, is not known.)
 function T:Walk(a, b, always)
     local yards = self:WalkYards(a, b, always)
-    return yards and yards / self.speed or nil
+    if not yards then return nil end
+    local t = yards / self.speed
+    local ride = self.ride
+    if ride and t > Travel.MOUNT_UP then
+        local mounted = Travel.MOUNT_UP + yards / ride
+        if mounted < t then t = mounted end
+    end
+    return t
 end
 
 -- Shortest flight times from one node to every known node (few dozen nodes: plain Dijkstra).
