@@ -18,11 +18,6 @@ local PAD = 10
 local HEADER_H, SUMMARY_H, BANNER_H, TABS_H, FOOTER_H = 30, 40, 30, 24, 20
 local PROGRESS_H = 3 -- the bar shown while a plan is being made
 local ROW_H, ROW_CURRENT_H, SECTION_H = 36, 46, 22
--- Between "Get before you go" and the route: the last pick-up row's bottom line is drawn as a
--- light line across the list (as under the quest tracker's headers), then a little space and
--- the "Route" heading.
-local EDGE_COLOR = { 1.00, 0.93, 0.78, 0.8 }
-local ROUTE_GAP = 6 -- pixels of space between that line and the "Route" heading
 local LINE_H = 13 -- each extra line of detail on a row
 local UNDO_SECONDS = 120 -- how long the Undo row stays after skipping a quest
 local SIZES = { { "Compact", 4 }, { "Normal", 7 }, { "Tall", 12 } }
@@ -233,53 +228,19 @@ local function pointedAt(title, loc)
     return p ~= nil and at ~= nil and loc ~= nil and p.title == title and at.map == loc.map
 end
 
--- Quests for this zone whose giver stands in another zone or city: one row per place, so it
--- is seen before travelling. Shown above the route while we are not in the zone yet, below it
--- once we are.
-local function pickupRows(view, out)
-    local list = view.plan and view.plan.lists.elsewhere or {}
-    if #list == 0 then return false end
-    local places, order = {}, {}
-    for _, e in ipairs(list) do
-        local map = e.loc and e.loc.map or 0
-        if not places[map] then
-            places[map] = { name = Game.MapName(map) or "another zone", quests = {} }
-            order[#order + 1] = map
-        end
-        local q = places[map].quests
-        q[#q + 1] = e
-    end
-    out[#out + 1] = { section = "Get before you go", h = SECTION_H, warn = true }
-    for _, map in ipairs(order) do
-        local place = places[map]
-        local names = {}
-        for _, e in ipairs(place.quests) do names[#names + 1] = e.name end
-        local first = place.quests[1]
-        -- pointed at by a click: highlighted, with the way to the giver (the flight to take)
-        local pointed = pointedAt("Accept: " .. first.name, first.loc)
-        local detail, lines = table.concat(names, ", "), 1
-        local way = pointed and Format.TripText(Guide.Pointed().trip) or nil
-        if way then detail, lines = way .. "\n" .. detail, lines + tripLines(way) end
-        out[#out + 1] = {
-            h = (pointed and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
-            current = pointed or nil, pointedWay = pointed and (way or "") or nil,
-            pill = "PICK UP", icon = ICON.accept,
-            title = string.format("%s: %d quest%s", place.name, #place.quests, #place.quests == 1 and "" or "s"),
-            detail = detail,
-            tip = function()
-                local lines = { { "Get before you go" }, { "These quests are done in this zone but start in " .. place.name .. "." } }
-                for _, e in ipairs(place.quests) do lines[#lines + 1] = { e.name, right = e.at } end
-                lines[#lines + 1] = { "Click: point the arrow at the first giver", color = C.faint }
-                return lines
-            end,
-            onClick = function() if first.loc then Guide.Show({ loc = first.loc }, "Accept: " .. first.name) end end,
-        }
-    end
-    return true
-end
-
 local function zoneName(map)
     return (ns.Zones and ns.Zones.Name(map)) or Game.MapName(map) or ("Map " .. tostring(map))
+end
+
+-- A step outside the zone being planned (a giver in a city or the next zone, a turn-in far
+-- away) names its zone in the warning colour, so it is seen before setting off. `zone` is
+-- that zone's name, or nil for a step in the planned zone. On the current row the way there
+-- already starts with "In <zone>": that part is coloured.
+local function outsideTag(zone) return hex(C.warn) .. "In " .. zone .. "|r  |cff5f646e·|r  " end
+local function colourTrip(trip, zone)
+    local lead = zone and ("In " .. zone)
+    if lead and trip:sub(1, #lead) == lead then return hex(C.warn) .. lead .. "|r" .. trip:sub(#lead + 1) end
+    return trip
 end
 
 -- `text` in front of a row's detail: on its last line, where the time is (a stop shared by
@@ -343,7 +304,6 @@ local function routeRows(view)
     local out = {}
     local plan = view.plan
     if not plan then return out end
-    local there = view.here == view.zone
     local undo = state.skipped
     if undo and Game.Now() - undo.at > UNDO_SECONDS then state.skipped, undo = nil, nil end
     if undo then
@@ -355,18 +315,7 @@ local function routeRows(view)
                 state.skipped = nil
             end }
     end
-    -- (above the route the last of them ends in a light line, then the route gets a heading of
-    -- its own, so its first step does not read as one more quest to get; with no quests to get
-    -- elsewhere there is neither)
-    local above = not there and pickupRows(view, out)
-    if above and #plan.steps > 0 then
-        out[#out].edge = true
-        out[#out + 1] = { section = "Route", h = SECTION_H + ROUTE_GAP }
-    end
-    if #plan.steps == 0 then
-        if there then pickupRows(view, out) end
-        return out
-    end
+    if #plan.steps == 0 then return out end
     -- Where the itinerary leaves this zone for the next one.
     -- (`onward`: it goes on from this zone. A leave step that is not in the route any more:
     -- the next zone follows the route's end.)
@@ -419,6 +368,8 @@ local function routeRows(view)
         end
         local detail, lines = Format.StepDetail(step)
         local base, trip = detail, nil
+        local here = step.loc
+        local outside = (view.zone or 0) > 0 and here and here.map and here.map ~= view.zone and zoneName(here.map) or nil
         -- the step the waypoint follows: the first one, unless that is a quest started from an
         -- item in the bags (nothing to walk to), then the one after it
         if not guided and not step.fromBag then guided = i end
@@ -426,11 +377,20 @@ local function routeRows(view)
             -- the current step: the way from where we stand, on a line of its own (its zone
             -- when that is not the one we are in, the flight or boat to take; see UI.Tick)
             trip = Format.TripText(Guide.Trip())
-            if trip then detail, lines = trip .. "\n" .. detail, lines + tripLines(trip) end
+            if trip then
+                detail, lines = colourTrip(trip, outside) .. "\n" .. detail, lines + tripLines(trip)
+                if outside and trip:sub(1, 3) ~= "In " then base = prefixed(base, outsideTag(outside)); detail = colourTrip(trip, outside) .. "\n" .. base end
+            elseif outside then
+                detail = prefixed(detail, outsideTag(outside)) -- (standing in that zone: no way to tell, the zone still is)
+                base = detail
+            end
         else
-            -- later steps: only the zone, where it is not the zone of the step before
-            local before, here = groups[i - 1] and groups[i - 1].loc, step.loc
-            if before and here and before.map and here.map and before.map ~= here.map then
+            -- later steps: a step outside the planned zone always names it, highlighted; inside
+            -- it, the zone is named where it is not the zone of the step before (coming back)
+            local before = groups[i - 1] and groups[i - 1].loc
+            if outside then
+                detail = prefixed(detail, outsideTag(outside))
+            elseif before and here and before.map and here.map and before.map ~= here.map then
                 detail = prefixed(detail, "In " .. zoneName(here.map) .. "  |cff5f646e·|r  ")
             end
         end
@@ -439,7 +399,7 @@ local function routeRows(view)
         local highlighted = (i == 1 and Guide.Pointed() == nil and not flightFirst) or (not step.fromBag and pointedAt(Format.StepTitle(step), step.loc))
         out[#out + 1] = {
             h = ((i == 1 or highlighted) and ROW_CURRENT_H or ROW_H) + (lines - 1) * LINE_H, lines = lines,
-            base = base, trip = trip,
+            base = base, trip = trip, outside = outside,
             current = highlighted, dim = (step.tail or left) and i > 1, step = step,
             pill = Format.LABEL[step.action] or "DO", icon = ICON[step.action] or ICON["do"],
             title = Format.StepTitle(step):gsub("^Accept: ", ""):gsub("^Turn in: ", ""),
@@ -465,7 +425,6 @@ local function routeRows(view)
     end
     flightRows(math.huge)
     if onward and not left then onwardRows(it, out, groups[#groups] and groups[#groups].loc) end
-    if there then pickupRows(view, out) end
     return out
 end
 
@@ -544,9 +503,6 @@ local function zoneRows(view)
             .. string.format("%d quest%s", p.quests, p.quests == 1 and "" or "s")
         if #p.steps > 0 then detail = detail .. "  |cff5f646e·|r  " .. Format.Duration(p.seconds) end
         if trip and trip > 60 then detail = detail .. "  |cff5f646e·|r  " .. Format.Duration(trip) .. " away" end
-        if #p.lists.elsewhere > 0 then
-            detail = detail .. "  |cff5f646e·|r  " .. hex(C.warn) .. #p.lists.elsewhere .. " to get elsewhere first|r"
-        end
         if gain then
             local pct = math.floor(math.abs(gain) * 100 + 0.5)
             if pct >= 1 then
@@ -567,7 +523,6 @@ local function zoneRows(view)
                     { gain and "Counted as leaving from your zone's main hub while you are in it." or false, color = C.faint },
                     { "Whole route", right = Format.Duration(p.seconds) .. ", " .. Format.Number(p.xp) .. " XP" } }
                 local l = p.lists
-                if #l.elsewhere > 0 then lines[#lines + 1] = { "Quests to get elsewhere first", right = tostring(#l.elsewhere) } end
                 if #l.later > 0 then lines[#lines + 1] = { "Quests for a higher level", right = tostring(#l.later) } end
                 if #l.group > 0 then lines[#lines + 1] = { "Group quests", right = tostring(#l.group) } end
                 lines[#lines + 1] = { shown and "This zone is shown." or "Click: plan this zone", color = C.faint }
@@ -580,7 +535,6 @@ local function zoneRows(view)
 end
 
 local LISTS = {
-    { "elsewhere", "Get before you go", "The giver is in another zone." },
     { "later", "Later", "Needs a higher level." },
     { "group", "Needs a group", "Elite quest. Turn on \"Group quests: in the route\" in the options to plan it." },
     { "skipped", "Left out as slow", "Pays much less per minute than the rest of the route." },
@@ -601,11 +555,9 @@ local function questRows(view)
             for _, e in ipairs(list) do
                 local detail = hint
                 if key == "later" and e.needLevel then detail = "At level " .. e.needLevel
-                elseif key == "elsewhere" and e.at then
-                    detail = e.at .. (e.loc and e.loc.map and (" in " .. (Game.MapName(e.loc.map) or "another zone")) or "")
                 elseif e.reason and key ~= "ignored" then detail = e.reason:gsub("^%l", string.upper) end
                 out[#out + 1] = {
-                    h = ROW_H, title = e.name, detail = detail, dim = key ~= "elsewhere",
+                    h = ROW_H, title = e.name, detail = detail, dim = true,
                     right = (e.level or 0) > 0 and ("L" .. e.level) or nil,
                     tip = function()
                         local lines = { { e.name }, { hint } }
@@ -697,9 +649,6 @@ local function drawRow(r, m)
         r.section:Show()
         return
     end
-    -- the bottom line: the usual faint one, or the light line that closes "Get before you go"
-    local rule = m.edge and EDGE_COLOR or C.line
-    r.rule:SetColorTexture(rule[1], rule[2], rule[3], rule[4] or 1)
     r.rule:Show()
     if m.current then r.fill:Show() end
     local alpha = m.dim and 0.55 or 1
@@ -958,7 +907,6 @@ local function build()
             { (Engine.view.restedPool or 0) > 0 and "Rested" or false,
                 right = Format.Number((Engine.view.restedPool or 0) / 2) .. " bonus XP on kills" },
             { (Engine.view.groupSize or 1) > 1 and string.format("In a group of %d: kills are planned faster, their XP is shared, and quest drops are split between the members. Quest XP is unchanged.", Engine.view.groupSize) or false },
-            { #plan.lists.elsewhere > 0 and (#plan.lists.elsewhere .. " more quest(s) for this zone start elsewhere and are not counted.") or false },
             { plan.logFull and "The quest log is too full for this route: turn something in or abandon a quest." or false, color = C.warn } }
     end)
 
@@ -1299,7 +1247,7 @@ function UI.Tick()
     if m.base then
         local trip = Format.TripText(Guide.Trip())
         if (trip ~= nil) ~= (m.trip ~= nil) or (trip and tripLines(trip) ~= tripLines(m.trip)) then return UI.Refresh() end
-        if trip ~= m.trip then m.trip, m.detail = trip, trip .. "\n" .. m.base end
+        if trip ~= m.trip then m.trip, m.detail = trip, colourTrip(trip, m.outside) .. "\n" .. m.base end
     end
     local d = not m.step.fromBag and Format.Distance(Guide.Distance(m.step)) or nil
     if not d then

@@ -545,20 +545,21 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
   turned in one after another at the same NPC are one row. Click a step to point
   the arrow at it; right-click to skip its quest. Steps after "Low value from here" are the slow
   tail. Where the current step is and how to get there: see "Getting to the current step".
-- **Get before you go**: quests for the shown zone whose giver is in another zone or city are
-  named in the Route tab, one row per place: above the route while you are not in the zone yet,
-  below it once you are. The Zones tab shows the count per zone.
-  - When you stand in the giver's zone, such a quest becomes part of the route: its accept
-    step is planned there. It is not weighed out as slow (you came for it); one that cannot
-    be placed at all stays in "Get before you go". Before, standing at Archmage Ansirem's
-    spot made Ansirem's Key drop out of both the route and the list.
+- **Quests whose giver is in another zone or city** are planned like any other: the trip to
+  the giver is part of the route, and the usual value checks decide. A quest worth the trip
+  gets its accept step in the route; one that is not is left out as slow (Quests tab).
+  - A step outside the zone being planned names its zone in the warning colour ("In Alterac
+    Mountains  ·  ..."), on every such row; on the current row the way there starts with it.
+  - There was a "Get before you go" list: these quests named above the route, not weighed.
+    Standing at the giver then moved the quest into the route, where it could be weighed out
+    and vanish from both (Ansirem's Key). Removed: a quest is either in the route or left out.
 - **Zones**: the zone you are working in is always first. The others follow, best first, with
   XP per hour, a bar, and what leaving now would gain or lose over the next hour ("+12%",
   "-8%"). While you are inside your zone, the other zones are judged as if you left from its
   main hub, so walking around in it does not move their figures. Once you leave it, your real
   position counts. Click a zone to plan it.
-- **Quests**: what the route leaves out, by reason. Click a "Get before you go" quest to point
-  at its giver; click a quest you skipped to bring it back.
+- **Quests**: what the route leaves out, by reason. Click a quest to point at its giver; click a
+  quest you skipped to bring it back.
 - **Options**: re-plan, let ForeverLeveling pick the zone, lock, size (4, 7 or 12 rows, or "Custom" after dragging the corner grip; picking it again returns to the presets), scale, reset
   position.
 
@@ -620,15 +621,14 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
   - Limits: it earns no XP and is not weighed by the planner, so the route's times and XP per
     hour do not include the detour. It is worked out when the route is planned, from where
     you stood then.
-- **A row clicked in the window** (`Guide.Show`: a "Get before you go" row, a later step) gets
+- **A row clicked in the window** (`Guide.Show`: a later step, a flight point) gets
   the same treatment: the way to it is worked out with the last plan's travel object, the
   waypoint goes to the flight master or harbour first, and to the step once the ride has
   begun. That row is the highlighted one while the arrow is on it (`Guide.Pointed`), not the
-  route's first step, and a "Get before you go" row shows the way on a line of its own
-  ("In Hillsbrad Foothills  ·  fly Ironforge to Southshore  ·  6 min"). It stays so through
+  route's first step. It stays so through
   new plans (a flight, a zone change and quest events all plan again) as long as what was
-  clicked is still in the plan: the same quest to get elsewhere, the same flight point, a
-  step with the same title or at the same spot, on the same map. Once it is gone (the quest
+  clicked is still in the plan: the same flight point, a step with the same title or at the
+  same spot, on the same map. Once it is gone (the quest
   was accepted) the arrow and the highlight go back to the route's first step.
   - `Guide.Follow(step, title, travel, keepPointed)`: the Engine names the current step on
     every publish, and says whether the step pointed at by hand is still in the plan.

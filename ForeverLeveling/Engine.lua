@@ -184,16 +184,13 @@ local function note(stage, done, total, what)
 end
 
 -- Is what the arrow was pointed at by hand (a click in the window, Guide.Pointed) still in the
--- new plan: the same step, the same quest to get elsewhere, the same flight point? Matched by
+-- new plan: the same step, the same flight point, the same quest's giver? Matched by
 -- its title and its map (a giver's spot can move a little from one plan to the next).
 local function pointedStillThere(view)
     local p = Guide.Pointed and Guide.Pointed() or nil
     local at = p and p.step and p.step.loc
     if not (p and at and view.plan) then return false end
     local function same(title, loc) return title == p.title and loc ~= nil and loc.map == at.map end
-    for _, e in ipairs(view.plan.lists and view.plan.lists.elsewhere or {}) do
-        if same("Accept: " .. tostring(e.name), e.loc) then return true end
-    end
     for _, stop in ipairs(view.flightStops or {}) do
         if same("New flight point: " .. tostring(stop.name), stop.loc) then return true end
     end

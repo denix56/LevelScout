@@ -319,56 +319,41 @@ H.suite("Engine and window (real data)", function()
         eq(titles, { "A, B|+20", "C|+10", "A|+10" })
     end)
 
-    test("quests that start in another zone are named in the route: on top before going, below once there", function()
+    test("route steps outside the planned zone name it, highlighted; there is no separate pick-up list", function()
         local ns = start()
         local view = ns.Engine.view
-        local function pickupAt()
-            ns.UI.state.tab, ns.UI.state.scroll = "route", 0
-            ns.UI.Refresh()
-            for i, m in ipairs(ns.UI.state.models) do
-                if m.pill == "PICK UP" then return i, m end
+        eq(view.plan.lists.elsewhere, nil, "quests whose giver is elsewhere are planned or left out like any other")
+        -- find a ranked zone whose route has a step on another map, and show it
+        local zone, outside
+        for _, z in ipairs(view.ranked) do
+            if z.map > 0 then
+                for _, st in ipairs(z.plan.steps) do
+                    if st.loc and st.loc.map ~= z.map then zone, outside = z.map, st.loc.map; break end
+                end
+            end
+            if zone then break end
+        end
+        ok(zone, "a ranked zone's route steps outside it")
+        ns.Engine.SetZone(zone)
+        ok(M.settle())
+        ns.UI.state.tab, ns.UI.state.scroll = "route", 0
+        ns.UI.Refresh()
+        local warn, plain = 0, 0
+        for _, m in ipairs(ns.UI.state.models) do
+            ok(m.section ~= "Get before you go" and m.pill ~= "PICK UP", "no pick-up rows")
+            if m.step and m.step.loc then
+                local tagged = (m.detail or ""):find("In Map " .. m.step.loc.map, 1, true) ~= nil
+                if m.step.loc.map ~= zone and not m.guided then
+                    ok(tagged, "a later step outside the zone names it: " .. tostring(m.title))
+                    ok(m.detail:find("|cff", 1, true) and m.detail:find("|cff", 1, true) < m.detail:find("In Map", 1, true),
+                        "in the warning colour")
+                    warn = warn + 1
+                elseif m.step.loc.map == zone then
+                    plain = plain + 1
+                end
             end
         end
-        ok(#view.plan.lists.elsewhere > 0, "Elwynn has a quest whose giver is elsewhere")
-        local i, m = pickupAt()
-        ok(i and i > 2, "we are in the zone: the reminder is below the route")
-        contains(m.title, "1 quest")
-        contains(m.detail, view.plan.lists.elsewhere[1].name)
-        m.tip()
-        -- a zone we are not in yet: the reminder comes first
-        local other
-        for _, z in ipairs(view.ranked) do
-            if z.map ~= view.here and #z.plan.lists.elsewhere > 0 and #z.plan.steps > 0 then other = z.map; break end
-        end
-        ok(other, "another ranked zone has pickups elsewhere")
-        ns.Engine.SetZone(other)
-        ok(M.settle())
-        local j = pickupAt()
-        eq(j, 2, "right under the 'Get before you go' heading at the top")
-        eq(ns.UI.state.models[1].section, "Get before you go")
-        -- the last of them ends in the light line, then the route under a heading of its own
-        local models, last = ns.UI.state.models, nil
-        for i, m in ipairs(models) do if m.pill == "PICK UP" then last = i end end
-        ok(models[last].edge, "the last pick-up row's bottom line is the light one")
-        eq(models[last + 1].section, "Route")
-        ok(models[last + 1].h > models[1].h, "a little space before the Route heading")
-        ok(models[last + 2].step, "then the route itself")
-        for i = 1, last - 1 do ok(not models[i].edge, "only the last pick-up row") end
-        -- a zone with nothing to get elsewhere: no heading, no line, no Route heading
-        local plain
-        for _, z in ipairs(view.ranked) do
-            if z.map ~= view.here and #z.plan.lists.elsewhere == 0 and #z.plan.steps > 0 then plain = z.map; break end
-        end
-        ok(plain, "a ranked zone with nothing to get elsewhere")
-        if plain then
-            ns.Engine.SetZone(plain)
-            ok(M.settle())
-            for _, m in ipairs(ns.UI.state.models) do
-                ok(m.section ~= "Get before you go" and m.section ~= "Route" and not m.edge, tostring(m.section))
-            end
-        end
-        ns.Engine.SetZone(other)
-        ok(M.settle())
+        ok(warn > 0 and plain > 0)
         ForeverLevelingDB.window.collapsed = true
         ns.UI.Refresh()
         ok(ns.UI.state.models[1].current, "collapsed still shows the current step")

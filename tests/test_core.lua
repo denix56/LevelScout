@@ -406,7 +406,8 @@ H.suite("Planner", function()
     end)
 
     test("quests sharing a camp share one stop; kills count once for both", function()
-        local ns = load()
+        -- (without Far Giver, whose kills are at the same camp when its trip pays)
+        local ns = load(function(data) data.quests[8] = nil end)
         local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
         local stop
         for _, s in ipairs(plan.steps) do if s.kind == "work" and s.target == "Boar" or s.from == "Boar" then stop = s end end
@@ -440,8 +441,11 @@ H.suite("Planner", function()
         eq(listed(plan.lists.later), { 7, 9 }, "mobs 5 levels up; level requirement")
         eq(plan.lists.later[1].needLevel, 10, "High Wolves at level 10 (mob 13, cutoff 4)")
         eq(plan.lists.later[2].needLevel, 12)
-        eq(listed(plan.lists.elsewhere), { 8 }, "giver in another zone: get before you go")
-        eq(listed(plan.lists.skipped), { 10 }, "about 560 kills in a two-mob camp for 60 XP")
+        eq(plan.lists.elsewhere, nil, "no separate list for quests whose giver is in another zone")
+        local slow = {}
+        for _, id in ipairs(listed(plan.lists.skipped)) do slow[id] = true end
+        ok(slow[10], "about 560 kills in a two-mob camp for 60 XP")
+        for id in pairs(slow) do ok(id == 10 or id == 8, "only the slow camp, and the far giver when its trip does not pay: " .. id) end
         eq(listed(plan.lists.unlocated), { 11 })
         ok(not order:find("P:12", 1, true), "repeatables are not planned")
         eq(listed(plan.lists.unconfirmed), { 13 }, "no player data shows it exists in Forever")
@@ -552,7 +556,8 @@ H.suite("Planner", function()
     end)
 
     test("the same input gives the same plan, and a seed keeps the shown order", function()
-        local ns = load()
+        -- (without Far Giver: its trip to another zone is a close call that a changed log can tip)
+        local ns = load(function(data) data.quests[8] = nil end)
         local a = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
         local b = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
         eq(keys(a), keys(b))
@@ -786,23 +791,25 @@ H.suite("Dungeons", function()
         ok(inLog, "a dungeon quest in the log: offered whatever the level")
     end)
 
-    test("a quest to get elsewhere: listed from afar; at its giver it is accepted, not weighed out as slow", function()
-        local ns = load(function(data)
-            -- a quest of zone 1 whose giver stands on map 2, worth almost nothing
-            data.npcs[102] = "Far Giver|10|10|0|2|A|" .. S(2, 30, 50)
-            data.quests[41] = quest({ name = "Errand", xp = 1, starts = "n102", ends = "n100" })
-        end)
-        local function where(extra)
+    test("a quest whose giver is in another zone is planned like any other: the trip is weighed", function()
+        local function where(ns, quest_, extra)
             local p = ns.Zones.PlanZone(1, ns.Zones.Context(state(extra)))
-            for _, k in ipairs(p.order) do if k == "P:41" then return "route" end end
+            for _, k in ipairs(p.order) do if k == "P:" .. quest_ then return "route" end end
             for name, list in pairs(p.lists) do
-                for _, e in ipairs(list) do if e.id == 41 then return name end end
+                for _, e in ipairs(list) do if e.id == quest_ then return name end end
             end
             return "nowhere"
         end
-        eq(where(), "elsewhere", "standing in the zone: get it before going")
-        eq(where({ map = 2, x = 0.30, y = 0.50 }), "route", "at the giver: accepted there")
-        eq(where({ map = 2, x = 0.30, y = 0.50, ignored = { [41] = true } }), "ignored", "skipped by the player: stays out")
+        -- worth the trip (Far Giver: 900 XP, giver on map 2): its accept step is in the route
+        local ns = load()
+        eq(where(ns, 8), "route")
+        -- worth almost nothing: left out as slow, from afar and at the giver alike, never lost
+        ns = load(function(data)
+            data.quests[41] = quest({ name = "Errand", xp = 1, starts = "n102", ends = "n100" })
+        end)
+        eq(where(ns, 41), "skipped", "from afar")
+        eq(where(ns, 41, { map = 2, x = 0.50, y = 0.50 }), "skipped", "standing at the giver")
+        eq(where(ns, 41, { ignored = { [41] = true } }), "ignored", "skipped by the player")
     end)
 
     test("flight points to unlock: an unknown one close to the route is a stop where the detour is smallest", function()

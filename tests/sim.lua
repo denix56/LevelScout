@@ -52,9 +52,9 @@ print(string.format("level %d %s %s at map %d (%.1f, %.1f): %d zones planned in 
     level, faction, class, map, x, y, #ranked, elapsed * 1000, longest * 1000, yields))
 for i, z in ipairs(ranked) do
     local p = z.plan
-    print(string.format("%d. map %d (levels %s-%s)  %5.0f XP/h  %d quests, %d steps, %s, %d XP; leave after step %d; skipped %d, later %d, group %d, elsewhere %d, no location %d",
+    print(string.format("%d. map %d (levels %s-%s)  %5.0f XP/h  %d quests, %d steps, %s, %d XP; leave after step %d; skipped %d, later %d, group %d, no location %d",
         i, z.map, tostring(z.lo), tostring(z.hi), p.score, p.quests, #p.steps, hm(p.seconds), p.xp, p.peak,
-        #p.lists.skipped, #p.lists.later, #p.lists.group, #p.lists.elsewhere, #p.lists.unlocated))
+        #p.lists.skipped, #p.lists.later, #p.lists.group, #p.lists.unlocated))
 end
 do -- the next hours across zones
     local t1 = os.clock()
