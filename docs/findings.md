@@ -1,5 +1,10 @@
 # LevelScout — Verify-first findings
 
+> **This file is a historical log** of facts verified while LevelScout was designed and of the
+> design decisions taken along the way, in the order they were made. Later sections and the box
+> below supersede earlier ones where they disagree. The current state is described in
+> [../README.md](../README.md), [planner.md](planner.md) and [data-format.md](data-format.md).
+
 Date: 2026-11-12. Client: WoW: Forever **1.60.1.70888** (from `/Applications/World of Warcraft/.build.info`).
 
 Sources read:
@@ -14,21 +19,25 @@ Sources read:
 
 Paths below are relative to each addon's folder.
 
-> **Current architecture (decided 2026-11-12; supersedes the dependency plan in sections 1 and 7).**
+> **Current architecture (supersedes the dependency plan in sections 1, 2 and 7).**
 >
-> **LevelScout has no required runtime dependencies.** Its data is generated at build time by
-> `tools/import/` from two required sources, QuestieDB and ForeverDB (ForeverDB 0.58.2, GPL-3.0
-> plus an attribution term). See [data-format.md](data-format.md) and
-> [../CREDITS.md](../CREDITS.md).
->
-> - **Questie** (the addon) is no longer used. QuestieDB's data is imported with its own
->   faction/class corrections applied.
-> - **QuestDropRates** is dropped. ForeverDB's measured drop chances replace it.
+> - **QuestieDB is the one required runtime dependency** (`## Dependencies: QuestieDB`).
+>   LevelScout reads its quests, NPCs, objects, items, spawns, drop sources and rates, zone
+>   mapping and quest XP from the installed addon through its public `LibQuestieDB` API
+>   (contract 4), with QuestieDB's own faction/class corrections for the character played.
+>   Without it LevelScout stays inactive and says why.
+> - **ForeverDB** is the only source baked into the addon: `tools/import/` writes its data
+>   (ForeverDB.net data under GPL-3.0 plus an attribution term) into `LevelScout/data/`. The
+>   ForeverDB addon is not needed in game. `LevelScout/adapters/Merge.lua` merges the two at
+>   runtime.
+> - **Questie** (the addon) is not used. **QuestDropRates** is dropped; ForeverDB's measured
+>   drop chances and QuestieDB's drop rates replace it.
 > - **TomTom** remains optional.
 > - **Licence:** GPL-3.0.
 >
-> Sections 1–7 below record what was verified on the way. Their statements about Questie and
-> QuestDropRates as runtime dependencies no longer apply.
+> See [data-format.md](data-format.md) and [../CREDITS.md](../CREDITS.md). Sections 1–7 below
+> record what was verified on the way; their statements about Questie and QuestDropRates as
+> runtime dependencies no longer apply.
 
 > **Design conflicts are collected in section 7.**
 
@@ -206,8 +215,8 @@ matching Npc, Item and Object tables), so fields can be read by name.
 
 ## 3. Database coverage of Forever content
 
-I measured this offline by decoding QuestieDB's baked TOC metadata. The script is at
-`/private/tmp/claude-501/-Users-denyssenkin-foreverguide/2d5628f8-8d86-4afe-8109-c7daa5b15249/scratchpad/scripts/coverage.py`.
+I measured this offline by decoding QuestieDB's baked TOC metadata, with a one-off script (not
+kept).
 
 - 5,768 quests, 15,561 NPCs, 7,271 objects and 23,858 items in total.
 - Quest IDs of 10000 and above are a proxy for new Forever content: 1,413 in 80000–99999
@@ -332,9 +341,11 @@ Sources: [Warcraft Tavern](https://www.warcrafttavern.com/forever/news/quest-dro
 
 ---
 
-## 6. In-game checks (please run; paste the output back)
+## 6. In-game checks (proposed 2026-11-12)
 
-Run these in the open world, outside combat, with Questie loaded:
+The checks that would confirm the API table in section 4, to be run in the open world, outside
+combat, with Questie loaded. The checks still to be run against the current addon are listed in
+planner.md, "In-game checks".
 
 ```
 /dump GetBuildInfo()
@@ -350,20 +361,21 @@ Run these in the open world, outside combat, with Questie loaded:
 /dump GetXPExhaustion(), UnitXP("player"), UnitXPMax("player")
 ```
 
-- For `GetQuestLogRewardXP`: if log index 2 is a header, try 1 or 3. `C_QuestLog.GetQuestTagInfo(166)`
-  checks the Deadmines tag for a quest that is not in your log.
+- For `GetQuestLogRewardXP`: if log index 2 is a header, use 1 or 3. `C_QuestLog.GetQuestTagInfo(166)`
+  checks the Deadmines tag for a quest that is not in the log.
 
-**Kill and loot signals.** Paste this, kill three mobs and loot them, then paste the chat output:
+**Kill and loot signals.** This prints the events while three mobs are killed and looted:
 
 ```
 /run local f=CreateFrame("Frame") for _,e in ipairs({"PARTY_KILL","UNIT_DIED","CHAT_MSG_COMBAT_XP_GAIN","PLAYER_XP_UPDATE","LOOT_READY"}) do f:RegisterEvent(e) end f:SetScript("OnEvent",function(_,e,...) local t={} for i=1,select("#",...) do local v=select(i,...) t[i]=(issecretvalue and issecretvalue(v)) and "<secret>" or tostring(v) end print(GetTime(), e, table.concat(t," | ")) end)
 ```
 
-What this tells us:
+What it answers:
 
-- Does `PARTY_KILL` fire for your own kills, and is `targetGUID` readable outside instances?
-  If so, it gives exact kill timestamps and the npcId, which are needed for cycle time.
-- Is `GetLootSourceInfo(1)` readable on `LOOT_READY`?
+- Whether `PARTY_KILL` fires for the player's own kills, and whether `targetGUID` is readable
+  outside instances. If so, it gives exact kill timestamps and the npcId, which are needed for
+  cycle time.
+- Whether `GetLootSourceInfo(1)` is readable on `LOOT_READY`.
 
 ---
 
@@ -378,7 +390,12 @@ What this tells us:
 | C3 | Dungeon and elite tags come from the API, with the zone and elite-mob heuristic as fallback. |
 | C4 | Party drops default to **round-robin**: about rate ÷ k items per kill. |
 
-These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
+The plan put these in a separate dependency adapter, which was never built as a file of its
+own. C1 and C2 are superseded by the architecture at the top of this file; the QuestieDB check
+is `Merge.Check` in `LevelScout/adapters/Merge.lua`. C3 lives in `LevelScout/adapters/Game.lua`
+(the game's tag) and `LevelScout/adapters/Data.lua` (the fallback), C4 in
+`LevelScout/core/Model.lua`. C5 below was still open at this point; its later status is in
+section 8.
 
 **C5 (open). Objective counts are not in the database.**
 
@@ -400,7 +417,7 @@ These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
 - In-game check: `C_QuestLog.GetQuestObjectives` may also work for quests **not** in the log
   once their data is loaded. If so, step 3 is rarely needed.
 
-**Original analysis:**
+**Original analysis** (the options considered before the decisions above):
 
 **C1. "Questie (required)" should be "QuestieDB (required)".**
 
@@ -415,8 +432,8 @@ These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
     give exact availability.
   - Otherwise fall back to our own simpler availability check: level, race, class,
     prerequisites, exclusive-to and completed quests.
-- **Your call:** require Questie anyway (simpler, exact availability), or require only
-  QuestieDB?
+- Open question at the time: require Questie anyway (simpler, exact availability), or require
+  only QuestieDB. Decided: QuestieDB only (see the top of this file).
 
 **C2. QuestDropRates cannot supply "my personal drops-per-kill".**
 
@@ -429,8 +446,8 @@ These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
   - Ignore its personal rate.
   - Always run our own kill and loot counter, with kills taken from `PARTY_KILL` if the
     in-game check shows it is usable, and otherwise from XP gains.
-- **Your call:** is this acceptable, or do you want its personal data used with a
-  correction?
+- Open question at the time: whether its personal data should be used with a correction.
+  Decided: no; QuestDropRates was later dropped altogether (see the top of this file).
 
 **C3. Dungeon and elite flags are not database data.**
 
@@ -439,13 +456,13 @@ These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
 - This is not a contradiction, but it means the adapter's tag lookup is asynchronous and has
   heuristic fallbacks (section 3).
 - A quest whose tag is still unknown would be treated as "probably not a dungeon" using the
-  `zoneOrSort` and spawn-area test. **Please confirm.**
+  `zoneOrSort` and spawn-area test. Decided as C3 above.
 
 **C4. Party drops are round-robin, neither strictly per-player nor strictly one per kill.**
 
 - This is handled as a setting (section 5).
 - It affects the party block: k members on a collection quest need about k times the kills.
-- **Please confirm the default.**
+- Default decided as C4 above: round-robin.
 
 **Not conflicts, but they change the cost model:**
 
@@ -479,7 +496,10 @@ It is GPL-3.0 with an attribution term, and its classic data comes from CMaNGOS 
     objective for 2,002 and ForeverDB for 1,402.
   - 940 Forever-range quests ForeverDB players have not recorded yet. Riverglades is live, so
     these are real.
-- **Decision:** import both, with field-level priorities. See data-format.md.
+- **Decision:** import both, with field-level priorities. See data-format.md. (Later changed:
+  QuestieDB is now read at runtime and only ForeverDB is imported, with the same field-level
+  priorities applied by `LevelScout/adapters/Merge.lua`; see the top of this file. The import
+  result below is from the build-time import of both.)
 
 ### Import result (2026-11-12)
 
@@ -521,92 +541,21 @@ applies:
 The in-game check of `C_QuestLog.GetQuestObjectives` for quests not in the log (section 6) is
 still worth running. If it works, it closes the Forever-range gap.
 
----
+### XP for quests with no record (2026-11-13)
 
-## 9. Wowhead as a third, local-only source (2026-11-12)
-
-> **Removed on 2026-11-15.** The scraper (`tools/scrape/`), the import's `--wowhead` flag and the
-> local-build marking are gone, so the addon can be published. The only Wowhead figures left are
-> the drop rates QuestieDB itself ships under GPL-3.0. This section is kept as a record.
-
-**Plan change.** Wowhead data may be used for personal local experiments. It is never
-distributed: it stays in `local/wowhead/` (git-ignored) and is not written to `LevelScout/data/`
-by the default import. The shipped addon and its GPL-3.0 data are unchanged.
-
-**What Wowhead allows a script to reach** (checked 2026-11-12):
-
-| Endpoint | Scripted access | Used |
-|---|---|---|
-| `nether.wowhead.com/forever/tooltip/<quest\|npc\|object\|item>/<id>` (JSON, the feed for third-party tooltip embeds) | answers 200 | **yes** |
-| `www.wowhead.com/forever/quest=<id>` and the other normal pages | refused with 403 (CloudFront), and `robots.txt` disallows Anthropic's crawlers site-wide | **no** — not worked around |
-
-**What the tooltip endpoint gives:**
-
-| Type | Fields | Gap it fills |
-|---|---|---|
-| quest | name, objective text, requirement list with counts (`Kobold Vermin x 10`) | objective counts, mainly Forever-range quests (C5) |
-| npc | name, level range, creature type, rank (Normal/Elite/Rare/Boss), primary zone (AreaTable id) and spawn points (0–100) | NPCs without spawns or levels |
-| object | name, primary zone and spawn points | objects without spawns |
-| item | name, quality, item level only | nothing we need — not scraped |
-
-**What it does not give** (these live only on the normal pages, so they stay as they are): quest
-XP, drop rates, quest starters and finishers, prerequisites, spawns outside an NPC's primary
-zone.
-
-**Scrape scope** (`tools/scrape/targets.py`, computed from the current `LevelScout/data`):
-
-| Type | Selected when | IDs |
-|---|---|---|
-| quest | an objective count is unknown, or the id is Forever-range (≥10000) | 1,602 |
-| npc | no spawn spots, no level, or referenced by a quest but absent from the data | 1,328 |
-| object | no spawn spots, or referenced but absent | 132 |
-
-**How it is fetched** (`tools/scrape/wowhead_tooltips.py`): about 5 requests per second, an
-honest User-Agent, resumable, and it stops at the first 403 or 429. Output is one JSON line per
-id in `local/wowhead/{quest,npc,object}.jsonl`, with the parsed fields and the raw response.
-
-**Use in the import (built 2026-11-13):** the opt-in flag `--wowhead local/wowhead`, off by
-default. It fills objective counts only where no ForeverDB or CMaNGOS count exists (countSource
-`W`). The build is then marked local-only; see data-format.md. NPC and object spots, levels and
-ranks from the scrape are not merged yet.
-
-### Scrape result (2026-11-12)
-
-All 3,062 ids fetched; `local/wowhead/` is 1.5 MB.
-
-| Type | Fetched | On Wowhead | What came back |
-|---|---|---|---|
-| quest | 1,602 | 1,590 | 588 of the 680 quests with an unknown count have a requirement list with counts |
-| npc | 1,328 | 1,328 | spawn points for 174 of 1,309 without spots; zone only for 917; level for 18 of 209 without one |
-| object | 132 | 114 | spawn points for 31; zone only for 68 |
-
-- **Counts are the real gain.** The 92 count-gap quests without a requirement list have no
-  countable objective on Wowhead (talk-to, explore and event quests).
-- **Spawn points are a small gain.** The NPCs that came back "zone only" are mostly elites and
-  bosses in dungeon zones (Blackrock Depths 1584, Dire Maul 2557, Stratholme 2017, Naxxramas
-  3456, Scholomance 2057), where Wowhead has no map points either. The zone id still tells the
-  planner which dungeon an objective is in.
-- The tooltip endpoint gives one zone per NPC, so spawns outside the primary zone are missing.
-
-### Import with Wowhead counts and XP estimates (2026-11-13)
-
-QuestieDB had been updated on disk to 1.1.0, which added 122 quests; the scrape was topped up for
-them (1,724 quests fetched in total).
-
-| | Before (2026-11-12) | Now |
-|---|---|---|
-| Quests | 4,997 | 5,119 |
-| Classic-range quests with objectives, all counts known | 2,543 of 2,628 | 2,619 of 2,628 |
-| Forever-range quests with objectives, all counts known | 408 of 1,005 | 965 of 1,072 |
-| Quests with recorded XP | 4,226 | 4,399 |
-
-Wowhead filled 914 objective counts on 629 quests. The rise in recorded XP comes from the
-QuestieDB update, not from Wowhead.
-
-**XP for quests with no record.** The old fallback was ForeverDB's curve by level. Checked against
-the quests whose XP is known, it was off by 33% at the median and about 3x too high for quests
-without objectives (talk-to and delivery quests). The import now computes the median recorded XP by
-level and kind (`world.xpEstimate`). On the same check (each quest left out of its own group) the
-median error is 21%, and the 90th-percentile error drops from about 7x to about 3x.
+The old fallback was ForeverDB's curve by level. Checked against the quests whose XP is known, it
+was off by 33% at the median and about 3x too high for quests without objectives (talk-to and
+delivery quests). LevelScout now uses the median recorded XP by level and kind
+(`world.xpEstimate`, computed at runtime by the index from every quest; ForeverDB's curve is the
+fallback when a level has no estimate). On the same check (each quest left out of its own group)
+the median error is 21%, and the 90th-percentile error drops from about 7x to about 3x.
 `Data.GetQuestXP` returns the estimate with its quartile range, so the planner can treat it as
 uncertain.
+
+---
+
+## 9. Wowhead
+
+An earlier local-only experiment used Wowhead data; it was removed before the first release and
+nothing of it ships. The only Wowhead figures in LevelScout are the drop rates QuestieDB ships,
+which LevelScout reads from QuestieDB at runtime.

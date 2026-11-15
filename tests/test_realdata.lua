@@ -83,7 +83,7 @@ H.suite("Generated data", function()
         ok(not toc:find("Variants.lua", 1, true) and not toc:find("QuestText.lua", 1, true), "no merged files in the TOC")
     end)
 
-    test("no scraped Wowhead counts: no such count source, meta entry or file warning", function()
+    test("no Wowhead objective counts: no such count source, meta entry or file warning", function()
         local Data, D = init()
         for _, id in ipairs(Data.QuestIds()) do
             ok(not Data.Raw("quests", id):find(":W", 1, true), "quest " .. id .. " has a Wowhead count")
