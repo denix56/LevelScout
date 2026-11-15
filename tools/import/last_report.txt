@@ -1,33 +1,23 @@
-LevelScout data import report
+LevelScout data import report (the baked ForeverDB layer)
 
 client build 1.60.1.70938, generated 2026-11-15
-sources: QuestieDB 1.1.1 (contract 4), ForeverDB 0.60.4 (data 2026-11-14.852e11f0)
+source: ForeverDB 0.60.4 (data 2026-11-14.852e11f0)
+QuestieDB is read by the addon at runtime and is not part of this report.
 
 counts:
-  classic-range all counts known                2544
-  classic-range all objectives located          1535
-  classic-range giver located                   3395
-  classic-range quests                          3474
-  classic-range with XP                         3218
-  classic-range with objectives                 2629
-  dungeon quests                                172
-  dungeons                                      18
-  forever-range all counts known                562
-  forever-range all objectives located          673
-  forever-range giver located                   1539
-  forever-range quests                          1659
-  forever-range with XP                         1235
-  forever-range with objectives                 1118
-  items                                         3443
-  npcs                                          8012
-  objects                                       1040
-  quests                                        5133
-  spawn zones without a map                     24
-  variant Item                                  5
-  variant Npc                                   9
-  variant Object                                9
-  variant Quest                                 77
-
-excluded quests:
-     56  ForeverDB: classic quest players have never been offered in Forever
-    734  not in the Forever client (absent from ForeverDB's client-filtered classic table)
+  Forever quests                                1964
+  NPCs (Forever names)                          2248
+  NPCs (classic)                                3651
+  NPCs with observed levels                     3433
+  classic quests (CMaNGOS, client-filtered)     3473
+  classic quests never offered in Forever       56
+  dungeons                                      23
+  items (Forever names)                         2249
+  items with classic drop rates                 1269
+  items with measured drop rates                979
+  objects (classic)                             633
+  quests with a group size                      8
+  quests with captured XP                       2190
+  quests with captured objective counts         866
+  quests with observed spots                    1923
+  zones                                         50

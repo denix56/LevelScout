@@ -1,33 +1,34 @@
 -- tools/import/import.lua
 --
--- Builds LevelScout/data/*.lua from two required sources:
---   QuestieDB  (GPL-3.0)  quests, NPC/object spawns, drop sources and rates, prerequisites, XP,
---                         with QuestieDB's own faction/class corrections applied by its own code
+-- Builds LevelScout/data/*.lua, the baked ForeverDB layer, from one source:
 --   ForeverDB  (GPL-3.0 + attribution, includes CMaNGOS classic-db GPL-3.0)
---                         objective counts, Forever-observed quest/objective locations, measured
---                         drop rates and XP, pace (seconds per kill/item/object), travel, zones
+--              Forever quest titles and levels, CMaNGOS objective counts and prerequisites,
+--              Forever-observed quest/objective locations, measured drop rates and XP, NPC
+--              levels, pace (seconds per kill/item/object), travel, zones, dungeons
+--
+-- QuestieDB is not read here. The addon requires the QuestieDB addon and reads quests, NPCs,
+-- objects, items and its support tables from it at runtime (LevelScout/adapters/Merge.lua),
+-- with QuestieDB's corrections for the logged-in character.
 --
 -- Usage (from the repo root):
---   .tools/bin/lua5.1 tools/import/import.lua --questiedb <dir> --foreverdb <dir> [--out LevelScout/data]
+--   .tools/bin/lua5.1 tools/import/import.lua --foreverdb <dir> [--out LevelScout/data]
 --
--- Every value records its source where it matters (count source, XP source, rate source).
--- The run fails loudly when either source does not have the shape this script expects.
+-- The run fails loudly when ForeverDB does not have the shape this script expects.
 
 local here = (arg and arg[0] or ""):match("^(.*)/[^/]+$") or "."
 local function module(name) return assert(loadfile(here .. "/" .. name .. ".lua"))(here) end
-local QuestieDBLoader = module("questiedb")
 local ForeverDBLoader = module("foreverdb")
 local Writer = module("writer")
-local Merge = module("merge")
+local Layer = module("layer")
 
-local args = { out = "LevelScout/data",
-    questiedb = "/Applications/World of Warcraft/_forever_/Interface/AddOns/QuestieDB",
-    foreverdb = "/Applications/World of Warcraft/_forever_/Interface/AddOns/ForeverDB" }
+local args = { out = "LevelScout/data", foreverdb = "local/sources/ForeverDB" }
 do
     local i = 1
     while arg[i] do
         local key = arg[i]:match("^%-%-(.+)$")
-        if not key or not arg[i + 1] then error("usage: import.lua --questiedb DIR --foreverdb DIR [--out DIR]", 0) end
+        if not key or not arg[i + 1] or (key ~= "foreverdb" and key ~= "out") then
+            error("usage: import.lua --foreverdb DIR [--out DIR]", 0)
+        end
         args[key] = arg[i + 1]
         i = i + 2
     end
@@ -36,16 +37,10 @@ end
 local t0 = os.clock()
 local function log(fmt, ...) io.stderr:write(string.format("[%5.1fs] " .. fmt .. "\n", os.clock() - t0, ...)) end
 
-log("loading QuestieDB from %s", args.questiedb)
-local L, _, state = QuestieDBLoader.Load(args.questiedb, "Alliance", "WARRIOR")
-local ok, msg = L.RequireContract(4)
-if not ok then error("QuestieDB: " .. tostring(msg), 0) end
-
 log("loading ForeverDB from %s", args.foreverdb)
 local F, finfo = ForeverDBLoader.Load(args.foreverdb)
 if #finfo.failed > 0 then error("ForeverDB data files failed to load:\n  " .. table.concat(finfo.failed, "\n  "), 0) end
 
-local qdbVersion = state.metadata.QuestieDB.Version
 -- The client build ForeverDB's data was made for (first line of every ForeverDB data file).
 local build
 do
@@ -55,14 +50,16 @@ do
     if not build then error("ForeverDB: cannot read the client build from Data/QuestXP.lua", 0) end
 end
 
-local model, report = Merge.Build(L, state, F, { log = log })
+log("building the ForeverDB layer")
+local model, report = Layer.Build(F)
 model.meta = {
     build = build,
     generated = os.date("!%Y-%m-%d"),
     -- ForeverDBData is ForeverDB's daily data version (Data/Meta.lua), which changes more often than
     -- the addon version; tools/update.sh compares it with the site's manifest.
-    sources = { QuestieDB = qdbVersion, QuestieDBContract = L.contractVersion, ForeverDB = finfo.version,
-        ForeverDBData = type(F.meta) == "table" and F.meta.version or nil },
+    sources = { ForeverDB = finfo.version, ForeverDBData = type(F.meta) == "table" and F.meta.version or nil },
+    -- The QuestieDB contract the runtime merge is written against (adapters/Merge.lua).
+    requires = { QuestieDBContract = 4 },
     counts = report.counts,
 }
 
@@ -72,7 +69,7 @@ for _, f in ipairs(files) do log("  %s  %d KB", f.name, math.floor(f.bytes / 102
 
 local reportPath = here .. "/last_report.txt"
 local rf = assert(io.open(reportPath, "w"))
-rf:write(Merge.FormatReport(report, model.meta))
+rf:write(Layer.FormatReport(report, model.meta))
 rf:close()
-io.stdout:write(Merge.FormatReport(report, model.meta))
+io.stdout:write(Layer.FormatReport(report, model.meta))
 log("done; report in %s", reportPath)
