@@ -525,6 +525,10 @@ still worth running. If it works, it closes the Forever-range gap.
 
 ## 9. Wowhead as a third, local-only source (2026-11-12)
 
+> **Removed on 2026-11-15.** The scraper (`tools/scrape/`), the import's `--wowhead` flag and the
+> local-build marking are gone, so the addon can be published. The only Wowhead figures left are
+> the drop rates QuestieDB itself ships under GPL-3.0. This section is kept as a record.
+
 **Plan change.** Wowhead data may be used for personal local experiments. It is never
 distributed: it stays in `local/wowhead/` (git-ignored) and is not written to `ForeverLeveling/data/`
 by the default import. The shipped addon and its GPL-3.0 data are unchanged.

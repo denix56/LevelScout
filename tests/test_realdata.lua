@@ -38,18 +38,15 @@ H.suite("Generated data", function()
         ok(D.meta.counts.quests > 4000, "quest count")
     end)
 
-    test("Wowhead data is always labelled: counts, meta and file headers agree", function()
+    test("no scraped Wowhead counts: no such count source, meta entry or file warning", function()
         local _, D = init()
-        local hasW = false
-        for _, rec in pairs(D.quests) do if rec:find(":W", 1, true) then hasW = true; break end end
-        eq(D.meta.localOnly == true, hasW, "meta.localOnly must be set exactly when Wowhead counts are present")
-        eq(D.meta.sources.Wowhead ~= nil, hasW, "meta.sources.Wowhead")
+        for id, rec in pairs(D.quests) do ok(not rec:find(":W", 1, true), "quest " .. id .. " has a Wowhead count") end
+        eq(D.meta.localOnly, nil, "meta.localOnly")
+        eq(D.meta.sources.Wowhead, nil, "meta.sources.Wowhead")
         local f = assert(io.open(H.root .. "/ForeverLeveling/data/Quests.lua", "rb"))
         local head = f:read(1200)
         f:close()
-        eq(head:find("DO NOT DISTRIBUTE", 1, true) ~= nil, hasW, "file header warning")
-        -- Release check: RELEASE=1 ./run_tests.sh fails on a local build.
-        if os.getenv("RELEASE") then ok(not hasW, "this is a local build with Wowhead data; re-run the import without --wowhead") end
+        ok(not head:find("DO NOT DISTRIBUTE", 1, true), "file header warning")
     end)
 
     test("walk table: Stormwind to Gnomeregan is a flight to Ironforge, not a walk over the mountains", function()

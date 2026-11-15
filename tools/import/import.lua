@@ -10,11 +10,6 @@
 -- Usage (from the repo root):
 --   .tools/bin/lua5.1 tools/import/import.lua --questiedb <dir> --foreverdb <dir> [--out ForeverLeveling/data]
 --
--- Optional, for personal local builds only:
---   --wowhead local/wowhead   fill objective counts that neither source has from the Wowhead
---                             tooltip scrape (tools/scrape/). The output is then marked
---                             localOnly and must not be distributed.
---
 -- Every value records its source where it matters (count source, XP source, rate source).
 -- The run fails loudly when either source does not have the shape this script expects.
 
@@ -32,7 +27,7 @@ do
     local i = 1
     while arg[i] do
         local key = arg[i]:match("^%-%-(.+)$")
-        if not key or not arg[i + 1] then error("usage: import.lua --questiedb DIR --foreverdb DIR [--out DIR] [--wowhead DIR]", 0) end
+        if not key or not arg[i + 1] then error("usage: import.lua --questiedb DIR --foreverdb DIR [--out DIR]", 0) end
         args[key] = arg[i + 1]
         i = i + 2
     end
@@ -60,18 +55,7 @@ do
     if not build then error("ForeverDB: cannot read the client build from Data/QuestXP.lua", 0) end
 end
 
-local wowheadCounts, wowheadInfo
-if args.wowhead then
-    local path = args.wowhead .. "/quest_counts.tsv"
-    log("loading Wowhead counts from %s (local build; do not distribute the output)", path)
-    local n
-    wowheadCounts, n = Merge.ReadWowheadCounts(path)
-    local f = io.open(args.wowhead .. "/scraped.txt", "rb")
-    wowheadInfo = string.format("tooltips %s, %d quests", f and (f:read("*l") or "?") or "?", n)
-    if f then f:close() end
-end
-
-local model, report = Merge.Build(L, state, F, { log = log, wowheadCounts = wowheadCounts })
+local model, report = Merge.Build(L, state, F, { log = log })
 model.meta = {
     build = build,
     generated = os.date("!%Y-%m-%d"),
@@ -81,10 +65,6 @@ model.meta = {
         ForeverDBData = type(F.meta) == "table" and F.meta.version or nil },
     counts = report.counts,
 }
-if wowheadCounts then
-    model.meta.sources.Wowhead = wowheadInfo
-    model.meta.localOnly = true -- contains Wowhead data: personal use only, never distribute
-end
 
 log("writing %s", args.out)
 local files = Writer.Write(args.out, model)

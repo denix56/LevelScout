@@ -250,7 +250,6 @@ Limits:
   "Learning from play", travel speed). There is still one speed for all walking: the planner does
   not know where you can ride.
 - **Weapon upgrade bonus.**
-- Wowhead's NPC and object zones, spawn points and levels are scraped but not merged.
 
 ## Learning from play (`core/Learn.lua`, `Tracker.lua`)
 

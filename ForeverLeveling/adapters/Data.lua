@@ -16,7 +16,7 @@ local floor, tonumber, concat = math.floor, tonumber, table.concat
 Data.EXPECTED_FIELDS = { quest = 30, npc = 7, object = 2, item = 4 }
 
 local KIND = { c = "kill", o = "object", i = "item", e = "event", r = "reputation", x = "other" }
-local COUNT_SOURCE = { C = "CMaNGOS", F = "ForeverDB", Q = "QuestieDB", W = "Wowhead" }
+local COUNT_SOURCE = { C = "CMaNGOS", F = "ForeverDB", Q = "QuestieDB" }
 local XP_SOURCE = { f = "ForeverDB", q = "QuestieDB" }
 local RATE_SOURCE = { f = "ForeverDB", c = "QuestieDB correction", m = "CMaNGOS", w = "Wowhead", k = "CMaNGOS" }
 local FLAG = { d = "dungeon", r = "raid", g = "group", p = "repeatable", y = "daily", w = "weekly",
@@ -117,10 +117,6 @@ function Data.Init(player)
     st.build = D.meta.build
     st.generated = D.meta.generated
     st.sources = D.meta.sources
-    st.localOnly = D.meta.localOnly and true or false
-    if st.localOnly then
-        st.notes[#st.notes + 1] = "local data build: contains Wowhead data, for personal use only (do not distribute)"
-    end
     if player.clientBuild and D.meta.build and player.clientBuild ~= D.meta.build then
         st.notes[#st.notes + 1] = string.format(
             "data was made for client %s, this client is %s; some quests may be missing or changed",

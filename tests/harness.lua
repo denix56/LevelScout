@@ -101,10 +101,15 @@ end
 --- Run the tests; with `filter`, only those whose name contains it (./run_tests.sh "live progress").
 function H.run(filter)
     local passed, failed = 0, 0
+    local times = os.getenv("TIMES") and {} or nil -- TIMES=1 ./run_tests.sh: the slowest tests at the end
     for _, t in ipairs(tests) do
         local ok, err = true, nil
         local chosen = not filter or t.name:lower():find(filter:lower(), 1, true)
-        if chosen then ok, err = xpcall(t.fn, debug.traceback) end
+        if chosen then
+            local t0 = os.clock()
+            ok, err = xpcall(t.fn, debug.traceback)
+            if times then times[#times + 1] = { os.clock() - t0, t.name } end
+        end
         if not chosen then
             -- left out
         elseif ok then
@@ -113,6 +118,13 @@ function H.run(filter)
             failed = failed + 1
             io.write("FAIL ", t.name, "\n  ", tostring(err):gsub("\n", "\n  "), "\n")
         end
+    end
+    if times then
+        table.sort(times, function(a, b) return a[1] > b[1] end)
+        local total = 0
+        for _, x in ipairs(times) do total = total + x[1] end
+        for i = 1, math.min(25, #times) do io.write(string.format("%7.2fs  %s\n", times[i][1], times[i][2])) end
+        io.write(string.format("%7.2fs  total CPU in tests\n", total))
     end
     io.write(string.format("%d passed, %d failed\n", passed, failed))
     return failed == 0

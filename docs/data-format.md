@@ -16,12 +16,6 @@ hand. They are read only by `ForeverLeveling/adapters/Data.lua`.
 has changed format. ForeverDB is not installed in the game folder; a copy is kept in
 `local/sources/ForeverDB` (git-ignored), so pass `--foreverdb local/sources/ForeverDB`.
 
-**Optional local source: `--wowhead local/wowhead`.** Fills objective counts that neither source
-has from the Wowhead tooltip scrape. The output is then a **local build**: `meta.localOnly` is
-true, `meta.sources.Wowhead` is set, every data file's header says "DO NOT DISTRIBUTE", and
-`/zr status` shows a note. `RELEASE=1 ./run_tests.sh` fails on a local build. To make a build
-that can be shared, re-run the import without the flag.
-
 **How sources are read.**
 - QuestieDB is loaded by running its own code in a sandbox (`tools/import/sandbox.lua`). The
   sandbox has no io, os or module loading. `tools/import/client.lua` stands in for the client:
@@ -100,12 +94,8 @@ including its "objective first" hints). Each entry is `<kind><ids>:<count>:<coun
 | Part | Values |
 |---|---|
 | kind | `c` kill (ids = every NPC that gives credit), `o` object, `i` item, `e` event/area, `r` reputation (id = faction, count = value), `x` other |
-| countSource | `C` CMaNGOS (via ForeverDB), `F` ForeverDB player capture, `Q` QuestieDB (events, reputation), `W` Wowhead (local builds only), empty = unknown |
+| countSource | `C` CMaNGOS (via ForeverDB), `F` ForeverDB player capture, `Q` QuestieDB (events, reputation), empty = unknown |
 
-A Wowhead count is used only when the objective has no count from the other sources. A Wowhead
-requirement line is matched to an objective by the name of an NPC, object or item the objective
-lists. If exactly one objective and one requirement line are left over, they are paired; anything
-more ambiguous stays unknown.
 
 ### `ns.data.questText[id]`
 
@@ -188,16 +178,3 @@ the base record. An empty string means "does not exist for this faction or class
   ForeverDB's client-filtered list instead. Tags come from the game API at runtime, with data
   flags and an elite-mob heuristic as fallback.
 - NPC patrol paths (QuestieDB waypoints) are not imported. Spawn points only.
-
-## Local-only Wowhead data
-
-`tools/scrape/wowhead_tooltips.py` writes `local/wowhead/{quest,npc,object}.jsonl`. This is
-Wowhead's data, kept for personal experiments only. It is git-ignored and is not part of
-`ForeverLeveling/data/`. See findings.md section 9 for the scope and the planned opt-in import flag.
-
-| File | Record |
-|---|---|
-| `quest_counts.tsv` | `questId, count, name` per requirement line; what the import reads |
-| `quest.jsonl` | `id, why, found, name, text, req = [{name, count}], raw` |
-| `npc.jsonl` | `id, why, found, name, minLevel, maxLevel (-1 = "??"), type, rank, zone (AreaTable id), coords = {floor: [[x, y]]}, raw` |
-| `object.jsonl` | `id, why, found, name, zone, coords, raw` |

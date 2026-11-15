@@ -152,65 +152,6 @@ end
 
 local CAPTURE_KIND = { c = "c", i = "i", o = "o", e = "e", s = "x", r = "x", x = "x" }
 
---- Reads the Wowhead requirement export (tools/scrape/wowhead_tooltips.py):
---- one line per requirement, "questId<TAB>count<TAB>name", in the quest's own order.
---- Returns { [questId] = { {name, count}, ... } } and the number of quests.
-function M.ReadWowheadCounts(path)
-    local f, err = io.open(path, "rb")
-    if not f then error("Wowhead: cannot open " .. path .. " (" .. tostring(err) .. "); run tools/scrape/wowhead_tooltips.py", 0) end
-    local out, n = {}, 0
-    for line in f:lines() do
-        local id, count, name = line:match("^(%d+)\t(%d+)\t(.+)$")
-        if id then
-            id = tonumber(id)
-            if not out[id] then out[id] = {}; n = n + 1 end
-            out[id][#out[id] + 1] = { name = name, count = tonumber(count) }
-        end
-    end
-    f:close()
-    if n == 0 then error("Wowhead: no requirement lines in " .. path .. " (format changed?)", 0) end
-    return out, n
-end
-
-local function nameKey(s) return (tostring(s or ""):lower():gsub("[^%w]+", "")) end
-
---- Fills objectives that still have no count from Wowhead's requirement list.
---- A requirement is matched to an objective by name (the name of any NPC, object or item the
---- objective lists). When exactly one objective and one requirement are left over, they are paired.
---- `nameOf(kind, id)` returns the entity's name. Returns the number of counts filled.
-function M.MatchWowheadCounts(objs, reqs, nameOf)
-    local used, filled = {}, 0
-    local open = {}
-    for _, ob in ipairs(objs) do
-        if not ob.count and (ob.k == "c" or ob.k == "o" or ob.k == "i") then
-            local hit
-            for ri, r in ipairs(reqs) do
-                if not used[ri] then
-                    local want = nameKey(r.name)
-                    for _, id in ipairs(ob.ids) do
-                        if want ~= "" and nameKey(nameOf(ob.k, id)) == want then hit = ri; break end
-                    end
-                    if hit then break end
-                end
-            end
-            if hit then
-                used[hit] = true
-                ob.count, ob.src = reqs[hit].count, "W"
-                filled = filled + 1
-            else
-                open[#open + 1] = ob
-            end
-        end
-    end
-    local left = {}
-    for ri in ipairs(reqs) do if not used[ri] then left[#left + 1] = ri end end
-    if #open == 1 and #left == 1 then
-        open[1].count, open[1].src = reqs[left[1]].count, "W"
-        filled = filled + 1
-    end
-    return filled
-end
-
 --- Typical XP of quests like this one, for quests whose XP no source has recorded.
 --- Groups the quests with known XP by level and kind and takes the median and quartiles:
 ---   d = dungeon or raid quest, o = has objectives, t = no objectives (talk-to, delivery)
@@ -266,8 +207,6 @@ function M.Build(L, state, F, opts)
     local log = opts.log or function() end
     local report = { excluded = {}, counts = {}, notes = {} }
     local function count(key, n) report.counts[key] = (report.counts[key] or 0) + (n or 1) end
-    local wowheadCounts = opts.wowheadCounts -- optional, local builds only (see docs/data-format.md)
-    local wowheadFilled = {}                 -- [questId] = counts filled (base pass)
 
     -- Required ForeverDB tables: fail loudly if the format changed.
     for _, name in ipairs({ "qcQuests", "qfQuests", "qcNpc", "qcObj", "qcItem", "qcGone", "qcExcl", "qfPoi",
@@ -483,18 +422,6 @@ function M.Build(L, state, F, opts)
         end
     end
 
-    -- Names for matching Wowhead requirement lines to objectives.
-    local function entityName(kind, id)
-        if kind == "c" then
-            return F.qfNpcNames[id] or (L.Npc.Exists(id) and L.Npc.Get(id, "name"))
-                or (F.qcNpc[id] and split(F.qcNpc[id], "|")[1]) or nil
-        elseif kind == "o" then
-            return (L.Object.Exists(id) and L.Object.Get(id, "name")) or (F.qcObj[id] and split(F.qcObj[id], "|")[1]) or nil
-        elseif kind == "i" then
-            return (type(F.qfItems[id]) == "string" and F.qfItems[id]) or (L.Item.Exists(id) and L.Item.Get(id, "name")) or nil
-        end
-    end
-
     local function buildQuest(id)
         local q = universe[id] == "q" and qdbQuest(id) or nil
         local qc, qf = record(F.qcQuests[id]), record(F.qfQuests[id])
@@ -550,10 +477,6 @@ function M.Build(L, state, F, opts)
             for _, c in ipairs(captured) do objs[#objs + 1] = { k = c.k, ids = {}, count = c.count, src = "F" } end
         else
             matchCapturedCounts(objs, captured)
-        end
-        if wowheadCounts and wowheadCounts[id] then
-            local n = M.MatchWowheadCounts(objs, wowheadCounts[id], entityName)
-            if n > 0 then wowheadFilled[id] = n end
         end
         for _, ob in ipairs(objs) do
             if ob.k == "c" then for _, n in ipairs(ob.ids) do refNpc[n] = true end
@@ -812,12 +735,6 @@ function M.Build(L, state, F, opts)
         if n > 0 then count("variant " .. dt, n) end
     end
     M.Coverage(report, quests, questSpots, npcs, objects, items)
-    if wowheadCounts then
-        local nq2, nc = 0, 0
-        for id, n in pairs(wowheadFilled) do if quests[id] then nq2, nc = nq2 + 1, nc + n end end
-        count("wowhead: quests with a count filled", nq2)
-        count("wowhead: objective counts filled", nc)
-    end
 
     if type(F.routeMaps) ~= "table" or not next(F.routeMaps) then error("ForeverDB: ns.routeMaps is missing (format changed?)", 0) end
     local links = {}
@@ -971,10 +888,6 @@ function M.FormatReport(report, meta)
     for k in pairs(report.counts) do keys[#keys + 1] = k end
     sort(keys)
     for _, k in ipairs(keys) do lines[#lines + 1] = string.format("  %-45s %d", k, report.counts[k]) end
-    if meta.localOnly then
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = "LOCAL BUILD: contains Wowhead data (" .. tostring(meta.sources.Wowhead) .. "). Do not distribute."
-    end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "excluded quests:"
     for reason, n in pairs(report.excluded) do lines[#lines + 1] = string.format("  %5d  %s", n, reason) end

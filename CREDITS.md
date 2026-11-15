@@ -24,7 +24,7 @@ attribution term (GPL-3.0 section 7(b)). The term reads:
 How ForeverLeveling complies with this term:
 - Every generated data file starts with that line. A test (`tests/test_realdata.lua`) enforces
   it.
-- The attribution appears here, in the addon's TOC notes, and in game under `/zr about`.
+- The attribution appears here, in the addon's TOC notes, and in game under `/fl about`.
 
 ForeverLeveling takes the following from ForeverDB:
 - objective counts;
@@ -43,7 +43,7 @@ from it, with QuestieDB's own faction and class corrections applied:
 - quests and their structure;
 - NPC and object spawns;
 - item drop sources;
-- drop rates from Wowhead and CMaNGOS data;
+- drop rates, which QuestieDB compiled from Wowhead and CMaNGOS data;
 - prerequisites, race and class requirements;
 - quest XP;
 - zone mapping and race/class masks.
