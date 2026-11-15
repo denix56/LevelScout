@@ -8,7 +8,7 @@ local RED, YELLOW, GREY = "|cffff5555", "|cffffcc00", "|cffaaaaaa"
 
 ns.CREDITS = {
     "Data from ForeverDB.net (https://foreverdb.net)",
-    "Quest data read at runtime from the QuestieDB addon (https://github.com/Questie/Questie), GPL-3.0",
+    "Quest data read at runtime from the QuestieDB addon (https://github.com/Questie/QuestieDB), GPL-3.0",
     "Classic data from CMaNGOS classic-db (https://github.com/cmangos/classic-db), GPL-3.0",
     "LevelScout is free software under the GNU GPL v3.0; see LICENSE, NOTICE.txt and CREDITS.md",
 }

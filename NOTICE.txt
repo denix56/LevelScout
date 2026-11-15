@@ -71,7 +71,7 @@ Data from ForeverDB.net (https://foreverdb.net)
       line; the attribution appears in this file, in CREDITS.md, in the
       addon's TOC notes and in game under /ls about.
 
-   b. QuestieDB (https://github.com/Questie/Questie), read at runtime
+   b. QuestieDB (https://github.com/Questie/QuestieDB), read at runtime
       The database addon of the Questie project, GPL-3.0, a required
       dependency (https://www.curseforge.com/wow/addons/questiedb). Not
       shipped with LevelScout. LevelScout reads from the installed copy,
@@ -90,7 +90,8 @@ Data from ForeverDB.net (https://foreverdb.net)
 
 3. Tools in the source repository (not shipped in the addon)
    tools/import/vendor/LibDeflate.lua, by Haoqian He, zlib License (notice
-   kept in the file). Used by the import tool only.
+   kept in the file). Used by the import tools and the tests only; not
+   shipped in the addon.
 
 4. World of Warcraft
    World of Warcraft, WoW Forever and their names, places and icons are

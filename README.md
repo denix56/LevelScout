@@ -35,7 +35,7 @@ Source: https://github.com/denix56/LevelScout
 | `LevelScout/ui/` | The window (`/ls`) |
 | `docs/planner.md` | How the planner works, what is not built, in-game checks |
 | `tests/` | Standalone Lua 5.1 harness with mocks of the client and the dependencies |
-| `docs/findings.md` | Verified facts about the client and the data sources, plus open decisions |
+| `docs/findings.md` | Historical log of verified facts about the client and the data sources, and of design decisions |
 | `docs/data-format.md` | Record layouts, source priorities, how to run the import |
 | `.github/` | CI: tests, releases, the daily data update (see Continuous integration) |
 

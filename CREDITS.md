@@ -46,7 +46,7 @@ LevelScout takes the following from ForeverDB:
 - travel data (flight paths and times, hubs, walking distances);
 - the list of classic quests that exist in the Forever client.
 
-### QuestieDB (https://github.com/Questie/Questie), read at runtime
+### QuestieDB (https://github.com/Questie/QuestieDB), read at runtime
 
 QuestieDB is the database addon of the Questie project, licensed under GPL-3.0
 (https://www.curseforge.com/wow/addons/questiedb). LevelScout requires it and reads from the
@@ -66,10 +66,11 @@ The open World of Warcraft Classic 1.12 world database, by the CMaNGOS project a
 contributors, licensed under GPL-3.0. It reaches LevelScout through ForeverDB (classic objective
 counts, prerequisites and spawns; shipped) and through QuestieDB (read at runtime).
 
-### LibDeflate (import tool only)
+### LibDeflate (import tools and tests only)
 
 `tools/import/vendor/LibDeflate.lua`, by Haoqian He, is under the zlib License (notice kept in
-the file). It is used by the import tool only and is not shipped in the addon.
+the file). It is used by the import tools and the tests only (`tools/import/client.lua`, loaded
+by the ForeverDB import and by the QuestieDB loader the tests use); not shipped in the addon.
 
 ## Trademarks
 

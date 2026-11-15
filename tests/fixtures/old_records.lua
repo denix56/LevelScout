@@ -1,5 +1,5 @@
 -- tests/fixtures/old_records.lua: records the build-time importer wrote before QuestieDB became a
--- runtime dependency (main 29c587a, LevelScout/data), for Horde WARLOCK: the base
+-- runtime dependency (written to LevelScout/data by an earlier version of the importer), for Horde WARLOCK: the base
 -- record or its faction/class variant. A sample: every 50th quest, 80th NPC, 35th item, 10th object, and
 -- every record that had a variant for this character. Test data only (not shipped). Data: ForeverDB.net
 -- (https://foreverdb.net), QuestieDB (GPL-3.0) and CMaNGOS classic-db (GPL-3.0); see NOTICE.txt.
