@@ -69,8 +69,7 @@ README are left out. The version is the git tag: the TOC's `## Version` is the p
 `@project-version@` keyword (unpackaged, `/fl about` shows `dev`). The release notes are
 `CHANGELOG.md`.
 
-To build the zip locally (no upload, no API key needed). `release.sh` needs bash 4.3 or newer
-(macOS ships 3.2; `.tools/bin/bash` is a local build), and it packs only committed files:
+To build the zip locally (no upload, no API key needed):
 
 ```
 mkdir -p .tools/packager
@@ -79,9 +78,16 @@ curl -fsSLo .tools/packager/release.sh https://raw.githubusercontent.com/BigWigs
 unzip -l .release/ForeverLeveling-*.zip
 ```
 
-`-d` skips every upload (do not add `-z`: that skips making the zip). The zip and the unpacked
-folder land in `.release/` (git-ignored). Tag the commit first (`git tag v0.1.0`) to get a zip
-named after the version; untagged, the version is the commit hash.
+- `-d` skips every upload. Do not add `-z`: that skips making the zip.
+- `release.sh` needs bash 4.3 or newer. macOS ships 3.2; `.tools/bin/bash` is a local build.
+- It packs only committed files (untracked files are left out), so commit first.
+- It finds the checkout by its `.git` folder, so it does not work inside a git worktree (where
+  `.git` is a file). There, build from a plain clone:
+  `git clone --branch <branch> <path to this repo> /tmp/fl-build && cd /tmp/fl-build` and run
+  `release.sh` from that folder by its full path.
+- The zip and the unpacked folder land in `.release/` (git-ignored), named
+  `ForeverLeveling-<version>-forever.zip`. On a tagged commit (`git tag -a v0.1.0`) the version is
+  the tag; otherwise it is the commit hash and the build counts as an alpha.
 
 Upload ids: the CurseForge project id and the Wago project id go in
 `ForeverLeveling/ForeverLeveling.toc` as `## X-Curse-Project-ID:` and `## X-Wago-ID:` (there are
