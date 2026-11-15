@@ -210,7 +210,10 @@ local function run(char, overrides, salt, budget)
     out.xp60, out.xp120 = xpWithin(top, 3600), xpWithin(top, 7200)
     if ITIN then
         local t1 = os.clock()
+        ns.Zones.itinWork = 0
+        ns.Zones.itinStats = { calls = 0, differs = 0 }
         local it = ns.Zones.Itinerary(state, ctx, ranked)
+        out.itinWork, out.itinDiffers = ns.Zones.itinWork, ns.Zones.itinStats.differs
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
     end
@@ -306,7 +309,7 @@ end
 -- Per config: aggregates over characters (and per salt, for the standard error).
 local totals = {}
 local header = string.format("%-28s %-13s %8s %8s %8s %9s %9s %8s %8s %9s", "character", "settings", "best", "mean", "worst", "top zone", "CPU ms", "stall ms", "work k", "ms/kwork")
-if ITIN then header = header .. string.format(" %9s %8s", "itin XP", "itin ms") end
+if ITIN then header = header .. string.format(" %9s %8s %8s %6s", "itin XP", "itin ms", "itinwk k", "differ") end
 print(header)
 -- ratio of CPU ms to work for base, per character: the calibration other configs are held to
 local calibration = {}
@@ -319,12 +322,14 @@ for i, char in ipairs(CHARACTERS) do
         local runs = results[ci][i]
         if runs then
             local bests, means, worsts, tops, mss, longs, works, itinXP, itinMs = {}, {}, {}, {}, {}, {}, {}, {}, {}
+            local itinW, itinD = {}, {}
             for si = 1, #SALTS do
                 local res = runs[si]
                 local sum, n, best, worst, top = compare(results[1][i][1], res, os.getenv("VERBOSE") and si == 1, config[1])
                 bests[si], means[si], worsts[si], tops[si] = best, n > 0 and sum / n or 0, worst, top
                 mss[si], longs[si], works[si] = res.ms, res.longest, res.work
                 itinXP[si], itinMs[si] = res.itinXP or 0, res.itinMs or 0
+                itinW[si], itinD[si] = res.itinWork or 0, res.itinDiffers or 0
                 local t = totals[ci] or { sum = {}, n = {}, top = {}, chars = 0, ms = 0, longest = 0, worst = 1e9, work = 0, itinXP = 0, itinMs = 0 }
                 totals[ci] = t
                 t.sum[si], t.n[si], t.top[si] = (t.sum[si] or 0) + sum, (t.n[si] or 0) + n, (t.top[si] or 0) + top
@@ -333,13 +338,14 @@ for i, char in ipairs(CHARACTERS) do
             local t = totals[ci]
             t.chars, t.ms, t.longest = t.chars + 1, t.ms + mean(mss), math.max(t.longest, mean(longs))
             t.work, t.itinXP, t.itinMs = t.work + mean(works), t.itinXP + mean(itinXP), t.itinMs + mean(itinMs)
+            t.itinWork, t.itinDiff = (t.itinWork or 0) + mean(itinW), (t.itinDiff or 0) + mean(itinD)
             local work = mean(works)
             local ratio = work > 0 and mean(mss) / (work / 1000) or 0
             local flag = (calibration[i] and ratio > 0 and math.abs(ratio / calibration[i] - 1) > 0.2) and "*" or " "
             local line = string.format("%-28s %-13s %+7.1f%% %+7.1f%% %+7.1f%% %+8.1f%% %9.0f %8.1f %8.0f %8.2f%s",
                 ci == 1 and (char[1] .. " " .. char[8]) or "", config[1], mean(bests), mean(means), mean(worsts), mean(tops),
                 mean(mss), mean(longs), work / 1000, ratio, flag)
-            if ITIN then line = line .. string.format(" %9.0f %8.0f", mean(itinXP), mean(itinMs)) end
+            if ITIN then line = line .. string.format(" %9.0f %8.0f %8.0f %6.2f", mean(itinXP), mean(itinMs), mean(itinW) / 1000, mean(itinD)) end
             print(line)
         end
     end
@@ -390,6 +396,8 @@ for ci, config in ipairs(CONFIGS) do
         local p1, p2 = paired(ci, "itinXP"), paired(ci, "xp120")
         local judged = ITIN and p1 or p2
         local cost = string.format("%8.0f %8.0f", t.work / t.chars / 1000, t.ms / t.chars)
+        if ITIN then print(string.format("  [%s] itin ms/char %.1f, itin work k/char %.0f, refined winner differs from unrefined in %.2f of %d chars (per salt mean)",
+            config[1], t.itinMs / t.chars, (t.itinWork or 0) / t.chars / 1000, t.itinDiff or 0, t.chars)) end
         local v = ci == BASE and "(base)" or verdict(judged)
         if ITIN then
             print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d %s  %s", config[1], "itinerary 2 h", p1.xp, p1.vs, p1.mean, p1.se, p1.worst, p1.worse, t.chars, cost, v))

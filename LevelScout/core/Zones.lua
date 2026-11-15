@@ -644,6 +644,10 @@ Zones.MIN_STAY = 600           -- a zone is not visited for less than this (the 
 -- a worse itinerary (5% and 11% less XP), so the full search is kept.
 Zones.ITINERARY_ROUNDS = 40 -- with ITINERARY_WARM: the later zones start from their ranked plans
 Zones.KEEP_ITINERARY = 1.05    -- a different order of zones replaces the shown one only when 5% better
+Zones.REFINE_TOP = nil         -- nil/1: only the best order is planned again; n: the best n orders (by the first estimate)
+Zones.REFINE_KEY = "order"     -- "order": one candidate per order of maps; "pair": one per (first, second) zone
+Zones.itinWork = 0             -- (for the bench) work of the later zones' plans, summed over calls
+Zones.itinStats = { calls = 0, differs = 0, refinedWorse = 0 }
 Zones.SHORT_IN_HAND = true     -- the zone on screen may be left after less than MIN_STAY: we are in it already
 
 -- Step indices after which a plan may be left: its best moment, the first turn-in after each
@@ -863,7 +867,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     -- Try every order (or only `order`, a list of maps; or only those starting in `first`),
     -- every leave point (or only `fixed[n]` for the n-th zone), with `swap[map]` in place of
     -- that zone's plan when it is not the first zone.
-    local function search(order, fixed, swap, depthMax, first)
+    local function search(order, fixed, swap, depthMax, first, collect)
         local best
         local segs, used = {}, {}
         local function go(depth, time, xp, loc)
@@ -879,6 +883,20 @@ function Zones.Itinerary(state, ctx, ranked, opts)
                         if not best or xp + gain > best.xp then
                             best = { xp = xp + gain, segments = {} }
                             for i = 1, depth do best.segments[i] = segs[i] end
+                        end
+                        if collect and depth >= 2 then
+                            local key = segs[1].map .. "-" .. segs[2].map
+                            if depth >= 3 and Zones.REFINE_KEY ~= "pair" then key = key .. "-" .. segs[3].map end
+                            local cur = collect[key]
+                            if not cur then
+                                cur = { key = key, xp = -1 }
+                                collect[key] = cur
+                                collect[#collect + 1] = cur
+                            end
+                            if xp + gain > cur.xp then
+                                cur.xp, cur.segments = xp + gain, {}
+                                for i = 1, depth do cur.segments[i] = segs[i] end
+                            end
                         end
                         if depth < (depthMax or Zones.ITINERARY_STOPS) and (not order or order[depth + 1]) then
                             used[z.map] = true
@@ -905,7 +923,9 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     end
 
     local single = search(nil, nil, nil, 1)
-    local best = search()
+    local topK = Zones.REFINE_TOP and Zones.REFINE_TOP > 1 and Zones.REFINE_TOP or nil
+    local pool = topK and {} or nil
+    local best = search(nil, nil, nil, nil, nil, pool)
     if not best then return nil end
     -- keep the shown order of zones unless another is clearly better
     -- (zones at its front with nothing left by now are finished: the rest of the order stands)
@@ -916,13 +936,18 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             if #order > 0 or open[seg.map] then order[#order + 1] = seg.map end
         end
         local kept = #order > 0 and search(order) or nil
-        if kept and #kept.segments == #order and best.xp <= kept.xp * Zones.KEEP_ITINERARY then best = kept end
+        if kept and #kept.segments == #order and best.xp <= kept.xp * Zones.KEEP_ITINERARY then best = kept; pool = nil end
     end
     -- The zones after the first as they will really be found: each is planned again from where
     -- the one before is left, at the level reached by then, with that zone's turned-in quests
     -- done and the quests still held in the log (see `project`). The moment to leave each zone
     -- is chosen with the zones before it settled. A zone with nothing to do by then is dropped,
     -- with everything after it.
+    local memo, planId, nextId = {}, {}, 0
+    local function idOf(plan)
+        if not planId[plan] then nextId = nextId + 1; planId[plan] = nextId end
+        return planId[plan]
+    end
     local function refine(cand)
         if not cand or #cand.segments < 2 or not cand.segments[1].leave then return cand end
         local order = {}
@@ -930,9 +955,17 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         local fixed, swap = { cand.segments[1].leave }, {}
         local st, cx, plan, leave, carried = state, ctx, cand.segments[1].plan, cand.segments[1].leave, nil
         local got = cand
+        local prefix = idOf(plan) .. ":" .. leave
         for depth = 2, #order do
             local after
             part()
+            -- the same first zone plan, leave step and next zone give the same projected state and re-plan
+            local mkey = prefix .. ":" .. order[depth]
+            local m = memo[mkey]
+            local again
+            if m then
+                after, carried, again = m.after, m.carried, m.again
+            else
             after, carried = project(st, cx, plan, leave, carried)
             after.checkpoint = state.checkpoint
             after.memory = nil -- a projected state never reads or writes the memory
@@ -942,9 +975,13 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             -- start from the order this zone was ranked with: today's state, not the projected one,
             -- but most of the route is the same (what is done or gone by then is left out)
             local ranked_ = rankedPlan[order[depth]]
-            local again = Zones.PlanZone(order[depth], cx2, nil, nil, { readOnly = true,
+            again = Zones.PlanZone(order[depth], cx2, nil, nil, { readOnly = true,
                 warm = Zones.ITINERARY_WARM and ranked_ and (ranked_.searchOrder or ranked_.order) or false,
                 weights = ranked_ and ranked_.search and ranked_.search.weights or nil })
+            Zones.itinWork = Zones.itinWork + (again.work or 0)
+            memo[mkey] = { after = after, carried = carried, again = again, cx2 = cx2 }
+            end
+            local cx2 = memo[mkey].cx2
             if #again.steps == 0 then
                 for i = #order, depth, -1 do order[i] = nil end
                 got = search(order, fixed, swap)
@@ -957,16 +994,46 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             if not seg or not seg.leave then break end -- nothing follows: every zone in it is planned again
             fixed[depth] = seg.leave
             st, cx, plan, leave = after, cx2, again, seg.leave
+            prefix = prefix .. ":" .. seg.leave .. ":" .. idOf(again)
         end
         return got
     end
     -- an itinerary must beat simply staying in one zone
-    local function settle(cand)
+    -- With REFINE_TOP = n: the n best candidates (one per order, or per first pair) by the first
+    -- estimate are each planned again; the best of them by its refined XP is the one that settles.
+    local function pickTop(list, cand)
+        local cands = {}
+        for _, c in ipairs(list) do cands[#cands + 1] = c end
+        table.sort(cands, function(a, b)
+            if a.xp ~= b.xp then return a.xp > b.xp end
+            return a.key < b.key
+        end)
+        local top, bestRef = nil, nil
+        for i = 1, math.min(topK, #cands) do
+            local r = refine(cands[i])
+            if r and #r.segments >= 2 and single and r.xp > single.xp and (not bestRef or r.xp > bestRef.xp) then
+                bestRef, top = r, i
+            end
+        end
+        local st = Zones.itinStats
+        st.calls = st.calls + 1
+        -- does the refined winner come from another order than the unrefined winner?
+        if bestRef and cand and #cand.segments >= 2 then
+            local same = #bestRef.segments == #cand.segments
+            for i = 1, #cand.segments do
+                if not bestRef.segments[i] or bestRef.segments[i].map ~= cand.segments[i].map then same = false end
+            end
+            if not same then st.differs = st.differs + 1 end
+        end
+        return bestRef or single
+    end
+    local function settle(cand, list)
+        if topK and list and #list > 0 then return pickTop(list, cand) end
         local refined = refine(cand)
         if refined and #refined.segments >= 2 and single and refined.xp > single.xp then return refined end
         return single
     end
-    if #best.segments >= 2 then best = settle(best) end
+    if #best.segments >= 2 then best = settle(best, pool) end
     if not best then return nil end
     -- Against staying: the best itinerary that starts in the shown zone, worked out the same
     -- way. (When that turns out better than the one found, it is the answer.)
@@ -976,8 +1043,17 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             here = best.xp
         else
             local stay = search(nil, nil, nil, 1, opts.shown)
-            local onward = search(nil, nil, nil, nil, opts.shown)
-            if onward and #onward.segments >= 2 then onward = refine(onward) end
+            local pool2 = topK and {} or nil
+            local onward = search(nil, nil, nil, nil, opts.shown, pool2)
+            if onward and #onward.segments >= 2 then
+                if topK and #pool2 > 0 then
+                    local pre = onward
+                    onward = pickTop(pool2, pre)
+                    if onward == single then onward = refine(pre) end -- (as before: compared with `stay` below)
+                else
+                    onward = refine(onward)
+                end
+            end
             if stay and (not onward or onward.xp < stay.xp) then onward = stay end
             if onward then
                 here = onward.xp
