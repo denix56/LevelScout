@@ -37,6 +37,7 @@ Source: https://github.com/denix56/LevelScout
 | `tests/` | Standalone Lua 5.1 harness with mocks of the client and the dependencies |
 | `docs/findings.md` | Verified facts about the client and the data sources, plus open decisions |
 | `docs/data-format.md` | Record layouts, source priorities, how to run the import |
+| `.github/` | CI: tests, releases, the daily data update (see Continuous integration) |
 
 ## Running tests
 
@@ -129,8 +130,50 @@ Upload ids: the CurseForge project id (1806231) is in `LevelScout/LevelScout.toc
 exists (a commented placeholder is there to fill in). Both can also be given on the command line
 as `-p` and `-a`. Dependencies go in `.pkgmeta` as CurseForge slugs: QuestieDB (`questiedb`)
 is set as required; ForeverDB (optional) is a placeholder until its slug is confirmed.
-Uploads to CurseForge, Wago and GitHub will be done by CI later (the packager's GitHub Action,
-with the API tokens as repository secrets); nothing here uploads.
+Uploads to CurseForge and GitHub are done by CI (see Continuous integration); nothing here
+uploads.
+
+## Continuous integration
+
+GitHub Actions, in `.github/workflows/`:
+
+| Workflow | When | What |
+|---|---|---|
+| `test.yml` (job `test`) | every pull request; pushes to `main` (not pushes to other branches); by hand | `./run_tests.sh -j <cores>` under Lua 5.1 (Ubuntu's `lua5.1`), with the real QuestieDB for the real-data tests. A newer push to a pull request cancels its older run. |
+| `release.yml` | a pushed tag `v*` that is on `main` | the tests, then the BigWigs packager: `LevelScout-<tag>.zip` uploaded to CurseForge (project id from the TOC) and to a GitHub release with `CHANGELOG.md` as the notes. No Wago or WoWInterface upload. |
+| `update-data.yml` | daily at 05:17 UTC; by hand | `tools/update.sh`. When ForeverDB published newer data and the update passes (import, count check, tests), it opens or updates a pull request from `data/foreverdb` to `main` with `LevelScout/data/` and `tools/import/last_report.txt`. Never pushes to `main`; a failed update fails the run (GitHub mails the failure). |
+
+QuestieDB in CI is the Forever zip of a pinned QuestieDB release, downloaded from
+`https://github.com/Questie/QuestieDB/releases` and checked against its SHA-256 (version and
+checksum in `.github/actions/setup/action.yml`; change both to move to a newer QuestieDB). The
+release's zip is the same addon CurseForge serves. ForeverDB's downloads are cached between
+data-update runs; `update.sh` re-checks them against the manifest.
+
+The data pull request is opened with the workflow's own `GITHUB_TOKEN`, and GitHub does not start
+`pull_request` runs for such pull requests. The update itself already ran the full suite on the
+new data, and the workflow then starts `test.yml` on `data/foreverdb` by hand
+(`workflow_dispatch`), which puts the `test` check on the pull request's commit. To run it again,
+push to the branch or close and reopen the pull request.
+
+Set up once on GitHub (Settings of the repository):
+
+1. Secrets and variables, Actions: add the secret `CF_API_KEY`, a CurseForge API token
+   (https://authors.curseforge.com/#/settings/api-tokens, from an account that may upload to
+   project 1806231).
+2. Actions, General, Workflow permissions: tick "Allow GitHub Actions to create and approve pull
+   requests" (the data update opens its pull request with `GITHUB_TOKEN`). The default "Read
+   repository contents" permission is fine: each workflow asks for what it needs.
+3. Optional, once `test` has run: a branch protection rule (or ruleset) for `main` that requires
+   the status check `test`.
+
+To cut a release:
+
+1. On `main`, put the new version's notes at the top of `CHANGELOG.md` and commit.
+2. Tag that commit and push the tag: `git tag -a v0.1.0 -m "LevelScout 0.1.0"` and
+   `git push origin v0.1.0`. A tag with `alpha` or `beta` in it is uploaded as that release
+   type.
+3. `release.yml` runs the tests, packages and uploads. The CurseForge file is tagged with the
+   game version the TOC's `## Interface:` gives (16001: WoW Forever 1.60.1).
 
 ## Installing for in-game testing
 
