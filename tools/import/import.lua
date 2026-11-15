@@ -1,6 +1,6 @@
 -- tools/import/import.lua
 --
--- Builds ForeverLeveling/data/*.lua from two required sources:
+-- Builds LevelScout/data/*.lua from two required sources:
 --   QuestieDB  (GPL-3.0)  quests, NPC/object spawns, drop sources and rates, prerequisites, XP,
 --                         with QuestieDB's own faction/class corrections applied by its own code
 --   ForeverDB  (GPL-3.0 + attribution, includes CMaNGOS classic-db GPL-3.0)
@@ -8,7 +8,7 @@
 --                         drop rates and XP, pace (seconds per kill/item/object), travel, zones
 --
 -- Usage (from the repo root):
---   .tools/bin/lua5.1 tools/import/import.lua --questiedb <dir> --foreverdb <dir> [--out ForeverLeveling/data]
+--   .tools/bin/lua5.1 tools/import/import.lua --questiedb <dir> --foreverdb <dir> [--out LevelScout/data]
 --
 -- Every value records its source where it matters (count source, XP source, rate source).
 -- The run fails loudly when either source does not have the shape this script expects.
@@ -20,7 +20,7 @@ local ForeverDBLoader = module("foreverdb")
 local Writer = module("writer")
 local Merge = module("merge")
 
-local args = { out = "ForeverLeveling/data",
+local args = { out = "LevelScout/data",
     questiedb = "/Applications/World of Warcraft/_forever_/Interface/AddOns/QuestieDB",
     foreverdb = "/Applications/World of Warcraft/_forever_/Interface/AddOns/ForeverDB" }
 do

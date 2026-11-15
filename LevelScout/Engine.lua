@@ -426,7 +426,7 @@ local function run()
     local full = pendingFull
     pendingFull = false
     if not Data.usable then
-        setStatus("error", Data.status.message or "ForeverLeveling's data is not usable")
+        setStatus("error", Data.status.message or "LevelScout's data is not usable")
         return publish()
     end
     if not Data.IsIndexBuilt() then
@@ -601,7 +601,7 @@ function Engine.Replan(full)
     end)
 end
 
---- Show a zone (nil: let ForeverLeveling choose).
+--- Show a zone (nil: let LevelScout choose).
 function Engine.SetZone(map)
     chardb.zone = map
     chardb.route = nil
@@ -832,9 +832,37 @@ function handlers.UI_INFO_MESSAGE(_, message)
             Engine.Replan(true)
         end
     else
-        Engine.view.flightNote = "New flight point found. Open the flight map once so ForeverLeveling can use it."
+        Engine.view.flightNote = "New flight point found. Open the flight map once so LevelScout can use it."
         ns.Print(Engine.view.flightNote)
         publish()
+    end
+end
+
+-- The addon's earlier names, newest first: ForeverLeveling, and before it ZoneRouter.
+Engine.OLD_SAVED = {
+    { "LevelScoutDB", "ForeverLevelingDB", "ZoneRouterDB" },
+    { "LevelScoutCharDB", "ForeverLevelingCharDB", "ZoneRouterCharDB" },
+}
+
+-- Settings saved under an earlier name are taken over once. The game reads saved variables
+-- only from the files named after the addon's folder (SavedVariables/LevelScout.lua), so the
+-- old tables are there only if an old file (ForeverLeveling.lua, ZoneRouter.lua) was copied to
+-- that name; the TOC declares the old names so that such a copy is loaded. The newest old
+-- table with data is used while LevelScout's own is empty; then the old ones are cleared, so
+-- they are not written back. The old files themselves are left as they are.
+local function adoptOldSettings()
+    for _, names in ipairs(Engine.OLD_SAVED) do
+        local current = rawget(_G, names[1])
+        if type(current) ~= "table" or next(current) == nil then
+            for i = 2, #names do
+                local old = rawget(_G, names[i])
+                if type(old) == "table" and next(old) ~= nil then
+                    _G[names[1]] = old
+                    break
+                end
+            end
+        end
+        for i = 2, #names do _G[names[i]] = nil end
     end
 end
 
@@ -842,13 +870,10 @@ end
 function Engine.Start()
     if started then return end
     started = true
-    -- The addon used to be called ZoneRouter. If its saved settings were carried over (the old
-    -- SavedVariables file copied to the new name), adopt them once.
-    if type(ForeverLevelingDB) ~= "table" and type(rawget(_G, "ZoneRouterDB")) == "table" then ForeverLevelingDB = ZoneRouterDB end
-    if type(ForeverLevelingCharDB) ~= "table" and type(rawget(_G, "ZoneRouterCharDB")) == "table" then ForeverLevelingCharDB = ZoneRouterCharDB end
-    ForeverLevelingDB = type(ForeverLevelingDB) == "table" and ForeverLevelingDB or {}
-    ForeverLevelingCharDB = type(ForeverLevelingCharDB) == "table" and ForeverLevelingCharDB or {}
-    db, chardb = ForeverLevelingDB, ForeverLevelingCharDB
+    adoptOldSettings()
+    LevelScoutDB = type(LevelScoutDB) == "table" and LevelScoutDB or {}
+    LevelScoutCharDB = type(LevelScoutCharDB) == "table" and LevelScoutCharDB or {}
+    db, chardb = LevelScoutDB, LevelScoutCharDB
     chardb.ignored = type(chardb.ignored) == "table" and chardb.ignored or {}
     chardb.knownNodes = type(chardb.knownNodes) == "table" and chardb.knownNodes or {}
     -- which zone a spot recorded on a continent map is in: the game knows the real borders
@@ -875,7 +900,7 @@ function Engine.Start()
     Engine.db, Engine.chardb = db, chardb
     completed = Game.GetCompletedQuests()
     if not Data.usable then
-        setStatus("error", Data.status.message or "ForeverLeveling's data is not usable")
+        setStatus("error", Data.status.message or "LevelScout's data is not usable")
         return publish()
     end
     Geo.Init(Data.World())

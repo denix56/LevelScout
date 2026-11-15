@@ -1,4 +1,4 @@
--- tests/test_realdata.lua: the generated ForeverLeveling/data files themselves.
+-- tests/test_realdata.lua: the generated LevelScout/data files themselves.
 -- Every record must parse, references must resolve, spot checks must match known facts,
 -- and every file must carry the credit lines the licences require.
 local H, M = ...
@@ -43,7 +43,7 @@ H.suite("Generated data", function()
         for id, rec in pairs(D.quests) do ok(not rec:find(":W", 1, true), "quest " .. id .. " has a Wowhead count") end
         eq(D.meta.localOnly, nil, "meta.localOnly")
         eq(D.meta.sources.Wowhead, nil, "meta.sources.Wowhead")
-        local f = assert(io.open(H.root .. "/ForeverLeveling/data/Quests.lua", "rb"))
+        local f = assert(io.open(H.root .. "/LevelScout/data/Quests.lua", "rb"))
         local head = f:read(1200)
         f:close()
         ok(not head:find("DO NOT DISTRIBUTE", 1, true), "file header warning")
@@ -109,7 +109,7 @@ H.suite("Generated data", function()
     test("every file carries the ForeverDB credit line and licence notices", function()
         for _, f in ipairs(H.tocFiles()) do
             if f:match("^data/") then
-                local fh = assert(io.open(H.root .. "/ForeverLeveling/" .. f, "rb"))
+                local fh = assert(io.open(H.root .. "/LevelScout/" .. f, "rb"))
                 local head = fh:read("*l") .. "\n" .. fh:read("*l") .. "\n" .. fh:read("*l")
                 fh:close()
                 ok(head:find("^%-%- Data: ForeverDB%.net %(https://foreverdb%.net%)"), f .. ": ForeverDB credit line")

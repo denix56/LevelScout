@@ -2,7 +2,7 @@
 -- the test harness passes the same pair, so modules never depend on globals for wiring.
 local ADDON, ns = ...
 
-ns.name = ADDON or "ForeverLeveling"
+ns.name = ADDON or "LevelScout"
 
 -- The TOC's "## Version" holds the packager's project-version keyword, which BigWigs
 -- release.sh replaces with the git tag. Run from the repository (unpackaged) or outside the
@@ -17,9 +17,9 @@ end
 ns.version = addonVersion()
 
 -- Exposed for /dump debugging only. Code inside the addon uses `ns`.
-_G.ForeverLeveling = ns
+_G.LevelScout = ns
 
-local PREFIX = "|cffffd100ForeverLeveling|r: "
+local PREFIX = "|cffffd100LevelScout|r: "
 
 function ns.Print(fmt, ...)
     local msg = select("#", ...) > 0 and string.format(fmt, ...) or tostring(fmt)

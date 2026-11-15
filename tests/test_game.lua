@@ -129,16 +129,16 @@ H.suite("Commands", function()
     test("login, /zr status, /zr quest, /zr about, /zr log, /zr pos (real data)", function()
         installGame()
         M.login()
-        ok(ForeverLeveling.Data.usable, "data usable")
+        ok(LevelScout.Data.usable, "data usable")
         slash("status")
-        contains(output(), "data: client build " .. ForeverLeveling.data.meta.build)
+        contains(output(), "data: client build " .. LevelScout.data.meta.build)
         contains(output(), "TomTom: ok")
         slash("quest 7")
         contains(output(), "Kobold Camp Cleanup")
         contains(output(), "obj 1 kill x10 (CMaNGOS)")
         contains(output(), "available false - in quest log")
         slash("quest 1")
-        contains(output(), "quest 1: not in ForeverLeveling's data")
+        contains(output(), "quest 1: not in LevelScout's data")
         slash("about")
         contains(output(), "Data from ForeverDB.net (https://foreverdb.net)")
         slash("log")
@@ -147,12 +147,12 @@ H.suite("Commands", function()
         contains(output(), "uiMapID 1429")
     end)
 
-    test("/fl zone builds the index asynchronously, then reports", function()
+    test("/ls zone builds the index asynchronously, then reports", function()
         E.noSearch(installGame())
         M.login()
-        ok(not ForeverLeveling.Data.IsIndexBuilt(), "login does not block on the index")
+        ok(not LevelScout.Data.IsIndexBuilt(), "login does not block on the index")
         ok(M.settle(), "background work finishes")
-        ok(ForeverLeveling.Data.IsIndexBuilt())
+        ok(LevelScout.Data.IsIndexBuilt())
         slash("zone")
         contains(output(), "map 1429: ")
     end)
@@ -161,7 +161,7 @@ H.suite("Commands", function()
         M.install()
         H.loadAddon(H.runtimeFiles())
         M.login()
-        contains(output(), "ForeverLeveling's data files are missing")
+        contains(output(), "LevelScout's data files are missing")
         slash("quest 7")
         contains(output(), "data not usable")
         slash("about")
@@ -181,17 +181,17 @@ H.suite("Engine and window (real data)", function()
         local step = view.plan.steps[1]
         ok(step.loc and step.loc.map == 1429)
         -- the window
-        ok(ForeverLevelingFrame:IsShown())
-        eq(ForeverLevelingFrame.title.text, "Map 1429", "no map names in the test client")
-        contains(ForeverLevelingFrame.summaryText.text, "steps")
-        ok(tonumber((ForeverLevelingFrame.rate.text:gsub("k", ""))), "XP per hour is shown")
-        eq(ForeverLevelingFrame.rate.text, ns.Format.Number(view.plan.score),
+        ok(LevelScoutFrame:IsShown())
+        eq(LevelScoutFrame.title.text, "Map 1429", "no map names in the test client")
+        contains(LevelScoutFrame.summaryText.text, "steps")
+        ok(tonumber((LevelScoutFrame.rate.text:gsub("k", ""))), "XP per hour is shown")
+        eq(LevelScoutFrame.rate.text, ns.Format.Number(view.plan.score),
             "the header shows the rate judged on at least an hour, not a short route's pace")
         local texts = E.rowTexts(ns)
         ok(#texts >= 5, "rows are drawn")
         ok(ns.UI.rows[1].model.current, "the first row is the current step")
-        eq(ForeverLevelingFrame.logText.text, "Log 2/40")
-        eq(ForeverLevelingFrame.status.text, "TomTom arrow")
+        eq(LevelScoutFrame.logText.text, "Log 2/40")
+        eq(LevelScoutFrame.status.text, "TomTom arrow")
     end)
 
     test("the surplus goal: the first ranking works R out, the next one starts from the last ranking's best score", function()
@@ -281,7 +281,7 @@ H.suite("Engine and window (real data)", function()
             end
         end
         ok(warn > 0 and plain > 0)
-        ForeverLevelingDB.window.collapsed = true
+        LevelScoutDB.window.collapsed = true
         ns.UI.Refresh()
         ok(ns.UI.state.models[1].current, "collapsed still shows the current step")
     end)
@@ -321,7 +321,7 @@ H.suite("Engine and window (real data)", function()
             for _, q in ipairs(s.quests) do ok(q.id ~= id, "the skipped quest is out of the route") end
         end
         -- Quests tab lists it; clicking brings it back
-        ForeverLevelingFrame.tabButtons[3].scripts.OnClick(ForeverLevelingFrame.tabButtons[3], "LeftButton")
+        LevelScoutFrame.tabButtons[3].scripts.OnClick(LevelScoutFrame.tabButtons[3], "LeftButton")
         eq(UI.state.tab, "quests")
         local found
         for i = 1, 40 do
@@ -329,14 +329,14 @@ H.suite("Engine and window (real data)", function()
                 if r:IsShown() and r.model and r.model.title == name then found = r end
             end
             if found then break end
-            ForeverLevelingFrame.list.scripts.OnMouseWheel(ForeverLevelingFrame.list, -1)
+            LevelScoutFrame.list.scripts.OnMouseWheel(LevelScoutFrame.list, -1)
         end
         ok(found, "the skipped quest is listed under Quests")
         found.scripts.OnClick(found, "LeftButton")
         ok(M.settle())
         ok(not ns.Engine.IsIgnored(id))
         -- Zones tab: click another zone
-        ForeverLevelingFrame.tabButtons[2].scripts.OnClick(ForeverLevelingFrame.tabButtons[2], "LeftButton")
+        LevelScoutFrame.tabButtons[2].scripts.OnClick(LevelScoutFrame.tabButtons[2], "LeftButton")
         local other
         for _, r in ipairs(UI.rows) do
             if r:IsShown() and r.model and r.model.rightSub and not r.model.current and not r.model.itinerary then other = other or r end
@@ -370,7 +370,7 @@ H.suite("Engine and window (real data)", function()
         ok(M.settle())
         ok(ns.Engine.view.zone ~= 1429, "the clicked zone is shown")
         eq(UI.state.tab, "route")
-        eq(ForeverLevelingCharDB.zone, ns.Engine.view.zone, "the choice is saved")
+        eq(LevelScoutCharDB.zone, ns.Engine.view.zone, "the choice is saved")
     end)
 
     test("a level-up plans everything again, at the new level", function()
@@ -405,7 +405,7 @@ H.suite("Engine and window (real data)", function()
         M.fire("GROUP_ROSTER_UPDATE")
         ok(M.settle())
         eq(ns.Engine.view.groupSize, 3)
-        contains(ForeverLevelingFrame.logText.text, "Group of 3")
+        contains(LevelScoutFrame.logText.text, "Group of 3")
         M.fire("GROUP_ROSTER_UPDATE")
         eq(#M.timers, 0, "same size: nothing to re-plan")
         size = 0
@@ -416,7 +416,7 @@ H.suite("Engine and window (real data)", function()
         -- (a re-plan need not be the first plan step for step, so the totals are close, not equal;
         -- shared between three they would be well under half)
         H.near(killXP(), solo, solo * 0.10, "back to solo numbers")
-        ok(not ForeverLevelingFrame.logText.text:find("Group", 1, true))
+        ok(not LevelScoutFrame.logText.text:find("Group", 1, true))
     end)
 
     test("party members' quests are read from the game; the options toggle group quests", function()
@@ -441,7 +441,7 @@ H.suite("Engine and window (real data)", function()
         M.clock = M.clock + 5000
         ns.Engine.SetRouteElite(false)
         ok(M.settle())
-        eq(ForeverLevelingCharDB.routeElite, false)
+        eq(LevelScoutCharDB.routeElite, false)
         for _, s in ipairs(ns.Engine.view.plan.steps) do ok(not s.group, "no group steps when listed only") end
     end)
 end)

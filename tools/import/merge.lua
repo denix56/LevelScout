@@ -1,7 +1,7 @@
 -- tools/import/merge.lua
 --
 -- Merges QuestieDB (through its own LibQuestieDB API, corrections applied) and ForeverDB's data
--- tables into ForeverLeveling's compact model. Field priorities are documented in docs/data-format.md.
+-- tables into LevelScout's compact model. Field priorities are documented in docs/data-format.md.
 
 local M = {}
 
@@ -879,7 +879,7 @@ function M.Coverage(report, quests, questSpots, npcs, objects, items)
 end
 
 function M.FormatReport(report, meta)
-    local lines = { "ForeverLeveling data import report", "",
+    local lines = { "LevelScout data import report", "",
         string.format("client build %s, generated %s", meta.build, meta.generated),
         string.format("sources: QuestieDB %s (contract %s), ForeverDB %s (data %s)", tostring(meta.sources.QuestieDB),
             tostring(meta.sources.QuestieDBContract), tostring(meta.sources.ForeverDB),

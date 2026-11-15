@@ -7,7 +7,7 @@
 -- and on the classic one (TaxiFrame with TaxiButton1..n), whichever the client opens.
 -- The modern map's pins come from a pool and are reused for other flight points, so the ring
 -- is put on the right pin again every FlightMap.EVERY seconds while the map is open.
--- /fl taxi prints what it sees (FlightMap.Describe).
+-- /ls taxi prints what it sees (FlightMap.Describe).
 
 local _, ns = ...
 local Game, Guide = ns.Game, ns.Guide
@@ -17,7 +17,7 @@ ns.FlightMap = FlightMap
 
 FlightMap.EVERY = 0.3 -- seconds between looks while the flight map is open
 FlightMap.PIN_TEMPLATE = "FlightMap_FlightPointPinTemplate"
-FlightMap.TOOLTIP = "ForeverLeveling: fly here"
+FlightMap.TOOLTIP = "LevelScout: fly here"
 local RING = "Interface\\Buttons\\UI-ActionButton-Border"
 local COLOR = { 0.35, 1, 0.45 }
 
@@ -161,7 +161,7 @@ function FlightMap.Refresh()
     end
 end
 
---- What the highlight sees right now, for /fl taxi (with a flight master's map open).
+--- What the highlight sees right now, for /ls taxi (with a flight master's map open).
 function FlightMap.Describe()
     local out = {}
     local dest = FlightMap.Destination()

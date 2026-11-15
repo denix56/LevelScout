@@ -11,7 +11,7 @@ ns.AutoQuest = AutoQuest
 
 AutoQuest.RETRY = 3 -- seconds before the same quest is opened again (a full log, an accept the game refused)
 
-local db -- ForeverLevelingDB.autoQuest = { accept = bool, turnin = bool }
+local db -- LevelScoutDB.autoQuest = { accept = bool, turnin = bool }
 local opened = {} -- [questId or title] = the time we last opened it from an NPC window
 
 function AutoQuest.Accepts() return db == nil or db.accept ~= false end

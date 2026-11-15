@@ -18,7 +18,7 @@ H.suite("Engine and window (real data)", function()
         else
             eq(view.moveOn.map, it.segments[1].map)
         end
-        local banner = ForeverLevelingFrame.banner
+        local banner = LevelScoutFrame.banner
         view.moveOn = { suggest = true, map = -1, name = "Elsewhere", gain = 0.25, horizon = 7200 }
         ns.UI.Refresh()
         ok(banner:IsShown())
@@ -85,7 +85,7 @@ H.suite("Engine and window (real data)", function()
 
     test("planning shows its progress: a bar and what the planner is doing", function()
         local ns = start()
-        local view, frame = ns.Engine.view, ForeverLevelingFrame
+        local view, frame = ns.Engine.view, LevelScoutFrame
         ok(not view.progress and not frame.progress:IsShown(), "nothing while idle")
         local function result()
             local parts = { table.concat(view.plan.order, " ") }
@@ -165,7 +165,7 @@ H.suite("Engine and window (real data)", function()
         view.busy, view.progress = true, { fraction = 0.5, text = "Ranking zones" }
         ns.UI.Refresh()
         local _, _, open = frame.progress:GetPoint(1)
-        ForeverLevelingDB.window.collapsed = true
+        LevelScoutDB.window.collapsed = true
         ns.UI.Refresh()
         local _, _, shut = frame.progress:GetPoint(1)
         ok(frame.progress:IsShown() and shut < open, "collapsed: at the bottom edge")
@@ -174,7 +174,7 @@ H.suite("Engine and window (real data)", function()
         ns.UI.Refresh()
         ok(not frame.progress:IsShown())
         -- a failed job clears it too
-        ForeverLevelingDB.window.collapsed = false
+        LevelScoutDB.window.collapsed = false
         local rank = ns.Zones.Rank
         ns.Zones.Rank = function() error("boom") end
         ns.Engine.Replan(true)
@@ -186,17 +186,17 @@ H.suite("Engine and window (real data)", function()
 
     test("collapse, hide and /zr, options menu", function()
         local ns = start()
-        ForeverLevelingDB.window.collapsed = true
+        LevelScoutDB.window.collapsed = true
         ns.UI.Refresh()
         local shown = 0
         for _, r in ipairs(ns.UI.rows) do if r:IsShown() then shown = shown + 1 end end
         eq(shown, 1, "collapsed: only the current step")
-        ok(not ForeverLevelingFrame.tabs:IsShown())
+        ok(not LevelScoutFrame.tabs:IsShown())
         slash("")
-        ok(not ForeverLevelingFrame:IsShown())
-        eq(ForeverLevelingDB.window.hidden, true)
+        ok(not LevelScoutFrame:IsShown())
+        eq(LevelScoutDB.window.hidden, true)
         slash("")
-        ok(ForeverLevelingFrame:IsShown())
+        ok(LevelScoutFrame:IsShown())
         slash("plan")
         contains(output(), "XP/h")
         slash("status")
@@ -208,7 +208,7 @@ H.suite("Engine and window (real data)", function()
         eq(ns.Engine.view.status, "paused")
         contains(ns.Engine.view.message, "instance")
         eq(ns.Guide.mode, "none")
-        contains(ForeverLevelingFrame.empty.text, "instance", "no route planned yet: nothing but the message")
+        contains(LevelScoutFrame.empty.text, "instance", "no route planned yet: nothing but the message")
     end)
 
     test("entering an instance keeps the route on screen, with the quest log's progress", function()
@@ -231,8 +231,8 @@ H.suite("Engine and window (real data)", function()
         ok(view.plan == plan, "the route is kept")
         eq(ns.Guide.mode, "none", "no waypoint inside")
         ok(ns.UI.state.models[1] and (ns.UI.state.models[1].step or ns.UI.state.models[1].section), "the rows are drawn")
-        contains(ForeverLevelingFrame.summaryText.text, "the route goes on outside")
-        ok(not ForeverLevelingFrame.empty:IsShown(), "not the empty message")
+        contains(LevelScoutFrame.summaryText.text, "the route goes on outside")
+        ok(not LevelScoutFrame.empty:IsShown(), "not the empty message")
         if part then eq({ part.have, part.total }, { 3, 10 }, "progress from the log") end
         -- the dungeon step lists its quests' progress, a line each
         local Format = ns.Format
@@ -267,8 +267,8 @@ H.suite("Engine and window (real data)", function()
         local ns = installGame()
         E.noSearch(ns)
         M.set("TomTom", nil)
-        M.set("ForeverLevelingDB", nil)
-        M.set("ForeverLevelingCharDB", nil)
+        M.set("LevelScoutDB", nil)
+        M.set("LevelScoutCharDB", nil)
         withMapPin()
         M.login()
         ok(M.settle())
@@ -286,9 +286,9 @@ H.suite("Engine and window (real data)", function()
         M.set("ERR_NEWTAXIPATH", "New flight path discovered!")
         ok(not ns.Engine.view.flightsKnown)
         M.fire("UI_INFO_MESSAGE", 1, "New flight path discovered!")
-        eq(ForeverLevelingCharDB.knownNodes, {})
+        eq(LevelScoutCharDB.knownNodes, {})
         contains(ns.Engine.view.flightNote, "Open the flight map")
-        ForeverLevelingFrame.tabButtons[2].scripts.OnClick(ForeverLevelingFrame.tabButtons[2], "LeftButton")
+        LevelScoutFrame.tabButtons[2].scripts.OnClick(LevelScoutFrame.tabButtons[2], "LeftButton")
         eq(ns.UI.rows[1].model.title, "New flight point")
         M.fire("UI_INFO_MESSAGE", 1, "Some other message")
         -- standing at the Sentinel Hill flight master (Westfall 56.6, 52.7): recorded at once
@@ -296,7 +296,7 @@ H.suite("Engine and window (real data)", function()
         M.set("ERR_NEWTAXIPATH", "New flight path discovered!")
         C_Map.GetPlayerMapPosition = function() return { x = 0.566, y = 0.527 } end
         M.fire("UI_INFO_MESSAGE", 1, "New flight path discovered!")
-        eq(ForeverLevelingCharDB.knownNodes, { [4] = true })
+        eq(LevelScoutCharDB.knownNodes, { [4] = true })
         contains(output(), "Learned flight point: Sentinel Hill")
         ok(M.settle())
         ok(ns2.Engine.view.flightsKnown)
@@ -307,18 +307,18 @@ H.suite("Engine and window (real data)", function()
         local ns = start()
         C_TaxiMap = { GetAllTaxiNodes = function() return { { nodeID = 2, state = 0 }, { nodeID = 4, state = 1 }, { nodeID = 5, state = 2 } } end }
         M.fire("TAXIMAP_OPENED")
-        eq(ForeverLevelingCharDB.knownNodes, { [2] = true, [4] = true })
+        eq(LevelScoutCharDB.knownNodes, { [2] = true, [4] = true })
         ok(M.settle())
         C_TaxiMap = nil
         eq(ns.Engine.view.status, "ready")
     end)
 
-    test("learning: kill events and quest progress are recorded, saved and shown by /fl learn", function()
+    test("learning: kill events and quest progress are recorded, saved and shown by /ls learn", function()
         local ns = start()
         eq(ns.Game.NpcFromGUID("Creature-0-4444-0-12-6-0000ABCDEF"), 6)
         eq({ ns.Game.NpcFromGUID("Player-4444-00ABCDEF"), ns.Game.NpcFromGUID(SECRET), ns.Game.NpcFromGUID(nil) }, {})
-        eq(ForeverLevelingCharDB.pace, {})
-        eq(ForeverLevelingDB.drops, {})
+        eq(LevelScoutCharDB.pace, {})
+        eq(LevelScoutDB.drops, {})
         local done = 3
         C_QuestLog.GetQuestObjectives = function(id)
             if id == 7 then
@@ -334,16 +334,16 @@ H.suite("Engine and window (real data)", function()
             done = done + 1
             M.fire("QUEST_LOG_UPDATE")
         end
-        eq(ForeverLevelingCharDB.pace.c.n, 2, "three kills: two times between them")
+        eq(LevelScoutCharDB.pace.c.n, 2, "three kills: two times between them")
         ok(M.settle())
         eq(ns.Engine.view.status, "ready", "the plan is made with the learned pace")
         M.printed = {}
-        SlashCmdList.FOREVERLEVELING("learn")
+        SlashCmdList.LEVELSCOUT("learn")
         contains(output(), "time per kill:")
         contains(output(), "(2 samples)")
         contains(output(), "plan accuracy: no finished steps timed yet")
         -- the step log: accepting the quest of the first step writes a line
-        eq(ForeverLevelingCharDB.steps, {})
+        eq(LevelScoutCharDB.steps, {})
         local id = tonumber(ns.Engine.view.plan.order[1]:match("^P:(%d+)$"))
         ok(id, "the route starts by accepting a quest")
         local count, info = C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo
@@ -352,16 +352,16 @@ H.suite("Engine and window (real data)", function()
         M.clock = M.clock + 30000
         M.fire("QUEST_ACCEPTED", id)
         ok(M.settle())
-        eq(#ForeverLevelingCharDB.steps, 1)
-        local line = ForeverLevelingCharDB.steps[1]
+        eq(#LevelScoutCharDB.steps, 1)
+        local line = LevelScoutCharDB.steps[1]
         eq({ line.k, line.lv, line.g }, { "accept", 12, 1 })
         ok(line.a >= 66 and line.a < 70 and line.p > 0, "66 seconds since it became the first step (36 of kobolds, 30 more), next to the planned time")
         M.printed = {}
-        SlashCmdList.FOREVERLEVELING("learn")
+        SlashCmdList.LEVELSCOUT("learn")
         contains(output(), "plan accuracy: 1 steps took")
-        SlashCmdList.FOREVERLEVELING("learn reset")
-        eq(ForeverLevelingCharDB.pace, {})
-        eq(ForeverLevelingCharDB.steps, {})
+        SlashCmdList.LEVELSCOUT("learn reset")
+        eq(LevelScoutCharDB.pace, {})
+        eq(LevelScoutCharDB.steps, {})
     end)
 
     test("learning: the travel speed is measured from the player's position, on the ground and out of combat only", function()
@@ -381,7 +381,7 @@ H.suite("Engine and window (real data)", function()
         end
         eq(ns.Game.GetMovement(), { blocked = false }, "a client without these checks: nothing blocks, mounted unknown")
         near(travel(11), 9, 0.01, "eleven positions a second apart, 9 yards each")
-        eq(ForeverLevelingCharDB.pace.r.n, 1)
+        eq(LevelScoutCharDB.pace.r.n, 1)
         -- on a flight path, in combat, dead, swimming: nothing is learned
         for _, name in ipairs({ "UnitOnTaxi", "UnitAffectingCombat", "UnitIsDeadOrGhost", "IsSwimming", "IsFlying", "IsFalling", "UnitInVehicle" }) do
             M.set(name, function() return true end)
@@ -392,7 +392,7 @@ H.suite("Engine and window (real data)", function()
         M.set("InCombatLockdown", function() return true end)
         eq(travel(25), nil, "in combat")
         M.set("InCombatLockdown", function() return false end)
-        eq(ForeverLevelingCharDB.pace.r.n, 1)
+        eq(LevelScoutCharDB.pace.r.n, 1)
         -- mounting up starts a new stretch
         M.set("IsMounted", function() return false end)
         travel(6)
@@ -400,7 +400,7 @@ H.suite("Engine and window (real data)", function()
         eq(ns.Game.GetMovement().mounted, true)
         eq(travel(10), nil)
         near(travel(1), 9, 0.01)
-        eq({ ForeverLevelingCharDB.pace.r.n, ForeverLevelingCharDB.pace.rm.n }, { 1, 1 },
+        eq({ LevelScoutCharDB.pace.r.n, LevelScoutCharDB.pace.rm.n }, { 1, 1 },
             "on a mount the speed is learned apart from the speed on foot")
         -- the frame's timer asks once a second
         local frame
@@ -414,12 +414,12 @@ H.suite("Engine and window (real data)", function()
         eq(calls, 2)
         ns.Engine.TrackMove = track
         M.printed = {}
-        SlashCmdList.FOREVERLEVELING("learn")
+        SlashCmdList.LEVELSCOUT("learn")
         contains(output(), "travel speed: 10")
         contains(output(), "yards per second (1 samples)")
         contains(output(), "speed on a mount: not seen riding yet")
-        SlashCmdList.FOREVERLEVELING("learn reset")
-        eq(ForeverLevelingCharDB.pace, {})
+        SlashCmdList.LEVELSCOUT("learn reset")
+        eq(LevelScoutCharDB.pace, {})
         contains(output(), "forgot the learned pace, travel speed, drop rates, step log and step-time model")
     end)
 

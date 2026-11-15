@@ -1,10 +1,10 @@
 #!/bin/sh
-# tools/update.sh: fetch the current ForeverDB addon data and rebuild ForeverLeveling/data from it.
+# tools/update.sh: fetch the current ForeverDB addon data and rebuild LevelScout/data from it.
 #
 #   tools/update.sh            update when ForeverDB has published something newer, else do nothing
 #   tools/update.sh --check    only say whether the baked data is behind (exit 1 when it is)
 #   tools/update.sh --force    re-download nothing that is current, but re-run the import anyway
-#   tools/update.sh --commit   after a successful update, commit ForeverLeveling/data and the report
+#   tools/update.sh --commit   after a successful update, commit LevelScout/data and the report
 #
 # What it does:
 #   1. Reads https://foreverdb.net/downloads/addon-manifest.json (addon version, data version and
@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.."
 
 SITE="https://foreverdb.net"
 SRC="local/sources/ForeverDB"
-DATA="ForeverLeveling/data"
+DATA="LevelScout/data"
 REPORT="tools/import/last_report.txt"
 QUESTIEDB="${QUESTIEDB:-/Applications/World of Warcraft/_forever_/Interface/AddOns/QuestieDB}"
 LUA="${LUA:-./.tools/bin/lua5.1}"

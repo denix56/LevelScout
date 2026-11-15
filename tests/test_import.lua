@@ -85,7 +85,7 @@ H.suite("Import helpers", function()
     end)
 
     test("TOC parsing: file list and metadata", function()
-        local path = H.root .. "/ForeverLeveling/ForeverLeveling.toc"
+        local path = H.root .. "/LevelScout/LevelScout.toc"
         local files = Sandbox.TocFiles(path)
         eq(files[1], "Init.lua")
         ok(#files > 5)
