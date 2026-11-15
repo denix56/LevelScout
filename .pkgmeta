@@ -32,12 +32,14 @@ manual-changelog:
   filename: CHANGELOG.md
   markup-type: markdown
 
-# Relations take CurseForge project slugs (not numeric ids). Not set yet:
-# - QuestieDB will become a required dependency. Its slug is not known yet; the Questie
-#   project (id 334372) is a different project.
+# Relations take CurseForge project slugs (not numeric ids).
+# - QuestieDB is required: LevelScout reads its quests, NPCs, objects and items at runtime.
+#   https://www.curseforge.com/wow/addons/questiedb (project 1696795; the Questie project,
+#   id 334372, is a different one). The TOC says "## Dependencies: QuestieDB" too.
 # - ForeverDB (CurseForge project id 1725334, Wago kGr9ReKy) will be an optional dependency;
-#   put its slug here once confirmed.
-# required-dependencies:
-#   - <QuestieDB slug>
+#   put its slug here once confirmed. (Its data is baked into LevelScout/data; the addon
+#   itself is not needed.)
+required-dependencies:
+  - questiedb
 # optional-dependencies:
 #   - <ForeverDB slug>
