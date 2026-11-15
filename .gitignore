@@ -8,3 +8,5 @@ local/
 .claude/worktrees/
 .claude/settings.local.json
 .DS_Store
+# Packager (BigWigs release.sh) output.
+.release/
