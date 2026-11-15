@@ -1,5 +1,10 @@
 # ForeverLeveling — Verify-first findings
 
+> The addon is now called **LevelScout** (folder `LevelScout/`, saved variables `LevelScoutDB` /
+> `LevelScoutCharDB`, command `/ls`). This document was written while it was named
+> ForeverLeveling; the names and paths below are as they were then. Section 10 records how the
+> renames are handled.
+
 Date: 2026-11-12. Client: WoW: Forever **1.60.1.70888** (from `/Applications/World of Warcraft/.build.info`).
 
 Sources read:
@@ -610,3 +615,31 @@ level and kind (`world.xpEstimate`). On the same check (each quest left out of i
 median error is 21%, and the 90th-percentile error drops from about 7x to about 3x.
 `Data.GetQuestXP` returns the estimate with its quartile range, so the planner can treat it as
 uncertain.
+
+## 10. Addon renames and SavedVariables (2026-11-15)
+
+The addon was first called ZoneRouter, then ForeverLeveling, and is now LevelScout.
+
+- **The game stores saved variables per addon folder**: `WTF/Account/<account>/SavedVariables/<folder>.lua`
+  for `## SavedVariables` and `WTF/Account/<account>/<realm>/<character>/SavedVariables/<folder>.lua`
+  for `## SavedVariablesPerCharacter`. Checked on this Mac: both folders hold a `ZoneRouter.lua`
+  and a `ForeverLeveling.lua` (each with a `.bak`). The `ZoneRouter.lua` files were last written
+  on 2026-11-13 at 19:03, minutes after the AddOns link was switched to `ForeverLeveling`, and not
+  since; the `ForeverLeveling.lua` files are rewritten at every logout. So the game neither loads
+  nor removes the file of a folder that is no longer installed, and after a rename an addon
+  cannot see its old data from inside the game.
+- **What works**: copy each old file to the new name once, with the game closed (README,
+  "Upgrading from ForeverLeveling", has the command for every account and character folder).
+  The copy still assigns the old global names, so the TOC declares them next to the new ones
+  (`## SavedVariables: LevelScoutDB, ForeverLevelingDB, ZoneRouterDB`, and the same per
+  character). `Engine.Start` moves the newest non-empty old table into an empty new one and sets
+  the old names to nil, so the next logout writes only the new tables. The old files are left
+  alone and stay as a backup.
+- The ZoneRouter to ForeverLeveling rename relied on the same file copy (the code adopted
+  `ZoneRouterDB` / `ZoneRouterCharDB` when present) but did not declare the old names in the TOC.
+  Whether the client also exposes undeclared globals from a saved-variables file is not verified;
+  declaring them removes the question.
+- The slash command `/ls` is not taken: neither the retail nor the classic_era GlobalStrings
+  (Ketho/BlizzardInterfaceResources, `Resources/GlobalStrings/enUS.lua`, which include every
+  `SLASH_*` and emote command) nor any addon installed here defines `/ls`, `/lsc` or
+  `/levelscout`. The client's own FrameXML is packed in its game data, not on disk.
