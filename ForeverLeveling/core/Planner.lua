@@ -1657,8 +1657,12 @@ end
 ---         progress = optional function(stage, done, total): told "search" round of rounds and
 ---                    "order" (the tidy-up); it only listens }
 --- opts = { seed = order of a previous plan (kept as is; new quests are added to it),
----          overhead = seconds before the first step (zone switch) }
---- Returns { zone, steps, order, rate, score, peak, seconds, xp, lists, quests }.
+---          overhead = seconds before the first step (zone switch),
+---          front = with a seed: keys of accept and turn-in stops ("P:id", "T:id") to bring to
+---                  the front of the route, in this order, as far as the order rules and levels
+---                  allow (the player stands at them now) }
+--- Returns { zone, steps, order, rate, score, peak, seconds, xp, lists, quests, fronted = the
+--- keys of `front` that were brought forward (nil: none) }.
 function Planner.Plan(zoneMap, ctx, opts)
     opts = opts or {}
     local checkpoint = ctx.checkpoint
@@ -1841,6 +1845,33 @@ function Planner.Plan(zoneMap, ctx, opts)
     if opts.seed then rebuild(opts.seed) end
 
     fill(0, nil, ctx.dungeon ~= nil)
+
+    -- Stops the player stands at now, further down the kept route: brought to its front, each
+    -- after the one before, when nothing they wait for (an accept, the work, a prerequisite's
+    -- turn-in, a level) comes before them.
+    local fronted
+    if opts.seed and opts.front then
+        local at = 1
+        for _, key in ipairs(opts.front) do
+            local kind, id = key:match("^([PT]):(%d+)$")
+            id = tonumber(id)
+            local node
+            for i = at + 1, #r.route do
+                local n = r.route[i]
+                if n.kind == kind and n.quest.id == id then node = n; break end
+            end
+            if node then
+                local lo = r:bounds(node)
+                if lo <= at then
+                    r:unplace(node)
+                    r:place(node, at)
+                    at = at + 1
+                    fronted = fronted or {}
+                    fronted[#fronted + 1] = key
+                end
+            end
+        end
+    end
     -- The surplus goal: R, the XP per second the player can get elsewhere. Given by the caller
     -- (ctx.altRate: see Zones.Rank), else the greedy route's own score stands in for it.
     if (ctx.goal or Planner.GOAL) == "surplus" then
@@ -2029,6 +2060,12 @@ function Planner.Plan(zoneMap, ctx, opts)
     end
 
     local plan = finish(searched)
+    if fronted then -- (what the tidy-up kept of it)
+        local kept, inPlan = {}, {}
+        for _, key in ipairs(plan.order) do inPlan[key] = true end
+        for _, key in ipairs(fronted) do if inPlan[key] then kept[#kept + 1] = key end end
+        plan.fronted = #kept > 0 and kept or nil
+    end
     -- The search maximises the route's worth before the tidy-up, and the tidy-up can undo part
     -- of that. So the route as it was before the search is tidied the same way, and the plan
     -- that scores higher is the answer: a searched plan is never worse than a plain one.
