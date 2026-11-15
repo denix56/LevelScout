@@ -1471,13 +1471,17 @@ H.suite("Learning", function()
         hop(0); run(8, 8); t = t + 1; T.OnMove({ now = t, level = 8 }); eq(run(10, 8), nil)
         hop(0); run(8, 8); t = t + 60; eq(run(10, 8), nil)
         eq(pace.r, nil)
-        -- mounting up in the middle: the two speeds are not mixed into one sample
+        -- mounting up in the middle: the two speeds are not mixed into one sample; the speed on a
+        -- mount is learned apart from the speed on foot, against the typical speed on a mount
         hop(0); run(8, 8)
         eq(run(10, 11, { mounted = true }), nil)
         near(hop(11, { mounted = true }), 11, 1e-6)
-        near(pace.r.m, math.log(11 / 7), 1e-6)
+        eq(pace.r, nil, "nothing learned on foot")
+        local ride = ((ns.Data.World().travel or {}).speeds or {}).ride or ns.Learn.RIDE_TYPICAL
+        eq(pace.rm.n, 1)
+        near(pace.rm.m, math.log(11 / ride), 1e-6)
         -- what was learned reaches the planner: walking takes less time
-        for _ = 1, 700 do hop(11, { mounted = true }) end
+        for _ = 1, 700 do hop(11) end
         local s = state()
         local slow = ns.Zones.Context(s).travel
         s.pace = pace
@@ -1490,6 +1494,13 @@ H.suite("Learning", function()
         local text = table.concat(T.Describe(8), "\n")
         H.contains(text, "travel speed: 1")
         H.contains(text, "yards per second (60 samples)")
+        H.contains(text, "speed on a mount: not seen riding yet")
+        -- seen riding (three samples on a mount): a long walk is ridden
+        s.speed = nil
+        for _ = 1, 30 do hop(11, { mounted = true }) end
+        eq(pace.rm.n, 3)
+        ok(ns.Zones.Context(s).travel:Seconds(a, b) < fast:Seconds(a, b), "ridden")
+        H.contains(table.concat(T.Describe(8), "\n"), "yards per second (3 samples); long walks are ridden")
         T.Reset()
         eq(pace, {})
         H.contains(table.concat(T.Describe(), "\n"), "travel speed: the typical run speed (no samples yet)")
