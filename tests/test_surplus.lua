@@ -21,10 +21,10 @@ end
 local function stateFor(level, map, extra)
     local ns = data()
     local Data = ns.Data
-    Data.Init({ faction = "Alliance", class = "PALADIN", clientBuild = ns.data.meta.build })
+    Data.Init({ faction = "Alliance", class = "PALADIN", clientBuild = ns.data.meta.build }, M.questieDB("Alliance", "PALADIN"))
     Data.BuildIndex()
     local completed = {}
-    for id in pairs(ns.data.quests) do
+    for _, id in ipairs(ns.Data.QuestIds()) do
         local q = Data.GetQuest(id)
         if q and q.level > 0 and q.level <= level - 4 then completed[id] = true end
     end

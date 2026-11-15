@@ -12,7 +12,7 @@ M.install()
 local ns = H.loadAddon()
 local level, faction, class, race = tonumber(arg[1]) or 7, arg[2] or "Alliance", arg[3] or "WARRIOR", tonumber(arg[4]) or 1
 local map, x, y = tonumber(arg[5]) or 1429, tonumber(arg[6]) or 43.8, tonumber(arg[7]) or 65.9
-ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build })
+ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build }, M.questieDB(faction, class))
 ns.Data.BuildIndex()
 if os.getenv("SEGMENT") then ns.Planner.SEGMENT_MOVES = tonumber(os.getenv("SEGMENT")) end -- 0 = single stops only
 if os.getenv("LEVELS") then ns.Planner.LEVELS_AHEAD = tonumber(os.getenv("LEVELS")) end -- 0 = value the route at today's level
@@ -21,7 +21,7 @@ if os.getenv("HORIZON") then ns.Planner.MIN_HORIZON = tonumber(os.getenv("HORIZO
 -- An imagined history: every quest more than 3 levels below the character is done.
 local completed = {}
 if not os.getenv("FRESH") then
-    for id in pairs(ns.data.quests) do
+    for _, id in ipairs(ns.Data.QuestIds()) do
         local q = ns.Data.GetQuest(id)
         if q and q.level > 0 and q.level <= level - 4 then completed[id] = true end
     end

@@ -18,5 +18,10 @@ First release. A leveling planner for WoW: Forever (client 1.60.1).
   really see. XP buffs and rested XP are counted, with reminders before a buff ends.
 - **Groups and elites**: party XP and drop sharing, elite quests routed for a group.
 - `/ls` (or `/levelscout`) shows or hides the window; `/ls about` shows the credits.
+- **Requires [QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** (contract 4). Quests,
+  NPCs, objects, items, prerequisites, spawns and drop rates are read from your installed
+  QuestieDB, with its corrections for your character, so they are as current as QuestieDB. Without
+  it LevelScout says so in chat and stays inactive. TomTom is optional.
 
-Data from ForeverDB.net (https://foreverdb.net), QuestieDB and CMaNGOS classic-db; see NOTICE.txt.
+Data from ForeverDB.net (https://foreverdb.net) and CMaNGOS classic-db (shipped), and from the
+QuestieDB addon (read at runtime); see NOTICE.txt.

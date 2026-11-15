@@ -135,12 +135,12 @@ local function run(char, overrides, salt, budget)
     M.reset(); M.install()
     local ns = H.loadAddon()
     local level, faction, class, race, map, x, y = unpack(char)
-    ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build })
+    ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build }, M.questieDB(faction, class))
     ns.Data.BuildIndex()
     for _, o in ipairs(overrides) do ns[o[1]][o[2]] = o[3] end
     ns.Search.SEED_SALT = salt or 0
     local completed = {}
-    for id in pairs(ns.data.quests) do
+    for _, id in ipairs(ns.Data.QuestIds()) do
         local q = ns.Data.GetQuest(id)
         if q and q.level > 0 and q.level <= level - 4 then completed[id] = true end
     end

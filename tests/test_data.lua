@@ -1,11 +1,12 @@
--- tests/test_data.lua: the runtime data reader (adapters/Data.lua) on hand-made fixtures.
+-- tests/test_data.lua: the runtime data reader (adapters/Data.lua) on hand-made records, and the
+-- runtime merge (adapters/Merge.lua) on a small fake QuestieDB and ForeverDB layer.
 local H, M = ...
 local test, eq, ok, near, contains = H.test, H.eq, H.ok, H.near, H.contains
 
-local Merge = assert(loadfile(H.root .. "/tools/import/merge.lua"))(H.root .. "/tools/import")
+local Merge = assert(loadfile(H.root .. "/LevelScout/adapters/Merge.lua"))("LevelScout", {})
 local S = Merge.Spot
 
--- Quest record builder: same field order as tools/import/merge.lua (docs/data-format.md).
+-- Quest record builder: same field order as adapters/Merge.lua (docs/data-format.md).
 local QFIELDS = { "name", "level", "min", "max", "side", "races", "classes", "zone", "sort", "flags", "xp",
     "xpSrc", "starts", "ends", "objectives", "preAll", "preAny", "exclusive", "breadcrumbFor", "nextInChain",
     "parent", "repMin", "repMax", "skill", "sourceItem", "groupSize", "seen", "prevSeen", "lowest", "area" }
@@ -84,16 +85,6 @@ local function fixture()
             [751] = "Elite Hide|452:30:w 453:25:m||",
             [900001] = "Lurker Scale|300010:55:w|501:20:k|300001",
             [1972] = "Westfall Deed|||",
-        },
-        variants = {
-            Quest = {
-                [687] = { Horde = quest({ name = "Theldurin the Lost", starts = "n2787" }) },
-                [700] = { Horde = "" },
-                [8315] = { ["Alliance:MAGE"] = quest({ name = "The Calling", nextInChain = 8381 }),
-                    ["Alliance:DRUID"] = quest({ name = "The Calling", nextInChain = 8382 }) },
-            },
-            Npc = { [6] = { Horde = "Kobold Vermin|1|2|0|0||" .. S(1429, 10, 10) } },
-            Object = {}, Item = {},
         },
         world = {
             xpCurve = curve, xpDungeonMultiplier = 2,
@@ -221,24 +212,217 @@ H.suite("Data records", function()
     end)
 end)
 
-H.suite("Data variants", function()
-    test("faction variant replaces the base record", function()
-        local Data = load({ faction = "Horde", class = "WARRIOR" })
-        eq(Data.GetQuest(687).starters, { { kind = "npc", id = 2787 } })
-        eq(Data.GetNpc(6).spots, { { map = 1429, x = 10, y = 10 } })
-        Data = load({ faction = "Alliance", class = "WARRIOR" })
+-- The shipped record source: the ForeverDB layer (ns.data.fdb) and a fake QuestieDB that has
+-- already applied its corrections for `faction`.
+local ALLIANCE_ALL = 1 + 4 + 8 + 64 + 2 ^ 32
+
+local function layer()
+    return {
+        meta = { build = "1.60.1.70888", generated = "2026-11-15", sources = { ForeverDB = "0.60.4", ForeverDBData = "x" } },
+        fdb = {
+            qcQuests = {
+                [7] = "Kobold Camp Cleanup (CMaNGOS)|2|1|a|0|0||||n197|n197|c6:10||",
+                [33] = "Wolves Across the Border|4|2|a|0|0||||n196|n196|i750:8||",
+                [687] = "Theldurin the Lost|40|30||0|0||||n2786|n2786|||",
+            },
+            qfQuests = { [90001] = "Riverglades Survey|24|20|Survey the marsh.|n300001|n300001|17|1|||" },
+            qcGone = {}, qcExcl = {}, questXP = { [7] = 170 }, qobj = { [90001] = "c:5" }, groupSize = {},
+            startMap = { [90001] = 2501 }, qfPoi = {}, qfSeen = { [90001] = { s = S(2501, 30, 30) } }, qfArea = {},
+            qcNpc = { [196] = "Eagan Peltskinner|" .. S(1429, 48, 40) }, qfNpcNames = { [300001] = "Surveyor Lin" },
+            qfNpcSpots = { [300001] = S(2501, 30, 30) }, npcLv = { [197] = 1010 }, npcSpot = {},
+            qcObj = {}, qfItems = {}, qdrop = { [750] = { [69] = 70 } }, qcItem = {},
+            dungeons = {},
+        },
+        world = { xpCurve = (function() local c = {}; for i = 1, 60 do c[i] = i * 10 end; return c end)(),
+            xpDungeonMultiplier = 2, pace = {}, maps = {}, zones = {} },
+    }
+end
+
+local function fakeQuestieDB(faction, over)
+    local spec = {
+        zones = { [12] = 1429, [40] = 1436 },
+        quests = {
+            [7] = { name = "Kobold Camp Cleanup", questLevel = 2, requiredLevel = 1, requiredRaces = ALLIANCE_ALL,
+                zoneOrSort = 12, startedBy = { { 197 } }, finishedBy = { { 197 } }, objectives = { { { 6 } } },
+                objectivesText = { "Kill 10 Kobold Vermin, then return to Marshal McBride." } },
+            [33] = { name = "Wolves Across the Border", questLevel = 4, requiredLevel = 2, zoneOrSort = 12,
+                startedBy = { { 196 } }, finishedBy = { { 196 } }, objectives = { nil, nil, { { 750 } } },
+                preQuestSingle = { 7 } },
+            [687] = { name = "Theldurin the Lost", questLevel = 40, zoneOrSort = 40,
+                startedBy = { { faction == "Horde" and 2787 or 2786 } }, finishedBy = { { 2786 } } },
+            [555] = { name = "Not in Forever", questLevel = 10, zoneOrSort = 12 },
+            [60001] = { name = "Unseen in Forever", questLevel = 30, zoneOrSort = 40 },
+        },
+        npcs = {
+            [197] = { name = "Marshal McBride", minLevel = 5, maxLevel = 5, rank = 0, npcFlags = 2,
+                friendlyToFaction = "A", spawns = { [12] = { { 48.9, 41.6 } } } },
+            [6] = { name = "Kobold Vermin", minLevel = 1, maxLevel = 2, rank = 0, spawns = { [12] = { { 49.3, 36.7 } } } },
+            [69] = { name = "Timber Wolf", minLevel = 2, maxLevel = 2, spawns = { [12] = { { 44, 52 } } } },
+            [299] = { name = "Young Wolf", minLevel = 1, maxLevel = 1, spawns = { [12] = { { 45, 50 } } } },
+        },
+        items = { [750] = { name = "Tough Wolf Meat", npcDrops = { 69, 299 } } },
+        xp = { [33] = { 4, 340 } },
+        wowhead = { [750] = { [299] = 33.3 } },
+    }
+    for k, v in pairs(over or {}) do spec[k] = v end
+    return M.fakeQuestieDB(spec)
+end
+
+local function loadMerge(lib, player, data)
+    M.install({ questiedb = lib or nil })
+    local ns = { data = data or layer() }
+    H.loadAddon(H.runtimeFiles(), ns)
+    ns.Data.Init(player or { faction = "Alliance", class = "WARRIOR", clientBuild = "1.60.1.70888" })
+    return ns.Data, ns
+end
+
+H.suite("Data: the QuestieDB dependency", function()
+    test("QuestieDB missing: a clear message, nothing usable, no errors", function()
+        local Data = loadMerge(nil)
+        ok(not Data.usable)
+        eq(Data.status.state, "questiedb-missing")
+        contains(Data.status.message, "QuestieDB is missing")
+        contains(Data.status.message, "install or enable QuestieDB")
+        contains(Data.status.message, "/reload")
+        eq(Data.GetQuest(7), nil)
+        eq(Data.GetNpc(197), nil)
+        eq(Data.BuildIndex(), nil)
+        eq(Data.QuestsInZone(1429), nil)
+        eq(Data.World(), nil)
+        eq(Data.QuestIds(), {})
+    end)
+
+    test("QuestieDB with the wrong contract: says which is needed and which is installed", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance", { contract = 3, version = "1.0.9" }))
+        ok(not Data.usable)
+        eq(Data.status.state, "questiedb-version")
+        contains(Data.status.message, "needs QuestieDB contract 4")
+        contains(Data.status.message, "QuestieDB 1.0.9 (contract 3)")
+        contains(Data.status.message, "Update whichever is older")
+        eq(Data.GetQuest(7), nil)
+        Data = loadMerge(fakeQuestieDB("Alliance", { contract = 9, minContract = 5 }))
+        eq(Data.status.state, "questiedb-version", "a newer QuestieDB that dropped contract 4")
+        local old = fakeQuestieDB("Alliance")
+        old.RequireContract = nil
+        Data = loadMerge(old)
+        eq(Data.status.state, "questiedb-version")
+        contains(Data.status.message, "too old")
+    end)
+
+    test("a QuestieDB without the entity API is reported as broken", function()
+        local lib = fakeQuestieDB("Alliance")
+        lib.Item = nil
+        local Data = loadMerge(lib)
+        eq(Data.status.state, "questiedb-broken")
+        contains(Data.status.message, "LibQuestieDB.Item")
+    end)
+
+    test("a working QuestieDB: usable, and the status names it", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
+        ok(Data.usable)
+        eq(Data.status.mode, "merge")
+        eq(Data.status.sources.QuestieDB, "QuestieDB 1.1.1 (contract 4)")
+        eq(Data.status.sources.ForeverDB, "0.60.4")
+    end)
+end)
+
+H.suite("Data: records built at runtime", function()
+    test("quests: ForeverDB first for name and levels, QuestieDB for structure, CMaNGOS counts", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
+        local q = Data.GetQuest(7)
+        eq({ q.name, q.level, q.minLevel, q.zone, q.side, q.area }, { "Kobold Camp Cleanup", 2, 1, 1429, "a", 12 },
+            "QuestieDB's name over CMaNGOS'; zone from QuestieDB's area")
+        eq({ q.xp, q.xpSource }, { 170, "ForeverDB" })
+        eq(q.starters, { { kind = "npc", id = 197 } })
+        eq(q.objectives, { { index = 1, kind = "kill", ids = { 6 }, count = 10, countSource = "CMaNGOS" } })
+        eq(q.text, "Kill 10 Kobold Vermin, then return to Marshal McBride.")
+        local wolves = Data.GetQuest(33)
+        eq({ wolves.xp, wolves.xpSource }, { 340, "QuestieDB" })
+        eq(wolves.preAny, { 7 })
+        eq(wolves.objectives[1].count, 8)
+        eq(Data.Raw("quests", 7), "Kobold Camp Cleanup|2|1|0|a|" .. string.format("%.0f", ALLIANCE_ALL)
+            .. "|0|1429|0||170|f|n197|n197|c6:10:C|" .. ("|"):rep(14) .. "12")
+    end)
+
+    test("quests only one source knows; quests left out", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
+        local survey = Data.GetQuest(90001)
+        eq({ survey.name, survey.level, survey.zone }, { "Riverglades Survey", 24, 2501 }, "Forever-only, zone where players saw it start")
+        eq(survey.flags, { new = true })
+        eq(survey.objectives, { { index = 1, kind = "kill", ids = {}, count = 5, countSource = "ForeverDB" } })
+        eq(survey.spots.start, { { map = 2501, x = 30, y = 30 } })
+        eq(Data.GetQuest(60001).flags, { unseen = true }, "QuestieDB only, in the Forever id range")
+        eq(Data.GetQuest(555), nil, "a classic id ForeverDB's client-filtered table lacks is not in Forever")
+        eq(Data.QuestIds(), { 7, 33, 687, 60001, 90001 })
+    end)
+
+    test("NPCs and items: QuestieDB spawns and drops, ForeverDB levels and rates", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
+        local mcbride = Data.GetNpc(197)
+        eq({ mcbride.name, mcbride.minLevel, mcbride.maxLevel, mcbride.friendly, mcbride.npcFlags },
+            { "Marshal McBride", 10, 10, "A", 2 }, "ForeverDB's observed level over QuestieDB's")
+        eq(mcbride.spots, { { map = 1429, x = 48.9, y = 41.6 } })
+        eq(Data.GetNpc(196).spots, { { map = 1429, x = 48, y = 40 } }, "CMaNGOS spots when QuestieDB has none")
+        eq(Data.GetNpc(300001).name, "Surveyor Lin")
+        eq(Data.GetNpc(424242), nil)
+        local meat = Data.GetItem(750)
+        eq({ meat.drops[1].id, meat.drops[1].source, meat.drops[2].id, meat.drops[2].source }, { 69, "ForeverDB", 299, "Wowhead" })
+        near(meat.drops[1].rate, 0.7, 1e-9)
+        local rate, source = Data.GetDropRate(750, 299)
+        near(rate, 0.333, 1e-9)
+        eq(source, "Wowhead")
+    end)
+
+    test("faction and class corrections are QuestieDB's, for the logged-in character", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
         eq(Data.GetQuest(687).starters, { { kind = "npc", id = 2786 } })
+        Data = loadMerge(fakeQuestieDB("Horde"), { faction = "Horde", class = "WARRIOR" })
+        eq(Data.GetQuest(687).starters, { { kind = "npc", id = 2787 } })
     end)
 
-    test("class variant wins over faction and base", function()
-        eq(load({ faction = "Alliance", class = "MAGE" }).GetQuest(8315).nextInChain, 8381)
-        eq(load({ faction = "Alliance", class = "DRUID" }).GetQuest(8315).nextInChain, 8382)
-        eq(load({ faction = "Alliance", class = "WARRIOR" }).GetQuest(8315).nextInChain, 8316)
+    test("records are built once: repeated reads do not touch QuestieDB again", function()
+        local lib = fakeQuestieDB("Alliance")
+        local Data, ns = loadMerge(lib)
+        Data.GetQuest(7)
+        Data.GetNpc(197)
+        Data.GetItem(750)
+        local reads = lib.reads
+        ok(reads > 0)
+        ok(Data.GetQuest(7) == Data.GetQuest(7))
+        Data.GetNpc(197)
+        Data.GetItem(750)
+        Data.GetDropRate(750, 69)
+        eq(lib.reads, reads, "cached")
+        ns.Data.Init({ faction = "Alliance", class = "WARRIOR" })
+        Data.GetQuest(7)
+        Data.GetNpc(197)
+        eq(lib.reads, reads, "a second Init with the same QuestieDB keeps the built records")
+        ns.Data.Init({ faction = "Horde", class = "WARRIOR" })
+        Data.GetQuest(7)
+        ok(lib.reads > reads, "another character: built again")
     end)
 
-    test("an empty variant removes the record for that faction", function()
-        eq(load({ faction = "Horde", class = "WARRIOR" }).GetQuest(700), nil)
-        eq(load({ faction = "Alliance", class = "WARRIOR" }).GetQuest(700).name, "Alliance edition")
+    test("the index reads only what it needs and matches the records", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
+        Data.BuildIndex()
+        local lean = { Data.QuestsInZone(1429), Data.QuestsInZone(2501), Data.QuestsInZone(1436), Data.GetFollowUps(7) }
+        eq(Data.GetFollowUps(7), { 33 })
+        eq(Data.QuestsInZone(2501), { { id = 90001, inZone = true, giverInZone = true } })
+        for _, id in ipairs(Data.QuestIds()) do Data.GetQuest(id) end
+        Data.BuildIndex()
+        eq({ Data.QuestsInZone(1429), Data.QuestsInZone(2501), Data.QuestsInZone(1436), Data.GetFollowUps(7) }, lean,
+            "the same index from the full records")
+    end)
+
+    test("world tables made from every quest: computed by the index, or on first use", function()
+        local Data = loadMerge(fakeQuestieDB("Alliance"))
+        ok(not Data.IsIndexBuilt())
+        local world = Data.World()
+        eq(world.enum.classKeys.MAGE, 128, "QuestieDB's enums")
+        ok(type(world.xpEstimate) == "table", "reading it builds the index")
+        ok(Data.IsIndexBuilt())
+        eq(world.dungeons, {})
+        eq({ Data.GetQuestXP(687) }, { 400, "estimate" }, "too few samples for an estimate: the curve")
     end)
 end)
 

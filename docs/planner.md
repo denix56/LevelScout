@@ -510,6 +510,8 @@ Zones tab). This reverses the original design, which left dungeons out.
 
 | Path | Contents |
 |---|---|
+| `LevelScout/adapters/Merge.lua` | Builds the quest, NPC, object and item records at runtime from QuestieDB and the baked ForeverDB layer (docs/data-format.md) |
+| `LevelScout/adapters/Data.lua` | The only reader of the records: getters, eligibility, the zone index, world tables |
 | `LevelScout/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
 | `LevelScout/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
 | `LevelScout/core/Learn.lua` | Online estimates: own pace, travel speed, drop rates (with a correction per data source), step-time model |
@@ -796,3 +798,46 @@ calls, which proves the code paths run, not that the client behaves as mocked.
    that the row's text is not cut off.
 11. The earlier `/dump` list in findings.md section 6 is still open, in particular
    `GetQuestLogRewardXP`.
+
+### QuestieDB as a runtime dependency
+
+LevelScout now reads quests, NPCs, objects and items from the installed QuestieDB (it used to
+ship a copy). After `/reload`, with QuestieDB 1.1.1 enabled:
+
+1. **No error, one line of status.** No Lua error at login. `/ls status` should print
+   `data: client build 1.60.1.70938, ForeverDB 0.60.4 (data ..., baked ...); QuestieDB 1.1.1
+   (contract 4)` and, a few seconds after login, `index built: 5133 quests, N ms of work over
+   M frames (X s)`. Paste that line: N is the real cost of reading QuestieDB in the game (the
+   offline estimate is 100–150 ms of work, half a second or so of wall time; the old build took
+   about 15 ms). The window should go from "Reading quest data" to a route within a few seconds,
+   as before.
+2. **Frame rate.** Watch the frame rate for the first seconds after login and during `/ls replan
+   fresh`: no hitch (the index yields every 4 ms; the one-off parse of QuestieDB's drop tables
+   runs inside it).
+3. **Zone ranking.** Zones tab: the zones and dungeons ranked for your level should be the same
+   list, in about the same order, as the build before this change showed for the same character
+   (the records are the same, so only the timing can differ). Dungeons should list their quests.
+4. **Route and quest givers.** Pick two or three steps of the route and check in the world:
+   the pickup and turn-in NPCs are where the arrow points and are the right faction's NPCs
+   (`/ls quest <id>` prints the starters, finishers and objectives with their count sources).
+   For a Horde character, try quest 84395 (Undead Potatoes): its turn-in should be Oran
+   Snakewrithe in Undercity, not Jennea Cannon in Stormwind (QuestieDB's faction correction).
+   For a class quest, check that only your class's quests appear.
+5. **Drop rates.** On a "collect N" step, `/ls quest <id>` lists the drop sources with rates and
+   their source (ForeverDB, QuestieDB correction, CMaNGOS, Wowhead): they should be non-empty for
+   ordinary mob drops, and the step's time in the route should look plausible for the rate.
+6. **Memory.** `/run UpdateAddOnMemoryUsage() print(GetAddOnMemoryUsage("LevelScout"),
+   GetAddOnMemoryUsage("QuestieDB"))` after the first plan: LevelScout should be close to what the
+   build before this change showed (offline: about 10% more); QuestieDB's number now includes
+   what it decoded for LevelScout (offline: 2–3 MB). Paste both numbers.
+7. **QuestieDB disabled.** Disable QuestieDB in the AddOns list and log in. The game's addon list
+   shows LevelScout as missing a dependency and does not load it (that is the TOC's
+   `## Dependencies: QuestieDB`); no Lua error. When LevelScout does load without a usable
+   QuestieDB (for example a QuestieDB too old for contract 4), it prints one red line saying
+   which version it needs, the window says the same, and `/ls quest 7` answers "data not usable".
+   The message for a missing QuestieDB reads
+   "QuestieDB is missing. LevelScout reads its quest data from the QuestieDB addon: install or
+   enable QuestieDB (https://www.curseforge.com/wow/addons/questiedb), then /reload."
+   Re-enable QuestieDB and `/reload`: everything is back.
+8. **With Questie too.** If Questie is installed as well, check both still work after a
+   `/reload` (LevelScout leaves QuestieDB's caches alone when Questie is loaded).

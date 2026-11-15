@@ -54,7 +54,7 @@ function Game.GetPlayer()
     }
 end
 
---- What ns.Data needs to pick faction/class variants and check eligibility.
+--- The player context ns.Data and the eligibility checks use (faction, class, race, client build).
 --- { faction = "Alliance"|"Horde", class = "WARRIOR"|..., raceId, clientBuild = "1.60.1.70888" }
 function Game.GetPlayerContext()
     local _, classFile = safe(rawget(_G, "UnitClass"), "player")

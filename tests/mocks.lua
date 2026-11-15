@@ -32,7 +32,9 @@ function M.makeTomTom()
     return T
 end
 
---- Install client basics. opts.tomtom = table|false, opts.versions = {Name = "x"}, opts.loaded = {Name = bool}
+--- Install client basics. opts.tomtom = table|false, opts.versions = {Name = "x"}, opts.loaded = {Name = bool},
+--- opts.questiedb = a LibQuestieDB (M.questieDB() or M.fakeQuestieDB()), installed as the global
+--- with QuestieDB shown as loaded; without it there is no QuestieDB.
 function M.install(opts)
     opts = opts or {}
     M.reset()
@@ -40,6 +42,11 @@ function M.install(opts)
     for k, v in pairs(opts.versions or {}) do versions[k] = v end
     local loaded = { TomTom = opts.tomtom ~= false }
     for k, v in pairs(opts.loaded or {}) do loaded[k] = v end
+    if opts.questiedb then
+        set("LibQuestieDB", opts.questiedb)
+        loaded.QuestieDB = true
+        versions.QuestieDB = versions.QuestieDB or opts.questiedb.version or "1.1.1"
+    end
     set("C_AddOns", {
         GetAddOnMetadata = function(name, field)
             if field == "Version" and loaded[name] then return versions[name] end
@@ -158,6 +165,123 @@ function M.login()
     for _, f in ipairs(M.frames) do
         if f.events.PLAYER_LOGIN then f.scripts.OnEvent(f, "PLAYER_LOGIN") end
     end
+end
+
+---------------------------------------------------------------------------------------------
+-- QuestieDB
+---------------------------------------------------------------------------------------------
+
+local root = (arg and arg[0] and arg[0]:match("^(.*)/tests/[^/]+$")) or "."
+M.QUESTIEDB = os.getenv("QUESTIEDB") or "/Applications/World of Warcraft/_forever_/Interface/AddOns/QuestieDB"
+local real
+
+--- The real QuestieDB addon (folder: env QUESTIEDB, default the game's AddOns folder), run in
+--- the import tools' sandbox (tools/import/questiedb.lua) and read through its LibQuestieDB,
+--- exactly as the game runs it. QuestieDB applies its corrections for `faction`/`class`; it is
+--- loaded once per process and switching re-applies the corrections for the new pair.
+--- Returns LibQuestieDB (with .version set to QuestieDB's TOC version).
+function M.questieDB(faction, class)
+    faction, class = faction or "Alliance", class or "WARRIOR"
+    if not real then
+        local toc = io.open(M.QUESTIEDB .. "/QuestieDB_Forever.toc", "rb")
+        if not toc then
+            error("the real-data tests need the QuestieDB addon: not found at " .. M.QUESTIEDB
+                .. " (set QUESTIEDB=<QuestieDB addon folder>)", 0)
+        end
+        toc:close()
+        local tools = root .. "/tools/import"
+        local Loader = assert(loadfile(tools .. "/questiedb.lua"))(tools)
+        local L, _, state = Loader.Load(M.QUESTIEDB, faction, class)
+        L.version = state.metadata.QuestieDB.Version
+        real = { L = L, state = state }
+    end
+    local st = real.state
+    if st.faction ~= faction or st.class ~= class then
+        st.faction, st.class = faction, class
+        real.L.Corrections.ApplyRegisteredCorrections(real.L.Corrections.OWNER)
+    end
+    return real.L
+end
+
+local function sourceOf(t)
+    local keys = {}
+    for k in pairs(t or {}) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local parts = {}
+    for _, k in ipairs(keys) do parts[#parts + 1] = "[" .. k .. "]=" .. tostring(t[k]) end
+    return "return {" .. table.concat(parts, ",") .. "}"
+end
+
+local function nestedSourceOf(t)
+    local parts = {}
+    for item, byNpc in pairs(t or {}) do parts[#parts + 1] = "[" .. item .. "]=" .. sourceOf(byNpc):sub(8) end
+    return "return {" .. table.concat(parts, ",") .. "}"
+end
+
+--- A small stand-in for LibQuestieDB (contract 4) with only what LevelScout reads.
+--- spec = {
+---   quests/npcs/objects/items = { [id] = { field = value, ... } }  (QuestieDB field names)
+---   zones = { [areaId] = uiMapID }, parents = { [subZone] = zone }, dungeons = ZoneDB dungeons,
+---   xp = { [questId] = { level, xp } }, wowhead/cmangos = { [itemId] = { [npcId] = percent } },
+---   dropCorrections = { [itemId] = { [npcId] = percent } }, objectiveFirst = {...},
+---   contract = 4 (contractVersion), minContract = 1, version = "1.1.1" }
+function M.fakeQuestieDB(spec)
+    spec = spec or {}
+    local L = { addonName = "QuestieDB", version = spec.version or "1.1.1",
+        contractVersion = spec.contract or 4, minSupportedContract = spec.minContract or 1 }
+    function L.RequireContract(required)
+        if required >= L.minSupportedContract and required <= L.contractVersion then return true end
+        return false, string.format("QuestieDB contract mismatch: this consumer needs version %d, the installed "
+            .. "QuestieDB provides %d (supporting consumers back to %d). Update whichever is older.",
+            required, L.contractVersion, L.minSupportedContract)
+    end
+    L.reads = 0 -- field reads, for the caching tests
+    local function entity(rows)
+        rows = rows or {}
+        local e = {}
+        function e.Exists(id) return rows[id] ~= nil end
+        function e.Get(id, key)
+            local r = rows[id]
+            if not r then return nil end
+            L.reads = L.reads + 1
+            return r[key]
+        end
+        function e.GetAll(id, keys)
+            local r = rows[id]
+            if not r then return nil end
+            local out = { n = #keys }
+            for i, k in ipairs(keys) do L.reads = L.reads + 1; out[i] = r[k] end
+            return out
+        end
+        function e.GetAllIds()
+            local ids = {}
+            for id in pairs(rows) do ids[#ids + 1] = id end
+            table.sort(ids)
+            return ids
+        end
+        return e
+    end
+    L.Quest, L.Npc, L.Object, L.Item = entity(spec.quests), entity(spec.npcs), entity(spec.objects), entity(spec.items)
+    local support = {
+        ZoneDB = { private = { areaIdToUiMapId = sourceOf(spec.zones), areaIdToUiMapIdOverride = "return {}",
+            subZoneToParentZone = sourceOf(spec.parents), subZoneToParentZoneOverride = "return {}",
+            dungeons = spec.dungeons or {} } },
+        QuestXP = { db = spec.xp or {} },
+        QuestieClassicItemDrops = { wowheadData = nestedSourceOf(spec.wowhead), cmangosData = nestedSourceOf(spec.cmangos) },
+        QuestieItemDropCorrections = { Era = spec.dropCorrections or {} },
+    }
+    L.Support = { Get = function(name) return support[name] end }
+    L.ObjectiveFirst = spec.objectiveFirst or {}
+    L.Enum = {
+        factionRaceMasks = { Alliance = 1 + 4 + 8 + 64 + 2 ^ 32, Horde = 2 + 16 + 32 + 128 + 2 ^ 33 },
+        raceMaskById = { [1] = 1, [2] = 2, [3] = 4, [4] = 8, [5] = 16, [6] = 32, [7] = 64, [8] = 128 },
+        classKeys = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAMAN = 64, MAGE = 128,
+            WARLOCK = 256, DRUID = 1024 },
+        npcFlags = { VENDOR = 128, FLIGHT_MASTER = 8192, INNKEEPER = 65536 },
+        sortKeys = { SEASONAL = -22, CAMPING = -666 },
+        dropCorrectionKeys = { WOWHEAD = -1, PSERVER = -2 },
+    }
+    return L
 end
 
 return M

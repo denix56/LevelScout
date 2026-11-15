@@ -12,12 +12,14 @@
 #   2. If the addon version changed, downloads the whole addon zip; then downloads every data file
 #      whose checksum differs. Every download is checked against the manifest's SHA-256.
 #   3. Swaps the result into local/sources/ForeverDB (the old copy is kept as ForeverDB.prev).
-#   4. Runs tools/import/import.lua, compares the new coverage counts with the previous report and
-#      runs the test suite.
+#   4. Runs tools/import/import.lua (ForeverDB only: QuestieDB is read by the addon at runtime),
+#      compares the new counts with the previous report and runs the test suite. The real-data
+#      tests load the installed QuestieDB addon; without it the tests are skipped with a warning
+#      (run them later with QUESTIEDB=<folder> ./run_tests.sh).
 #   5. If anything fails, puts the old source, data and report back and exits non-zero.
 #
-# Environment: QUESTIEDB (QuestieDB's addon folder), LUA (Lua 5.1), MAX_DROP (largest allowed fall
-# of a coverage count, in percent; default 5).
+# Environment: QUESTIEDB (QuestieDB's addon folder, for the tests only), LUA (Lua 5.1), MAX_DROP
+# (largest allowed fall of a count, in percent; default 5).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -97,7 +99,6 @@ else
     [ "$check" -eq 0 ] || exit 1
 fi
 
-[ -d "$QUESTIEDB" ] || fail "QuestieDB not found at $QUESTIEDB (set QUESTIEDB=...)"
 [ -x "$LUA" ] || fail "Lua 5.1 not found at $LUA (set LUA=...)"
 
 # ---------------------------------------------------------------- 2. stage the new source
@@ -146,10 +147,10 @@ swapped=1
 
 # ---------------------------------------------------------------- 4. import, compare, test
 say "importing ..."
-"$LUA" tools/import/import.lua --questiedb "$QUESTIEDB" --foreverdb "$SRC" > "$work/import.out"
+"$LUA" tools/import/import.lua --foreverdb "$SRC" > "$work/import.out"
 
 if [ -f "$work/report.bak" ]; then
-    say "coverage counts that changed:"
+    say "counts that changed:"
     awk -v maxdrop="$MAX_DROP" '
             function counts(line) { return line ~ /^  [^ ]/ && line ~ / [0-9]+$/ }
             /^counts:/ { on = 1; next }
@@ -165,15 +166,20 @@ if [ -f "$work/report.bak" ]; then
             END {
                 for (name in old) if (!(name in seen)) { printf "  %-45s gone (was %d)\n", name, old[name]; if (old[name] >= 100) bad = 1 }
                 exit bad
-            }' "$work/report.bak" "$REPORT" || fail "a coverage count fell sharply (allow it with MAX_DROP=<percent>)"
+            }' "$work/report.bak" "$REPORT" || fail "a count fell sharply (allow it with MAX_DROP=<percent>)"
 fi
 
-say "running the tests (a few minutes) ..."
-if ! ./run_tests.sh > "$work/tests.out" 2>&1; then
-    tail -40 "$work/tests.out" >&2
-    fail "the tests fail on the new data"
+if [ -f "$QUESTIEDB/QuestieDB_Forever.toc" ]; then
+    say "running the tests (about a minute) ..."
+    if ! QUESTIEDB="$QUESTIEDB" ./run_tests.sh -j 4 > "$work/tests.out" 2>&1; then
+        tail -40 "$work/tests.out" >&2
+        fail "the tests fail on the new data"
+    fi
+    tail -1 "$work/tests.out"
+else
+    say "WARNING: tests not run: the real-data tests need the QuestieDB addon, not found at $QUESTIEDB"
+    say "         (run them before committing: QUESTIEDB=<QuestieDB folder> ./run_tests.sh -j 4)"
 fi
-tail -1 "$work/tests.out"
 
 # ---------------------------------------------------------------- 5. done
 swapped=0

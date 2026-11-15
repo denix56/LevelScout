@@ -33,11 +33,11 @@ H.suite("Plan memory (real data)", function()
         -- these tests are about reusing plans; the default leaves it off (it did not pass the
         -- bench's keep rule, see docs/planner.md), so it is switched on here
         ns.Zones.REUSE = true
-        ns.Data.Init({ faction = "Alliance", class = "PALADIN", clientBuild = ns.data.meta.build })
+        ns.Data.Init({ faction = "Alliance", class = "PALADIN", clientBuild = ns.data.meta.build }, M.questieDB("Alliance", "PALADIN"))
         raw = ns.data
         ns.Data.BuildIndex()
         completed0, known0 = {}, {}
-        for id in pairs(raw.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = ns.Data.GetQuest(id)
             if q and q.level > 0 and q.level <= 18 then completed0[id] = true end
         end
@@ -379,7 +379,7 @@ H.suite("Plan memory (real data)", function()
 
     test("Memory.Watch adds what Data.IsAvailable reads, sorted and without duplicates", function()
         local id, q
-        for qid in pairs(raw.quests) do
+        for _, qid in ipairs(ns.Data.QuestIds()) do
             local cand = ns.Data.GetQuest(qid)
             if cand and #cand.preAll > 0 then id, q = qid, cand; break end
         end
@@ -394,7 +394,7 @@ H.suite("Plan memory (real data)", function()
 
     test("Memory.QuestSig: completed, in the log, progress of used quests", function()
         local first
-        for qid in pairs(raw.quests) do first = qid; break end
+        for _, qid in ipairs(ns.Data.QuestIds()) do first = qid; break end
         local ctx = ctxOf(baseState(), nil, 0)
         local watch = { first }
         local base = ns.Memory.QuestSig(ctx, watch, {})
@@ -526,7 +526,7 @@ H.suite("Plan memory (real data)", function()
     test("a warm seed with a quest before the level it needs puts it after the level-up", function()
         local Data = ns.Data
         local completed = {}
-        for id in pairs(raw.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = Data.GetQuest(id)
             if q and q.level > 0 and q.level <= 3 then completed[id] = true end
         end
