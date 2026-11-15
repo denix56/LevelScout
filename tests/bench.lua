@@ -29,6 +29,7 @@
 --   SALTS="0 1 2 3 4"       run every config once per Search.SEED_SALT; shows the mean over salts
 --        and the standard error of the mean-zone figure
 --   REPEAT=3      CPU ms = the minimum over repeats (scores are deterministic, time is noisy)
+--   CHARS=2       the held-out second set of eight characters
 --   ITIN=0        skip the itinerary (on by default; the headline then uses the 120-minute XP)
 -- Columns: "work k" = thousand work units (plan.work, summed over zones, deterministic);
 -- "ms/kwork" = CPU ms per thousand work units, starred when it differs from base by over 20%.
@@ -50,6 +51,20 @@ local CHARACTERS = {
     { 12, "Horde", "SHAMAN", 2, 1413, 52.0, 30.0, "Barrens, Crossroads" },
     { 25, "Horde", "WARLOCK", 5, 1424, 62.0, 20.0, "Hillsbrad, Tarren Mill" },
 }
+
+-- CHARS=2: a second, held-out set of characters (to check that a change found on the first set carries over)
+if os.getenv("CHARS") == "2" then
+    CHARACTERS = {
+        { 10, "Alliance", "HUNTER", 3, 1426, 46.8, 52.4, "Dun Morogh, Kharanos" },
+        { 18, "Alliance", "DRUID", 4, 1439, 37.0, 44.0, "Darkshore, Auberdine" },
+        { 26, "Alliance", "PRIEST", 1, 1437, 10.0, 59.0, "Wetlands, Menethil" },
+        { 38, "Alliance", "MAGE", 7, 1434, 27.0, 77.0, "Stranglethorn, Booty Bay" },
+        { 9, "Horde", "WARRIOR", 6, 1412, 48.0, 59.0, "Mulgore, Bloodhoof" },
+        { 17, "Horde", "ROGUE", 5, 1421, 45.0, 41.0, "Silverpine, Sepulcher" },
+        { 29, "Horde", "HUNTER", 8, 1440, 73.0, 61.0, "Ashenvale, Splintertree" },
+        { 40, "Horde", "SHAMAN", 2, 1434, 27.0, 77.0, "Stranglethorn, Booty Bay" },
+    }
+end
 
 -- A config is { name, overrides } with overrides = list of { Module, KEY, value } applied to the
 -- freshly loaded addon: { "Planner", "EXACT_WINDOW", 0 } sets ns.Planner.EXACT_WINDOW = 0.
