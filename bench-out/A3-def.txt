@@ -1,0 +1,121 @@
+RPRINT Elwynn, Goldshire salt 0: top-zone score/3600 = 2.96; XP1=17781 (R=2.47)  XP2=14274 (R=1.98)  XP3=15133 (R=2.10)
+RPRINT Elwynn, Goldshire salt 1: top-zone score/3600 = 2.97; XP1=16827 (R=2.34)  XP2=16470 (R=2.29)  XP3=15396 (R=2.14)
+RPRINT Elwynn, Goldshire salt 2: top-zone score/3600 = 2.59; XP1=14162 (R=1.97)  XP2=16090 (R=2.23)  XP3=16970 (R=2.36)
+RPRINT Westfall, Sentinel Hill salt 0: top-zone score/3600 = 3.88; XP1=26111 (R=3.63)  XP2=20996 (R=2.92)  XP3=21954 (R=3.05)
+RPRINT Westfall, Sentinel Hill salt 1: top-zone score/3600 = 4.04; XP1=22729 (R=3.16)  XP2=25778 (R=3.58)  XP3=23748 (R=3.30)
+RPRINT Westfall, Sentinel Hill salt 2: top-zone score/3600 = 3.94; XP1=28334 (R=3.94)  XP2=27533 (R=3.82)  XP3=22849 (R=3.17)
+RPRINT Redridge, Lakeshire salt 0: top-zone score/3600 = 5.58; XP1=36993 (R=5.14)  XP2=30725 (R=4.27)  XP3=35507 (R=4.93)
+RPRINT Redridge, Lakeshire salt 1: top-zone score/3600 = 5.56; XP1=35338 (R=4.91)  XP2=36930 (R=5.13)  XP3=33862 (R=4.70)
+RPRINT Redridge, Lakeshire salt 2: top-zone score/3600 = 5.31; XP1=36112 (R=5.02)  XP2=35752 (R=4.97)  XP3=35752 (R=4.97)
+RPRINT Duskwood, Darkshire salt 0: top-zone score/3600 = 10.51; XP1=58959 (R=8.19)  XP2=65990 (R=9.17)  XP3=52868 (R=7.34)
+RPRINT Duskwood, Darkshire salt 1: top-zone score/3600 = 10.48; XP1=54627 (R=7.59)  XP2=53789 (R=7.47)  XP3=55011 (R=7.64)
+RPRINT Duskwood, Darkshire salt 2: top-zone score/3600 = 10.07; XP1=60254 (R=8.37)  XP2=58940 (R=8.19)  XP3=59856 (R=8.31)
+RPRINT Hillsbrad, Southshore salt 0: top-zone score/3600 = 8.60; XP1=55360 (R=7.69)  XP2=55360 (R=7.69)  XP3=55360 (R=7.69)
+RPRINT Hillsbrad, Southshore salt 1: top-zone score/3600 = 8.96; XP1=59376 (R=8.25)  XP2=57939 (R=8.05)  XP3=58171 (R=8.08)
+RPRINT Hillsbrad, Southshore salt 2: top-zone score/3600 = 8.54; XP1=55360 (R=7.69)  XP2=58157 (R=8.08)  XP3=58171 (R=8.08)
+RPRINT Tanaris, Gadgetzan salt 0: top-zone score/3600 = 10.16; XP1=54170 (R=7.52)  XP2=64957 (R=9.02)  XP3=69544 (R=9.66)
+RPRINT Tanaris, Gadgetzan salt 1: top-zone score/3600 = 10.16; XP1=66950 (R=9.30)  XP2=70873 (R=9.84)  XP3=58935 (R=8.19)
+RPRINT Tanaris, Gadgetzan salt 2: top-zone score/3600 = 10.22; XP1=72676 (R=10.09)  XP2=72676 (R=10.09)  XP3=72676 (R=10.09)
+RPRINT Barrens, Crossroads salt 0: top-zone score/3600 = 3.38; XP1=20796 (R=2.89)  XP2=22933 (R=3.19)  XP3=22535 (R=3.13)
+RPRINT Barrens, Crossroads salt 1: top-zone score/3600 = 3.33; XP1=22428 (R=3.12)  XP2=23285 (R=3.23)  XP3=22168 (R=3.08)
+RPRINT Barrens, Crossroads salt 2: top-zone score/3600 = 3.32; XP1=20932 (R=2.91)  XP2=22115 (R=3.07)  XP3=21895 (R=3.04)
+RPRINT Hillsbrad, Tarren Mill salt 0: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)  XP3=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 1: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)  XP3=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 2: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)  XP3=39851 (R=5.53)
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1346     43.0     2273     0.59      15836      677
+                             base            +27.3%   +17.1%    +8.4%    +13.2%      7271     47.4    10029     0.73      16257        4
+                             pass2           +27.3%   +17.1%    +8.4%    +13.2%      7306     41.9    19499     0.37*     15611        3
+                             best2           +27.3%   +17.1%    +8.4%    +13.2%      7306     41.9    19499     0.37*     16899        3
+                             pass3           +27.3%   +17.1%    +8.4%    +13.2%      7306     41.9    29229     0.25*     15833        3
+                             best3           +27.3%   +17.1%    +8.4%    +13.2%      7306     41.9    29229     0.25*     17193        3
+                             twosalt         +27.3%   +17.1%    +8.4%    +13.2%     14586     40.0    20210     0.72      17180        3
+                             more240         +29.0%   +17.1%   +10.3%    +14.8%     10853     38.7    15735     0.69      17260        2
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       906     43.3     1203     0.75      22029      426
+                             base            +21.1%    +6.4%    +0.0%     +9.9%      4066     40.9     6367     0.64      25725      601
+                             pass2           +21.1%    +6.4%    +0.0%     +9.9%      3930     40.9    12260     0.32*     24769      630
+                             best2           +21.1%    +6.4%    +0.0%     +9.9%      3930     40.9    12260     0.32*     26741      630
+                             pass3           +21.1%    +6.4%    +0.0%     +9.9%      3930     40.9    18113     0.22*     22850      630
+                             best3           +21.1%    +6.4%    +0.0%     +9.9%      3930     40.9    18113     0.22*     26741      630
+                             twosalt         +21.1%    +6.4%    +0.0%     +9.9%      8216     44.8    12731     0.65      27055      574
+                             more240         +30.5%    +8.7%    +0.0%     +7.6%      5963     36.7    10018     0.60      26085      210
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       428     40.8      389     1.10*     34367      320
+                             base            +19.6%    +5.7%    +0.0%     +8.9%      1202     46.3     2833     0.42      36148      208
+                             pass2           +19.6%    +5.7%    +0.0%     +8.9%      1215     47.1     5716     0.21*     34469      180
+                             best2           +19.6%    +5.7%    +0.0%     +8.9%      1215     47.1     5716     0.21*     36678      180
+                             pass3           +19.6%    +5.7%    +0.0%     +8.9%      1215     47.1     8574     0.14*     35040      180
+                             best3           +19.6%    +5.7%    +0.0%     +8.9%      1215     47.1     8574     0.14*     36678      180
+                             twosalt         +19.6%    +5.7%    +0.0%     +8.9%      2324     41.9     5737     0.41      36148      192
+                             more240         +18.4%    +6.5%    +0.0%    +10.8%      1681     41.8     4469     0.38      35142      194
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       548     39.2      505     1.09*     56972      112
+                             base            +44.0%   +11.6%    +0.0%     +8.5%      1350     39.0     2628     0.51      57947      217
+                             pass2           +44.0%   +11.6%    +0.0%     +8.5%      1191     38.1     5399     0.22*     59573      180
+                             best2           +44.0%   +11.6%    +0.0%     +8.5%      1191     38.1     5399     0.22*     60290      180
+                             pass3           +44.0%   +11.6%    +0.0%     +8.5%      1191     38.1     8095     0.15*     55912      180
+                             best3           +44.0%   +11.6%    +0.0%     +8.5%      1191     38.1     8095     0.15*     60418      180
+                             twosalt         +44.0%   +11.6%    +0.0%     +8.5%      2411     42.3     5304     0.45      58782      178
+                             more240         +47.2%   +12.4%    +0.0%    +10.9%      1595     35.9     4084     0.39*     59249      200
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       504     38.0      475     1.06*     55360      233
+                             base            +15.6%    +4.5%    +0.0%     +4.9%      1518     43.1     3022     0.50      56699       98
+                             pass2           +15.6%    +4.5%    +0.0%     +4.9%      1462     45.3     5757     0.25*     57152       92
+                             best2           +15.6%    +4.5%    +0.0%     +4.9%      1462     45.3     5757     0.25*     57631       92
+                             pass3           +15.6%    +4.5%    +0.0%     +4.9%      1462     45.3     8534     0.17*     57234       92
+                             best3           +15.6%    +4.5%    +0.0%     +4.9%      1462     45.3     8534     0.17*     57636       92
+                             twosalt         +15.6%    +4.5%    +0.0%     +4.9%      2973     41.9     6057     0.49      59108       96
+                             more240         +15.6%    +5.0%    +0.0%     +7.3%      2084     37.3     4647     0.45      57058      201
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       449     41.5      365     1.23*     58182       55
+                             base            +30.9%    +8.3%    +0.0%    +19.7%      1054     46.7     2324     0.45      64599      182
+                             pass2           +30.9%    +8.3%    +0.0%    +19.7%      1154     48.0     4606     0.25*     69502      203
+                             best2           +30.9%    +8.3%    +0.0%    +19.7%      1154     48.0     4606     0.25*     69502      203
+                             pass3           +30.9%    +8.3%    +0.0%    +19.7%      1154     48.0     6888     0.17*     67052      203
+                             best3           +30.9%    +8.3%    +0.0%    +19.7%      1154     48.0     6888     0.17*     71031      203
+                             twosalt         +30.9%    +8.3%    +0.0%    +19.7%      2062     43.0     4604     0.45      69710      179
+                             more240         +32.5%    +7.5%    +0.0%    +21.3%      1410     43.3     3585     0.39      69486      160
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       767     32.2     1171     0.65      20892        5
+                             base            +13.1%    +6.6%    +0.9%     +4.9%      3531     36.7     6672     0.53      21385      147
+                             pass2           +13.1%    +6.6%    +0.9%     +4.9%      3695     30.7    13148     0.28*     22778      150
+                             best2           +13.1%    +6.6%    +0.9%     +4.9%      3695     30.7    13148     0.28*     22778      150
+                             pass3           +13.1%    +6.6%    +0.9%     +4.9%      3695     30.7    19437     0.19*     22199      150
+                             best3           +13.1%    +6.6%    +0.9%     +4.9%      3695     30.7    19437     0.19*     22778      150
+                             twosalt         +13.1%    +6.6%    +0.9%     +4.9%      6975     31.5    13331     0.52      22560      137
+                             more240         +14.5%    +6.5%    +0.9%     +2.9%     10380     44.1    10625     0.98*     21970      197
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%       316     27.4      178     1.77*     39865        1
+                             base            +15.2%    +3.5%    +0.0%     +1.4%       722     27.7     1461     0.49      38298        2
+                             pass2           +15.2%    +3.5%    +0.0%     +1.4%       690     28.5     2933     0.24*     39851        3
+                             best2           +15.2%    +3.5%    +0.0%     +1.4%       690     28.5     2933     0.24*     39851        3
+                             pass3           +15.2%    +3.5%    +0.0%     +1.4%       690     28.5     4404     0.16*     39851        3
+                             best3           +15.2%    +3.5%    +0.0%     +1.4%       690     28.5     4404     0.16*     39851        3
+                             twosalt         +15.2%    +3.5%    +0.0%     +1.4%      1295     27.8     2889     0.45      38687        2
+                             more240         +13.8%    +3.5%    +0.0%     +1.4%       856     28.8     2329     0.37*     37736        1
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+old           itinerary 2 h        303503    -4.3%   -3.83%    1.70  -13.7%   7/8       820      658  worse
+              top zone 120 min     277098    -4.3%   -4.71%    2.35  -18.1%   4/8 
+base          itinerary 2 h        317056    +0.0%   +0.00%    0.00   +0.0%   0/8      4417     2589  (base)
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+pass2         itinerary 2 h        323705    +2.1%   +1.58%    2.00   -4.5%   3/8      8665     2580  worse
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+best2         itinerary 2 h        330371    +4.2%   +4.42%    1.14   +1.5%   0/8      8665     2580  better
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+pass3         itinerary 2 h        315971    -0.3%   -0.43%    2.17  -10.3%   4/8     12909     2580  worse
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+best3         itinerary 2 h        332326    +4.8%   +5.07%    1.47   +1.5%   0/8     12909     2580  better
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+twosalt       itinerary 2 h        329229    +3.8%   +4.28%    1.54   +0.0%   0/8      8858     5105  better
+              top zone 120 min     291043    +0.5%   +1.42%    1.29   -4.9%   2/8 
+more240       itinerary 2 h        323987    +2.2%   +2.50%    1.69   -2.7%   2/8      6937     4353  worse
+              top zone 120 min     289342    -0.1%   +0.06%    1.94   -7.7%   4/8 
+(8 characters x 3 salts = 24 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork   (mean zone: standard error)
+old                  +0.0%        +0.0%        +0.0%          658       43.3       820      0.80   +-0.00
+base                 +7.6%        +0.0%        +8.9%         2589       47.4      4417      0.59   +-0.14
+pass2                +7.6%        +0.0%        +8.9%         2580       48.0      8665      0.30   +-0.14
+best2                +7.6%        +0.0%        +8.9%         2580       48.0      8665      0.30   +-0.14
+pass3                +7.6%        +0.0%        +8.9%         2580       48.0     12909      0.20   +-0.14
+best3                +7.6%        +0.0%        +8.9%         2580       48.0     12909      0.20   +-0.14
+twosalt              +7.6%        +0.0%        +8.9%         5105       44.8      8858      0.58   +-0.14
+more240              +8.0%        +0.0%        +9.6%         4353       44.1      6937      0.63   +-0.35

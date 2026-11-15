@@ -52,6 +52,7 @@ Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible orde
 Planner.GOAL = "rate"          -- what a route is worth: "rate" = its best XP-so-far / time-so-far (time floored at MIN_HORIZON,
                                -- plus a small tail term); "surplus" = its XP over what the next-best option would have made
                                -- in the same time (max over leaving points of XP(k) - R * time(k); see ctx.altRate)
+Planner.SURPLUS_NO_STAY = false -- surplus goal: the value is the best V over paying stops even below staying put (a zone below R still gives a gradient)
 Planner.ALT_SHARE = 1.0        -- surplus goal: R = ctx.altRate * ALT_SHARE (the share of the best zone's rate the player can get elsewhere)
 
 ---------------------------------------------------------------------------------------------
@@ -922,13 +923,15 @@ function R:surplus(overhead, rate)
     local n = c.n
     if not c.OK[n] then return nil end
     local T, X = c.T, c.X
-    local best, at = -rate * T[1], nil
+    local noStay = Planner.SURPLUS_NO_STAY
+    local best, at = noStay and -huge or -rate * T[1], nil
     for i = 2, n do
         if X[i] > X[i - 1] then
             local v = X[i] - rate * T[i]
             if v > best then best, at = v, i end
         end
     end
+    if noStay and not at then best = -rate * T[1] end
     return best, at, T[n], X[n]
 end
 
@@ -1681,8 +1684,9 @@ local function describe(r, plan)
             if v > bestV then bestV, at = v, i end
         end
         plan.todayScore = plan.score
-        plan.stay = (#steps == 0 or stay >= bestV) or nil
-        plan.value = (#steps > 0 and bestV > stay) and bestV or stay
+        local noStay = Planner.SURPLUS_NO_STAY and #steps > 0
+        plan.stay = (#steps == 0 or (not noStay and stay >= bestV)) or nil
+        plan.value = (#steps > 0 and (noStay or bestV > stay)) and bestV or stay
         plan.R = R_
         plan.bestValue = #steps > 0 and bestV or stay -- the best leaving point after a step, even when below staying put (tie-break for ranking)
         if at then

@@ -146,7 +146,56 @@ local function xpWithin(plan, limit)
 end
 
 -- salt: Search.SEED_SALT; budget: { [map] = work units } for one search per zone (rounds uncapped)
+local function flagOf(overrides, key)
+    for _, o in ipairs(overrides) do if o[1] == "Zones" and o[2] == key then return o[3] end end
+end
+local run1
+-- Bench-level pseudo flags (Zones.*, read here; harmless on the addon):
+--   TWO_PASS=true       pass 1 = today's planner (GOAL rate), R = TWO_PASS_SHARE * XP1 / HORIZON; pass 2 plans again under
+--                       GOAL surplus with that R (ALT_SHARE forced to 1 for it); TWO_PASS_N=3 adds a pass 3 (R from XP2).
+--                       TWO_PASS_OUT = "pass1" | "pass2" | "pass3" | "best" (max of the passes): which XP is reported.
+--                       Work = the work of all passes.
+--   TWO_SALTS=true      control: the plain planner under salt and salt+100, the better itinerary; work of both
+local cache = {}
 local function run(char, overrides, salt, budget)
+    local tp, ts = flagOf(overrides, "TWO_PASS"), flagOf(overrides, "TWO_SALTS")
+    if not tp and not ts then return run1(char, overrides, salt, budget) end
+    local key = tostring(char) .. "|" .. tostring(salt)
+    local plain = {}
+    for _, o in ipairs(overrides) do if o[2] ~= "TWO_PASS_OUT" then plain[#plain + 1] = o end end
+    for _, o in ipairs(plain) do key = key .. "|" .. o[1] .. o[2] .. tostring(o[3]) end
+    if not cache[key] then
+        local a = run1(char, plain, salt, budget)
+        if ts then
+            local b = run1(char, plain, salt + 100, budget)
+            a.itinXPs = { a.itinXP, b.itinXP }
+            a.work = a.work + b.work
+            a.ms = a.ms + b.ms
+            a.best = (b.itinXP > a.itinXP) and b or a
+        end
+        cache[key] = a
+    end
+    local a = cache[key]
+    local out = {}
+    for k, v in pairs(a) do out[k] = v end
+    if ts then
+        out.itinXP, out.xp120, out.xp60 = a.best.itinXP, a.best.xp120, a.best.xp60
+        return out
+    end
+    local which = flagOf(overrides, "TWO_PASS_OUT") or "best"
+    local xs = a.passXP
+    if which == "best" or which == "best2" then
+        local m, k = 0, which == "best2" and 2 or #xs
+        for i = 1, k do m = math.max(m, xs[i]) end
+        out.itinXP, out.work = m, a.passWork[k]
+    else
+        out.work = a.passWork[tonumber(which:match("%d")) or 1]
+        out.itinXP = xs[tonumber(which:match("%d")) or 1]
+    end
+    return out
+end
+
+function run1(char, overrides, salt, budget)
     M.reset(); M.install()
     local ns = H.loadAddon()
     local level, faction, class, race, map, x, y = unpack(char)
@@ -213,6 +262,34 @@ local function run(char, overrides, salt, budget)
         local it = ns.Zones.Itinerary(state, ctx, ranked)
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
+    end
+    if flagOf(overrides, "TWO_PASS") then
+        local share = flagOf(overrides, "TWO_PASS_SHARE") or 1.0
+        local passes = flagOf(overrides, "TWO_PASS_N") or 2
+        local H = ns.Zones.HORIZON
+        out.passXP = { out.itinXP }
+        out.passWork = { out.work }
+        out.R = { (ranked[1] and ranked[1].plan.score or 0) / 3600 }
+        out.Rit = {}
+        local goal, altShare = ns.Planner.GOAL, ns.Planner.ALT_SHARE
+        for pass = 2, passes do
+            local R = share * out.passXP[pass - 1] / H
+            out.Rit[pass] = out.passXP[pass - 1] / H
+            ns.Planner.GOAL, ns.Planner.ALT_SHARE = "surplus", 1.0
+            state.altRate = R
+            local ctx2 = ns.Zones.Context(state)
+            local ranked2 = ns.Zones.Rank(ctx2)
+            for _, z in ipairs(ranked2) do out.work = out.work + (z.plan.work or 0) end
+            local it2 = ns.Zones.Itinerary(state, ctx2, ranked2)
+            out.passXP[pass] = it2 and it2.xp or 0
+            out.passWork[pass] = out.work
+            ns.Planner.GOAL, ns.Planner.ALT_SHARE = goal, altShare
+        end
+        if os.getenv("RPRINT") then
+            local parts = {}
+            for i, v in ipairs(out.passXP) do parts[#parts + 1] = string.format("XP%d=%.0f (R=%.2f)", i, v, v / H) end
+            print(string.format("RPRINT %s salt %d: top-zone score/3600 = %.2f; %s", char[8], salt or 0, out.R[1], table.concat(parts, "  ")))
+        end
     end
     return out
 end
