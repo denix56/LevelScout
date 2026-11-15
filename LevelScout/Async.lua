@@ -23,14 +23,21 @@ local function checkpoint()
     end
 end
 
+--- The last finished run of each job: [name] = { cpu = ms of work, slices = frames it ran in,
+--- wall = ms from start to end } (for /ls status).
+Async.last = {}
+
 local function step()
     sliceStart = now()
     local i = 1
     while i <= #jobs and now() - sliceStart <= Async.BUDGET_MS do
         local job = jobs[i]
+        local t0 = now()
         local ok, result = coroutine.resume(job.co, checkpoint)
+        job.cpu, job.slices = job.cpu + (now() - t0), job.slices + 1
         if coroutine.status(job.co) == "dead" then
             table.remove(jobs, i)
+            Async.last[job.name] = { cpu = job.cpu, slices = job.slices, wall = now() - job.started }
             if job.onDone then job.onDone(ok, result) end
         else
             i = i + 1
@@ -44,7 +51,7 @@ function Async.Run(name, fn, onDone)
     for i = #jobs, 1, -1 do
         if jobs[i].name == name then table.remove(jobs, i) end
     end
-    jobs[#jobs + 1] = { name = name, co = coroutine.create(fn), onDone = onDone }
+    jobs[#jobs + 1] = { name = name, co = coroutine.create(fn), onDone = onDone, cpu = 0, slices = 0, started = now() }
     frame = frame or CreateFrame("Frame")
     frame:SetScript("OnUpdate", step)
 end

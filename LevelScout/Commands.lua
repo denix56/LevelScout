@@ -8,7 +8,7 @@ local RED, YELLOW, GREY = "|cffff5555", "|cffffcc00", "|cffaaaaaa"
 
 ns.CREDITS = {
     "Data from ForeverDB.net (https://foreverdb.net)",
-    "Quest data from QuestieDB (https://github.com/Questie/Questie), GPL-3.0",
+    "Quest data read at runtime from the QuestieDB addon (https://github.com/Questie/Questie), GPL-3.0",
     "Classic data from CMaNGOS classic-db (https://github.com/cmangos/classic-db), GPL-3.0",
     "LevelScout is free software under the GNU GPL v3.0; see LICENSE, NOTICE.txt and CREDITS.md",
 }
@@ -16,8 +16,9 @@ ns.CREDITS = {
 local function printStatus()
     local st = Data.status
     if Data.usable then
-        ns.Print("data: client build %s, made %s (QuestieDB %s, ForeverDB %s)", tostring(st.build),
-            tostring(st.generated), tostring(st.sources and st.sources.QuestieDB), tostring(st.sources and st.sources.ForeverDB))
+        ns.Print("data: client build %s, ForeverDB %s (data %s, baked %s); %s", tostring(st.build),
+            tostring(st.sources and st.sources.ForeverDB), tostring(st.sources and st.sources.ForeverDBData),
+            tostring(st.generated), tostring(st.sources and st.sources.QuestieDB or "no QuestieDB (test records)"))
     else
         ns.Print("%sdata %s: %s|r", RED, tostring(st.state), tostring(st.message))
     end
@@ -25,7 +26,13 @@ local function printStatus()
     local tt = TomTom.status
     ns.Print("TomTom: %s (version %s)%s", tt.state, tostring(tt.version), tt.message and (" " .. GREY .. tt.message .. "|r") or "")
     for _, note in ipairs(tt.notes or {}) do ns.Print("%s%s|r", YELLOW, note) end
-    ns.Print("index built: %s", tostring(Data.IsIndexBuilt()))
+    local job = Async.last and Async.last.index
+    if Data.IsIndexBuilt() and job then
+        ns.Print("index built: %d quests, %.0f ms of work over %d frames (%.1f s)", Data._index.questCount, job.cpu,
+            job.slices, job.wall / 1000)
+    else
+        ns.Print("index built: %s", tostring(Data.IsIndexBuilt()))
+    end
 end
 
 local function availabilityContext()
