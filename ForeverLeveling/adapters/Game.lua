@@ -438,3 +438,92 @@ function Game.ListBuffs()
     end
     return out
 end
+
+---------------------------------------------------------------------------------------------
+-- Talking to quest givers (ns.AutoQuest). An NPC lists its quests either in a gossip window
+-- (C_GossipInfo) or in a quest greeting (the older QuestFrame list); one quest opens straight
+-- in the quest frame (detail, progress, reward).
+---------------------------------------------------------------------------------------------
+
+--- The quests an open NPC window offers: { available = { {id?, title, index}, ... },
+--- active = { {id?, title, index, complete}, ... } }. `kind` is "gossip" or "greeting".
+--- id is nil where the client gives only the title (match by title then).
+function Game.NpcQuests(kind)
+    local out = { available = {}, active = {} }
+    if kind == "gossip" then
+        local avail = safe(api("C_GossipInfo", "GetAvailableQuests"))
+        for i, q in ipairs(type(avail) == "table" and avail or {}) do
+            if type(q) == "table" then
+                out.available[#out.available + 1] = { id = q.questID, title = q.title, index = i }
+            end
+        end
+        local active = safe(api("C_GossipInfo", "GetActiveQuests"))
+        for i, q in ipairs(type(active) == "table" and active or {}) do
+            if type(q) == "table" then
+                out.active[#out.active + 1] = { id = q.questID, title = q.title, index = i, complete = q.isComplete and true or false }
+            end
+        end
+    elseif kind == "greeting" then
+        for i = 1, safe(rawget(_G, "GetNumAvailableQuests")) or 0 do
+            local id = select(5, safe(rawget(_G, "GetAvailableQuestInfo"), i))
+            out.available[#out.available + 1] = { id = type(id) == "number" and id > 0 and id or nil,
+                title = safe(rawget(_G, "GetAvailableTitle"), i), index = i }
+        end
+        for i = 1, safe(rawget(_G, "GetNumActiveQuests")) or 0 do
+            local title, complete = safe(rawget(_G, "GetActiveTitle"), i)
+            local id = safe(rawget(_G, "GetActiveQuestID"), i)
+            out.active[#out.active + 1] = { id = type(id) == "number" and id > 0 and id or nil, title = title,
+                index = i, complete = complete and true or false }
+        end
+    end
+    return out
+end
+
+--- Open one quest of an NPC window (an entry of Game.NpcQuests). which: "available" | "active".
+function Game.SelectNpcQuest(kind, which, entry)
+    if kind == "gossip" then
+        local fn = api("C_GossipInfo", which == "available" and "SelectAvailableQuest" or "SelectActiveQuest")
+        if entry.id and type(fn) == "function" then return pcall(fn, entry.id) end
+    elseif kind == "greeting" then
+        local fn = rawget(_G, which == "available" and "SelectAvailableQuest" or "SelectActiveQuest")
+        if type(fn) == "function" then return pcall(fn, entry.index) end
+    end
+    return false
+end
+
+--- The quest open in the quest frame: id (nil when the client does not say), title.
+function Game.ShownQuest()
+    local id = safe(rawget(_G, "GetQuestID"))
+    return type(id) == "number" and id > 0 and id or nil, safe(rawget(_G, "GetTitleText"))
+end
+
+--- Accept the quest shown in the quest frame. A quest the game already accepted on its own
+--- (an auto-accept quest) is only acknowledged.
+function Game.AcceptShownQuest()
+    if safe(rawget(_G, "QuestGetAutoAccept")) then
+        return pcall(rawget(_G, "AcknowledgeAutoAcceptQuest") or function() end)
+    end
+    local accept = rawget(_G, "AcceptQuest")
+    return type(accept) == "function" and pcall(accept) or false
+end
+
+--- On the quest frame's progress page: go on to the reward page when the quest can be handed in.
+function Game.ContinueShownQuest()
+    if not safe(rawget(_G, "IsQuestCompletable")) then return false end
+    local complete = rawget(_G, "CompleteQuest")
+    return type(complete) == "function" and pcall(complete) or false
+end
+
+--- On the reward page: hand the quest in when there is no reward to choose (none, or one).
+--- Returns false when the player has to pick a reward.
+function Game.TakeQuestReward()
+    local choices = safe(rawget(_G, "GetNumQuestChoices")) or 0
+    if choices > 1 then return false end
+    local take = rawget(_G, "GetQuestReward")
+    return type(take) == "function" and pcall(take, choices == 1 and 1 or nil) or false
+end
+
+--- True while Shift is held (it pauses the automatic accept and turn-in).
+function Game.ShiftDown()
+    return safe(rawget(_G, "IsShiftKeyDown")) and true or false
+end

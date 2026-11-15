@@ -45,6 +45,7 @@ Async.lua
 Guide.lua
 Tracker.lua
 Engine.lua
+AutoQuest.lua
 
 # UI: draws ns.Engine.view.
 ui\Format.lua

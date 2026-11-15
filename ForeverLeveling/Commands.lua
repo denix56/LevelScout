@@ -206,5 +206,6 @@ events:SetScript("OnEvent", function()
     end
     for _, note in ipairs(Data.status.notes or {}) do ns.Print("%s%s|r", YELLOW, note) end
     ns.Engine.Start()
+    ns.AutoQuest.Start()
     ns.UI.Start()
 end)

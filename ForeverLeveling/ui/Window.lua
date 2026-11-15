@@ -774,6 +774,9 @@ local function menuItems()
         { (Engine.chardb and Engine.chardb.zone) and "Let ForeverLeveling pick the zone" or nil, function() Engine.SetZone(nil) end },
         { (settings.locked and "Unlock" or "Lock") .. " position", function() settings.locked = not settings.locked; applyPosition() end },
         { "Group quests: " .. (Engine.RoutesElite() and "in the route" or "listed only"), function() Engine.SetRouteElite(not Engine.RoutesElite()) end },
+        -- talking to an NPC accepts and hands in the plan's quests there (Shift held: not this time)
+        { "Accept planned quests: " .. (ns.AutoQuest.Accepts() and "auto" or "by hand"), function() ns.AutoQuest.SetAccept(not ns.AutoQuest.Accepts()) end },
+        { "Turn in planned quests: " .. (ns.AutoQuest.TurnsIn() and "auto" or "by hand"), function() ns.AutoQuest.SetTurnIn(not ns.AutoQuest.TurnsIn()) end },
         -- the Deeprun Tram: auto (what that comes to), on, off
         (function()
             local mode, used = Engine.Tram()

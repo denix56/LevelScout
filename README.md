@@ -14,6 +14,7 @@ Leveling planner addon for WoW: Forever (client 1.60.1, Interface 16001).
 | `tools/import/` | Build-time import from QuestieDB and ForeverDB (Lua 5.1, sandboxed) |
 | `ForeverLeveling/core/` | Pure Lua 5.1, no WoW API calls: cost model, learning from play, quest model, route planner, zone ranking |
 | `ForeverLeveling/Engine.lua`, `Guide.lua` | Keeps the plan current in the background; the waypoint for the current step |
+| `ForeverLeveling/AutoQuest.lua` | Talking to an NPC accepts and hands in the plan's quests there (Shift skips; a reward to choose is left to the player; both switchable in the window menu) |
 | `ForeverLeveling/Tracker.lua` | Collects pace and drop samples from quest progress and kills |
 | `ForeverLeveling/ui/` | The window (`/fl`) |
 | `docs/planner.md` | How the planner works, what is not built, in-game checks |
