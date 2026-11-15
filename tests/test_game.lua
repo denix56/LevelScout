@@ -126,7 +126,7 @@ end)
 
 H.suite("Commands", function()
 
-    test("login, /zr status, /zr quest, /zr about, /zr log, /zr pos (real data)", function()
+    test("login, /ls status, /ls quest, /ls about, /ls log, /ls pos (real data)", function()
         installGame()
         M.login()
         ok(LevelScout.Data.usable, "data usable")

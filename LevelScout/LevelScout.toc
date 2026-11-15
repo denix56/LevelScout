@@ -5,8 +5,8 @@
 ## Version: @project-version@
 ## Category: Quests
 ## OptionalDeps: TomTom
-## SavedVariables: LevelScoutDB, ForeverLevelingDB, ZoneRouterDB
-## SavedVariablesPerCharacter: LevelScoutCharDB, ForeverLevelingCharDB, ZoneRouterCharDB
+## SavedVariables: LevelScoutDB
+## SavedVariablesPerCharacter: LevelScoutCharDB
 ## AddonCompartmentFunc: LevelScout_OnAddonCompartmentClick
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
 ## X-License: GPL-3.0 (data from ForeverDB.net under GPL-3.0 with an attribution term; see NOTICE.txt and CREDITS.md)
@@ -17,11 +17,6 @@
 # remove the leading "# ". The packager (BigWigs release.sh) reads the upload ids from this file;
 # its -p and -a switches override them.
 # ## X-Wago-ID: <Wago project id, 8 characters>
-
-# The SavedVariables lines also name the tables of the addon's earlier names (ForeverLeveling,
-# ZoneRouter). The game reads them only from this addon's own files (LevelScout.lua), so they hold
-# something only when an old file was copied to that name (see README.md, "Install"). Engine.Start
-# adopts them once into LevelScoutDB / LevelScoutCharDB and then clears them.
 
 Init.lua
 

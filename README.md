@@ -1,7 +1,6 @@
 # LevelScout
 
-Leveling planner addon for WoW: Forever (client 1.60.1, Interface 16001). Formerly
-ForeverLeveling (and before that ZoneRouter); see "Upgrading from ForeverLeveling" below.
+Leveling planner addon for WoW: Forever (client 1.60.1, Interface 16001).
 
 CurseForge: [LevelScout](https://www.curseforge.com/wow/addons/levelscout) (project 1806231).
 Source: https://github.com/denix56/LevelScout
@@ -118,52 +117,9 @@ with the API tokens as repository secrets); nothing here uploads.
 ln -s "$PWD/LevelScout" "/Applications/World of Warcraft/_forever_/Interface/AddOns/LevelScout"
 ```
 
-If the old link is still there, remove it first (this removes only the link, not the repository
-folder):
-
-```
-rm "/Applications/World of Warcraft/_forever_/Interface/AddOns/ForeverLeveling"
-```
-
 `/ls` (or `/levelscout`) shows or hides the window. Debug commands: `/ls status`, `/ls plan`,
 `/ls replan [fresh]`, `/ls learn [reset]`, `/ls buffs`, `/ls debug`, `/ls quest <id>`,
-`/ls zone [uiMapID]`, `/ls log`, `/ls pos`, `/ls taxi`, `/ls about`. The old commands `/fl`,
-`/leveling` and `/zr` still work.
-
-### Upgrading from ForeverLeveling
-
-The game keeps each addon's saved settings in files named after its folder:
-`WTF/Account/<account>/SavedVariables/<folder>.lua` (account-wide) and
-`WTF/Account/<account>/<realm>/<character>/SavedVariables/<folder>.lua` (per character). After the
-folder rename the game looks for `LevelScout.lua` and never reads `ForeverLeveling.lua`, so the
-window position, learned pace, drop counts, step log, known flight points and ignored quests
-would start from nothing. To keep them, copy the old files to the new name once, with the game
-closed and before the first login with LevelScout:
-
-```
-find "/Applications/World of Warcraft/_forever_/WTF/Account" -type d -name SavedVariables |
-while IFS= read -r dir; do
-    for old in ForeverLeveling ZoneRouter; do
-        if [ -f "$dir/$old.lua" ] && [ ! -e "$dir/LevelScout.lua" ]; then
-            cp -p "$dir/$old.lua" "$dir/LevelScout.lua"
-        fi
-    done
-done
-```
-
-This covers every account and every character folder, takes `ForeverLeveling.lua` where it
-exists (else the older `ZoneRouter.lua`), never overwrites a `LevelScout.lua` and leaves the old
-files in place. The copied file still defines `ForeverLevelingDB` / `ForeverLevelingCharDB`; the
-TOC declares those names too, and at login LevelScout moves them into `LevelScoutDB` /
-`LevelScoutCharDB` (only into an empty table) and clears the old names, so they are not saved
-again. If you already logged in with LevelScout before copying, its fresh `LevelScout.lua` files
-block the copy. They are listed by
-
-```
-find "/Applications/World of Warcraft/_forever_/WTF/Account" -path '*/SavedVariables/LevelScout.lua'
-```
-
-Delete those (with the game closed) and run the copy again.
+`/ls zone [uiMapID]`, `/ls log`, `/ls pos`, `/ls taxi`, `/ls about`.
 
 To see what the planner would do for any character without the game:
 

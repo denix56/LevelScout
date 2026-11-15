@@ -1,9 +1,4 @@
-# ForeverLeveling — Verify-first findings
-
-> The addon is now called **LevelScout** (folder `LevelScout/`, saved variables `LevelScoutDB` /
-> `LevelScoutCharDB`, command `/ls`). This document was written while it was named
-> ForeverLeveling; the names and paths below are as they were then. Section 10 records how the
-> renames are handled.
+# LevelScout — Verify-first findings
 
 Date: 2026-11-12. Client: WoW: Forever **1.60.1.70888** (from `/Applications/World of Warcraft/.build.info`).
 
@@ -21,7 +16,7 @@ Paths below are relative to each addon's folder.
 
 > **Current architecture (decided 2026-11-12; supersedes the dependency plan in sections 1 and 7).**
 >
-> **ForeverLeveling has no required runtime dependencies.** Its data is generated at build time by
+> **LevelScout has no required runtime dependencies.** Its data is generated at build time by
 > `tools/import/` from two required sources, QuestieDB and ForeverDB (ForeverDB 0.58.2, GPL-3.0
 > plus an attribution term). See [data-format.md](data-format.md) and
 > [../CREDITS.md](../CREDITS.md).
@@ -183,18 +178,18 @@ matching Npc, Item and Object tables), so fields can be read by name.
 - **Flavor suffixes.** Both `_Forever` and `_Camelot` appear. QuestieDB's config lists
   `_Forever`, with `_Camelot` as an alias (config.lua:62); Details uses `_Camelot`;
   QuestieTrace uses `-Camelot`. The simplest choice with no ambiguity is a single
-  `ForeverLeveling.toc` with `## Interface: 16001`. ForeverCompanion, OpenMap and QuestDropRates
+  `LevelScout.toc` with `## Interface: 16001`. ForeverCompanion, OpenMap and QuestDropRates
   all do this.
 - **Recommended header:**
 
   ```
   ## Interface: 16001
-  ## Title: ForeverLeveling
+  ## Title: LevelScout
   ## Version: 0.1.0
   ## Dependencies: QuestieDB            (see conflict C1)
   ## OptionalDeps: Questie, QuestDropRates, TomTom
-  ## SavedVariables: ForeverLevelingDB
-  ## SavedVariablesPerCharacter: ForeverLevelingCharDB
+  ## SavedVariables: LevelScoutDB
+  ## SavedVariablesPerCharacter: LevelScoutCharDB
   ## Category: Quests
   ## IconTexture: ...
   ## AddonCompartmentFunc: ...    (supported; OpenMap and ForeverCompanion use it)
@@ -383,7 +378,7 @@ What this tells us:
 | C3 | Dungeon and elite tags come from the API, with the zone and elite-mob heuristic as fallback. |
 | C4 | Party drops default to **round-robin**: about rate ÷ k items per kill. |
 
-These are implemented in `ForeverLeveling/adapters/Deps.lua`. C5 below is still open.
+These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
 
 **C5 (open). Objective counts are not in the database.**
 
@@ -535,7 +530,7 @@ still worth running. If it works, it closes the Forever-range gap.
 > the drop rates QuestieDB itself ships under GPL-3.0. This section is kept as a record.
 
 **Plan change.** Wowhead data may be used for personal local experiments. It is never
-distributed: it stays in `local/wowhead/` (git-ignored) and is not written to `ForeverLeveling/data/`
+distributed: it stays in `local/wowhead/` (git-ignored) and is not written to `LevelScout/data/`
 by the default import. The shipped addon and its GPL-3.0 data are unchanged.
 
 **What Wowhead allows a script to reach** (checked 2026-11-12):
@@ -558,7 +553,7 @@ by the default import. The shipped addon and its GPL-3.0 data are unchanged.
 XP, drop rates, quest starters and finishers, prerequisites, spawns outside an NPC's primary
 zone.
 
-**Scrape scope** (`tools/scrape/targets.py`, computed from the current `ForeverLeveling/data`):
+**Scrape scope** (`tools/scrape/targets.py`, computed from the current `LevelScout/data`):
 
 | Type | Selected when | IDs |
 |---|---|---|
@@ -615,31 +610,3 @@ level and kind (`world.xpEstimate`). On the same check (each quest left out of i
 median error is 21%, and the 90th-percentile error drops from about 7x to about 3x.
 `Data.GetQuestXP` returns the estimate with its quartile range, so the planner can treat it as
 uncertain.
-
-## 10. Addon renames and SavedVariables (2026-11-15)
-
-The addon was first called ZoneRouter, then ForeverLeveling, and is now LevelScout.
-
-- **The game stores saved variables per addon folder**: `WTF/Account/<account>/SavedVariables/<folder>.lua`
-  for `## SavedVariables` and `WTF/Account/<account>/<realm>/<character>/SavedVariables/<folder>.lua`
-  for `## SavedVariablesPerCharacter`. Checked on this Mac: both folders hold a `ZoneRouter.lua`
-  and a `ForeverLeveling.lua` (each with a `.bak`). The `ZoneRouter.lua` files were last written
-  on 2026-11-13 at 19:03, minutes after the AddOns link was switched to `ForeverLeveling`, and not
-  since; the `ForeverLeveling.lua` files are rewritten at every logout. So the game neither loads
-  nor removes the file of a folder that is no longer installed, and after a rename an addon
-  cannot see its old data from inside the game.
-- **What works**: copy each old file to the new name once, with the game closed (README,
-  "Upgrading from ForeverLeveling", has the command for every account and character folder).
-  The copy still assigns the old global names, so the TOC declares them next to the new ones
-  (`## SavedVariables: LevelScoutDB, ForeverLevelingDB, ZoneRouterDB`, and the same per
-  character). `Engine.Start` moves the newest non-empty old table into an empty new one and sets
-  the old names to nil, so the next logout writes only the new tables. The old files are left
-  alone and stay as a backup.
-- The ZoneRouter to ForeverLeveling rename relied on the same file copy (the code adopted
-  `ZoneRouterDB` / `ZoneRouterCharDB` when present) but did not declare the old names in the TOC.
-  Whether the client also exposes undeclared globals from a saved-variables file is not verified;
-  declaring them removes the question.
-- The slash command `/ls` is not taken: neither the retail nor the classic_era GlobalStrings
-  (Ketho/BlizzardInterfaceResources, `Resources/GlobalStrings/enUS.lua`, which include every
-  `SLASH_*` and emote command) nor any addon installed here defines `/ls`, `/lsc` or
-  `/levelscout`. The client's own FrameXML is packed in its game data, not on disk.

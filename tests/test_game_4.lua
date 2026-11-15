@@ -184,7 +184,7 @@ H.suite("Engine and window (real data)", function()
         ok(view.progress == nil and not frame.progress:IsShown(), "cleared after an error")
     end)
 
-    test("collapse, hide and /zr, options menu", function()
+    test("collapse, hide and /ls, options menu", function()
         local ns = start()
         LevelScoutDB.window.collapsed = true
         ns.UI.Refresh()

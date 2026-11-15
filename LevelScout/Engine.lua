@@ -838,39 +838,10 @@ function handlers.UI_INFO_MESSAGE(_, message)
     end
 end
 
--- The addon's earlier names, newest first: ForeverLeveling, and before it ZoneRouter.
-Engine.OLD_SAVED = {
-    { "LevelScoutDB", "ForeverLevelingDB", "ZoneRouterDB" },
-    { "LevelScoutCharDB", "ForeverLevelingCharDB", "ZoneRouterCharDB" },
-}
-
--- Settings saved under an earlier name are taken over once. The game reads saved variables
--- only from the files named after the addon's folder (SavedVariables/LevelScout.lua), so the
--- old tables are there only if an old file (ForeverLeveling.lua, ZoneRouter.lua) was copied to
--- that name; the TOC declares the old names so that such a copy is loaded. The newest old
--- table with data is used while LevelScout's own is empty; then the old ones are cleared, so
--- they are not written back. The old files themselves are left as they are.
-local function adoptOldSettings()
-    for _, names in ipairs(Engine.OLD_SAVED) do
-        local current = rawget(_G, names[1])
-        if type(current) ~= "table" or next(current) == nil then
-            for i = 2, #names do
-                local old = rawget(_G, names[i])
-                if type(old) == "table" and next(old) ~= nil then
-                    _G[names[1]] = old
-                    break
-                end
-            end
-        end
-        for i = 2, #names do _G[names[i]] = nil end
-    end
-end
-
 --- Called once at login, after ns.Data.Init.
 function Engine.Start()
     if started then return end
     started = true
-    adoptOldSettings()
     LevelScoutDB = type(LevelScoutDB) == "table" and LevelScoutDB or {}
     LevelScoutCharDB = type(LevelScoutCharDB) == "table" and LevelScoutCharDB or {}
     db, chardb = LevelScoutDB, LevelScoutCharDB

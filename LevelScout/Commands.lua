@@ -1,5 +1,4 @@
--- Commands.lua: startup and the /ls command (also /levelscout; /fl, /leveling and /zr are kept
--- from the addon's earlier names ForeverLeveling and ZoneRouter). /ls alone shows or hides the
+-- Commands.lua: startup and the /ls command (also /levelscout). /ls alone shows or hides the
 -- window; the rest are debug commands.
 
 local _, ns = ...
@@ -119,10 +118,6 @@ end
 
 SLASH_LEVELSCOUT1 = "/ls"
 SLASH_LEVELSCOUT2 = "/levelscout"
--- kept from the addon's earlier names: ForeverLeveling, and before it ZoneRouter
-SLASH_LEVELSCOUT3 = "/fl"
-SLASH_LEVELSCOUT4 = "/leveling"
-SLASH_LEVELSCOUT5 = "/zr"
 SlashCmdList.LEVELSCOUT = function(msg)
     local cmd, arg = string.match(msg or "", "^%s*(%S*)%s*(.-)%s*$")
     cmd = string.lower(cmd or "")

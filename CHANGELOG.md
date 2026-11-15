@@ -18,10 +18,5 @@ First release. A leveling planner for WoW: Forever (client 1.60.1).
   really see. XP buffs and rested XP are counted, with reminders before a buff ends.
 - **Groups and elites**: party XP and drop sharing, elite quests routed for a group.
 - `/ls` (or `/levelscout`) shows or hides the window; `/ls about` shows the credits.
-- **Renamed to LevelScout** (it was developed as ForeverLeveling, and before that ZoneRouter).
-  The addon folder is now `LevelScout/` and its saved settings are `LevelScoutDB` /
-  `LevelScoutCharDB`. Settings saved under the old names are taken over once when the old
-  SavedVariables files are copied to `LevelScout.lua` (see README, "Upgrading from
-  ForeverLeveling"). `/fl`, `/leveling` and `/zr` still work.
 
 Data from ForeverDB.net (https://foreverdb.net), QuestieDB and CMaNGOS classic-db; see NOTICE.txt.

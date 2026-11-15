@@ -796,9 +796,3 @@ calls, which proves the code paths run, not that the client behaves as mocked.
    that the row's text is not cut off.
 11. The earlier `/dump` list in findings.md section 6 is still open, in particular
    `GetQuestLogRewardXP`.
-12. Upgrading from ForeverLeveling. With the old SavedVariables files copied to `LevelScout.lua`
-   (README, "Upgrading from ForeverLeveling"), log in: the window should be where it was, and
-   `/dump LevelScoutCharDB.knownNodes` should list the flight points known before. After a
-   `/reload`, `/dump ForeverLevelingDB` should print nothing (the old table is cleared) and the
-   `LevelScout.lua` files should define only `LevelScoutDB` / `LevelScoutCharDB`. `/fl` and
-   `/zr` should still open the window.
