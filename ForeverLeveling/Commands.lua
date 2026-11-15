@@ -10,7 +10,7 @@ ns.CREDITS = {
     "Data from ForeverDB.net (https://foreverdb.net)",
     "Quest data from QuestieDB (https://github.com/Questie/Questie), GPL-3.0",
     "Classic data from CMaNGOS classic-db (https://github.com/cmangos/classic-db), GPL-3.0",
-    "ForeverLeveling is free software under the GNU GPL v3.0; see LICENSE and CREDITS.md",
+    "ForeverLeveling is free software under the GNU GPL v3.0; see LICENSE, NOTICE.txt and CREDITS.md",
 }
 
 local function printStatus()

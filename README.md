@@ -59,7 +59,43 @@ itself needs no other addon at runtime. TomTom is optional.
 ## Licence
 
 GPL-3.0 ([LICENSE](LICENSE)). Data from ForeverDB.net (https://foreverdb.net), QuestieDB and
-CMaNGOS classic-db; see [CREDITS.md](CREDITS.md).
+CMaNGOS classic-db; see [NOTICE.txt](NOTICE.txt) and [CREDITS.md](CREDITS.md).
+
+## Releasing
+
+Release zips are built with the [BigWigs packager](https://github.com/BigWigsMods/packager)
+(`release.sh`), configured by `.pkgmeta`. The zip has one top folder, `ForeverLeveling/`, with
+the addon, `LICENSE`, `NOTICE.txt`, `CREDITS.md` and `CHANGELOG.md`; tests, tools, docs and this
+README are left out. The version is the git tag: the TOC's `## Version` is the packager's
+`@project-version@` keyword (unpackaged, `/fl about` shows `dev`). The release notes are
+`CHANGELOG.md`.
+
+To build the zip locally (no upload, no API key needed):
+
+```
+mkdir -p .tools/packager
+curl -fsSLo .tools/packager/release.sh https://raw.githubusercontent.com/BigWigsMods/packager/v2.7.0/release.sh
+.tools/bin/bash .tools/packager/release.sh -d
+unzip -l .release/ForeverLeveling-*.zip
+```
+
+- `-d` skips every upload. Do not add `-z`: that skips making the zip.
+- `release.sh` needs bash 4.3 or newer. macOS ships 3.2; `.tools/bin/bash` is a local build.
+- It packs only committed files (untracked files are left out), so commit first.
+- It finds the checkout by its `.git` folder, so it does not work inside a git worktree (where
+  `.git` is a file). There, build from a plain clone:
+  `git clone --branch <branch> <path to this repo> /tmp/fl-build && cd /tmp/fl-build` and run
+  `release.sh` from that folder by its full path.
+- The zip and the unpacked folder land in `.release/` (git-ignored), named
+  `ForeverLeveling-<version>-forever.zip`. On a tagged commit (`git tag -a v0.1.0`) the version is
+  the tag; otherwise it is the commit hash and the build counts as an alpha.
+
+Upload ids: the CurseForge project id and the Wago project id go in
+`ForeverLeveling/ForeverLeveling.toc` as `## X-Curse-Project-ID:` and `## X-Wago-ID:` (there are
+commented placeholders to fill in), or on the command line as `-p` and `-a`. Dependencies
+(QuestieDB required, ForeverDB optional) go in `.pkgmeta` as CurseForge slugs once known.
+Uploads to CurseForge, Wago and GitHub will be done by CI later (the packager's GitHub Action,
+with the API tokens as repository secrets); nothing here uploads.
 
 ## Installing for in-game testing
 
