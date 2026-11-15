@@ -7,9 +7,13 @@ return function(H, M)
     local SECRET = E.SECRET
     E.requested = nil -- the last quest asked for with C_QuestLog.RequestLoadQuestByID
 
+    -- over.questiedb: false = QuestieDB not installed, a table = that LibQuestieDB; default the
+    -- real QuestieDB (tests/mocks.lua M.questieDB) for an Alliance warrior.
     function E.installGame(over)
         over = over or {}
-        M.install()
+        local lib = over.questiedb
+        if lib == nil then lib = M.questieDB("Alliance", "WARRIOR") end
+        M.install({ questiedb = lib or nil })
         M.set("issecretvalue", function(v) return v == SECRET end)
         M.set("IsInInstance", function() return over.inInstance or false end)
         M.set("InCombatLockdown", function() return false end)

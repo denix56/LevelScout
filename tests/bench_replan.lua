@@ -71,10 +71,10 @@ local function setup(char)
     if XPTOL then ns.Memory.XP_TOLERANCE = XPTOL end
     if MAXAGE then ns.Zones.REUSE_MAX_AGE = MAXAGE end
     local level, faction, class, race, map, x, y = unpack(char)
-    ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build })
+    ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build }, M.questieDB(faction, class))
     ns.Data.BuildIndex()
     local completed = {}
-    for id in pairs(ns.data.quests) do
+    for _, id in ipairs(ns.Data.QuestIds()) do
         local q = ns.Data.GetQuest(id)
         if q and q.level > 0 and q.level <= level - 4 then completed[id] = true end
     end

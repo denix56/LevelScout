@@ -22,11 +22,11 @@ return function(H, M)
     local function state(kind, extra)
         local ns = data()
         local faction, class = "Alliance", kind == "redridge" and "PALADIN" or "WARRIOR"
-        ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build })
+        ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build }, M.questieDB(faction, class))
         ns.Data.BuildIndex()
         local upTo = kind == "redridge" and 18 or 3
         local completed = {}
-        for id in pairs(ns.data.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = ns.Data.GetQuest(id)
             if q and q.level > 0 and q.level <= upTo then completed[id] = true end
         end

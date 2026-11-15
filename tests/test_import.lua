@@ -1,9 +1,12 @@
--- tests/test_import.lua: pure helpers of the data import and the sandbox it runs sources in.
+-- tests/test_import.lua: the ForeverDB-only data import (tools/import/layer.lua), the record
+-- helpers it shares with the runtime merge (LevelScout/adapters/Merge.lua), and the sandbox the
+-- tools run third-party addon files in.
 local H, M = ...
 local test, eq, ok, near, contains = H.test, H.eq, H.ok, H.near, H.contains
 
 local dir = H.root .. "/tools/import"
-local Merge = assert(loadfile(dir .. "/merge.lua"))(dir)
+local Merge = assert(loadfile(H.root .. "/LevelScout/adapters/Merge.lua"))("LevelScout", {})
+local Layer = assert(loadfile(dir .. "/layer.lua"))(dir)
 local Sandbox = assert(loadfile(dir .. "/sandbox.lua"))(dir)
 local Client = assert(loadfile(dir .. "/client.lua"))(dir)
 
@@ -71,6 +74,53 @@ H.suite("Import helpers", function()
         eq(Merge.XpKind("", ""), "t")
         eq(Merge.XpLevel(0, 7), 7)
         eq(Merge.XpLevel(63, 60), 60)
+    end)
+
+    test("the layer is ForeverDB only: what the merge reads, trimmed, and the world tables", function()
+        local F = {
+            qcQuests = { [7] = "Kobold Camp Cleanup|2|1|a|0|0||||n197|n197|c6:10||", [9] = "Gone|5|1||0|0||||||||" },
+            qfQuests = { [90001] = "Riverglades Survey|24|20|Survey.|n300001|n300001|17|1|||" },
+            qcNpc = { [6] = "Kobold Vermin|nn3053" }, qcObj = {}, qcItem = {}, qcGone = { [9] = true }, qcExcl = {},
+            qfPoi = {}, qfSeen = {}, qfNpcSpots = {}, qfNpcNames = {}, qfItems = {}, qfArea = {}, qobj = {},
+            qxp = { q = { [7] = 170 }, curve = { 100 }, dmul = 2 }, qdrop = {}, pace = { [0] = { c = 30 } },
+            npcLv = {}, travelData = { nodes = {} }, zoneData = { [1429] = "0|a" },
+            qgQuests = { [7] = "1|||||||||||||||3" },
+            qcByMap = { [1429] = "7" }, qfByMap = { [2501] = "90001 7" },
+            npcs = { [197] = { "Marshal McBride", "", 1429, 48.9, 41.6 }, [198] = { "Nowhere", "", 0, 0, 0 } },
+            dungeons = {
+                [36] = { kind = "dungeon", size = 5, n = "The Deadmines", lv = "17:26:10", ent = "nhbx7k", boss = "1:a|2:b", q = "166 185" },
+                [409] = { kind = "raid", size = 40, n = "Molten Core", lv = "60:60:0", ent = "x" },
+                [37] = { kind = "dungeon", size = 5, n = "No door", lv = "20:30:15", ent = "" },
+            },
+            routeMaps = { [1429] = { c = 0, t = 0, l = 0, h = 1, w = 1 } }, routeLinks = {},
+        }
+        local model, report = Layer.Build(F)
+        local fdb = model.fdb
+        eq(fdb.qcQuests[9], nil, "a quest players were never offered keeps only its id in qcGone")
+        ok(fdb.qcQuests[7] and fdb.qcGone[9])
+        eq(fdb.questXP[7], 170)
+        eq(fdb.groupSize, { [7] = 3 }, "group size: field 16 of the quest guide")
+        eq(fdb.startMap[7], 1429, "classic map first")
+        eq(fdb.startMap[90001], 2501)
+        eq(fdb.npcSpot, { [197] = Merge.Spot(1429, 48.9, 41.6) }, "an NPC's own spot, only on a real map")
+        eq(fdb.dungeons, { [36] = { n = "The Deadmines", lo = 17, hi = 26, min = 10, ent = "nhbx7k", bosses = 2, q = "166 185" } },
+            "5-player dungeons with an entrance")
+        eq(model.world.xpCurve, { 100 })
+        eq(model.world.xpDungeonMultiplier, 2)
+        eq(model.world.enum, nil, "QuestieDB's enums come from QuestieDB at runtime")
+        eq(model.world.dungeons, nil, "dungeon quests are matched at runtime")
+        eq(report.counts["classic quests never offered in Forever"], 1)
+        local okBuild, err = pcall(Layer.Build, { qcQuests = {} })
+        ok(not okBuild and tostring(err):find("ForeverDB: table ns.qfQuests is missing", 1, true), tostring(err))
+    end)
+
+    test("the import reads no QuestieDB", function()
+        for _, file in ipairs({ "import.lua", "layer.lua", "writer.lua" }) do
+            local f = assert(io.open(dir .. "/" .. file, "rb"))
+            local src = f:read("*a")
+            f:close()
+            ok(not src:find("questiedb.lua", 1, true) and not src:find("LibQuestieDB", 1, true), file)
+        end
     end)
 
     test("the sandbox has no io, os or module loading", function()

@@ -39,6 +39,12 @@ local function churn(fn)
 end
 
 report("empty harness")
+local level, faction, class, race, map, x, y = unpack(char)
+-- The real QuestieDB, in the import tools' sandbox. In the game its data is TOC metadata held by
+-- the client, outside the Lua heap; here the whole TOC is a Lua string, so this line is much
+-- bigger than QuestieDB's in-game memory. The lines after it are what LevelScout adds.
+local L = M.questieDB(faction, class)
+report("QuestieDB loaded (sandbox; not like the game)")
 local ns = {}
 for _, file in ipairs(H.tocFiles()) do
     if file:match("^data/") then
@@ -54,16 +60,20 @@ H.loadAddon({ "Init.lua" }, ns)
 H.loadAddon(rest, ns)
 report("code")
 
-local level, faction, class, race, map, x, y = unpack(char)
-ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build })
-local made = churn(function() ns.Data.BuildIndex() end)
-report("Data.BuildIndex", string.format("allocated %.0f kB", made))
+local t0 = os.clock()
+ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build }, L)
+report("Data.Init", string.format("%.0f ms", (os.clock() - t0) * 1000))
+local made
+t0 = os.clock()
+made = churn(function() ns.Data.BuildIndex() end)
+report("Data.BuildIndex", string.format("allocated %.0f kB, %.0f ms (sandbox CPU)", made, (os.clock() - t0) * 1000))
 
 local completed = {}
-for id, rec in pairs(ns.data.quests) do -- (from the packed record: decoding every quest would fill the cache)
-    local qlevel = tonumber(rec:match("^[^|]*|([^|]*)")) or 0
+for _, id in ipairs(ns.Data.QuestIds()) do -- (QuestieDB's level: building every record would fill the cache)
+    local qlevel = L.Quest.Exists(id) and L.Quest.Get(id, "questLevel") or 0
     if qlevel > 0 and qlevel <= level - 4 then completed[id] = true end
 end
+L.InvalidateCache("Quest") -- (what those reads left in QuestieDB is the bench's, not the addon's)
 local state = { level = level, faction = faction, class = class, raceId = race, map = map, x = x / 100, y = y / 100,
     log = {}, completed = completed, capacity = 40, knownNodes = {}, now = 0, memory = ns.Memory.New() }
 for id, n in pairs(ns.data.world.travel.nodes) do
@@ -94,4 +104,7 @@ io.write("\nBy owner (each line: the heap after dropping it)\n")
 drop("the itinerary", function() itinerary = nil end)
 drop("the ranked plans", function() ranked = nil end)
 drop("the plan memory", function() state.memory = nil; state = nil end)
-drop("the data caches and index", function() ns.Data.Init({ faction = faction, class = class }) end)
+drop("QuestieDB's read caches", function() L.InvalidateCache() end)
+drop("the data caches, records and index", function()
+    ns.Data.Init({ faction = faction, class = class }, M.fakeQuestieDB()) -- (another QuestieDB: nothing kept)
+end)

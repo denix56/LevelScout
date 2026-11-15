@@ -1,26 +1,33 @@
--- tests/test_realdata.lua: the generated LevelScout/data files themselves.
--- Every record must parse, references must resolve, spot checks must match known facts,
--- and every file must carry the credit lines the licences require.
+-- tests/test_realdata.lua: what players get: the real QuestieDB addon (loaded through the import
+-- tools' sandbox from env QUESTIEDB, default the game's AddOns folder) merged at runtime with the
+-- baked ForeverDB layer in LevelScout/data. Every record must parse, references must resolve,
+-- spot checks must match known facts, the records must equal what the build-time importer made
+-- before QuestieDB became a runtime dependency, and every data file must carry the credit lines
+-- the licences require.
 local H, M = ...
 local test, eq, ok, contains = H.test, H.eq, H.ok, H.contains
 
+local function load()
+    M.install()
+    local ns = {}
+    local files = {}
+    for _, f in ipairs(H.tocFiles()) do if f:match("^data/") then files[#files + 1] = f end end
+    H.loadAddon(files, ns)
+    H.loadAddon(H.runtimeFiles(), ns)
+    return ns
+end
+
 local loaded
 local function data()
-    if not loaded then
-        M.install()
-        local ns = {}
-        local files = {}
-        for _, f in ipairs(H.tocFiles()) do if f:match("^data/") then files[#files + 1] = f end end
-        H.loadAddon(files, ns)
-        H.loadAddon(H.runtimeFiles(), ns)
-        loaded = ns
-    end
+    loaded = loaded or load()
     return loaded
 end
 
 local function init(faction, class)
     local ns = data()
-    ns.Data.Init({ faction = faction or "Alliance", class = class or "WARRIOR", clientBuild = ns.data.meta.build })
+    faction, class = faction or "Alliance", class or "WARRIOR"
+    ns.Data.Init({ faction = faction, class = class, clientBuild = ns.data.meta.build }, M.questieDB(faction, class))
+    assert(ns.Data.usable, tostring(ns.Data.status.message))
     return ns.Data, ns.data
 end
 
@@ -30,17 +37,57 @@ local function fieldCount(s)
     return n
 end
 
+-- Every NPC, object and item the quests point at (givers, objective targets, drop sources).
+local function referenced(Data)
+    local npcs, objects, items = {}, {}, {}
+    local put = { npc = npcs, object = objects, item = items, kill = npcs }
+    for _, id in ipairs(Data.QuestIds()) do
+        local q = Data.GetQuest(id)
+        for _, g in ipairs(q.starters) do put[g.kind][g.id] = true end
+        for _, g in ipairs(q.finishers) do put[g.kind][g.id] = true end
+        for _, o in ipairs(q.objectives) do
+            if put[o.kind] then for _, oid in ipairs(o.ids) do put[o.kind][oid] = true end end
+        end
+    end
+    for id in pairs(items) do
+        local item = Data.GetItem(id)
+        for _, d in ipairs(item and item.drops or {}) do npcs[d.id] = true end
+        for _, d in ipairs(item and item.objects or {}) do objects[d.id] = true end
+        for _, v in ipairs(item and item.vendors or {}) do npcs[v] = true end
+    end
+    return npcs, objects, items
+end
+
 H.suite("Generated data", function()
-    test("meta: client build and both sources", function()
-        local _, D = init()
+    test("meta: client build, the ForeverDB source and the QuestieDB contract it needs", function()
+        local Data, D = init()
         ok(D.meta.build:match("^%d+%.%d+%.%d+%.%d+$"), "build " .. tostring(D.meta.build))
-        ok(D.meta.sources.QuestieDB and D.meta.sources.ForeverDB)
-        ok(D.meta.counts.quests > 4000, "quest count")
+        ok(D.meta.sources.ForeverDB and D.meta.sources.ForeverDBData)
+        eq(D.meta.sources.QuestieDB, nil, "QuestieDB is not baked in")
+        eq(D.meta.requires.QuestieDBContract, data().Merge.CONTRACT)
+        contains(Data.status.sources.QuestieDB, "contract 4")
+        ok(#Data.QuestIds() > 4000, "quest count")
+    end)
+
+    test("the baked layer is ForeverDB only: no merged records, no variants, no QuestieDB tables", function()
+        local _, D = init()
+        for _, name in ipairs({ "quests", "npcs", "objects", "items", "questText", "questSpots", "variants" }) do
+            eq(D[name], nil, "ns.data." .. name)
+        end
+        ok(type(D.fdb.qcQuests) == "table" and type(D.fdb.qfQuests) == "table")
+        ok(D.world.enum.classKeys == M.questieDB("Alliance", "WARRIOR").Enum.classKeys, "enums are QuestieDB's own tables")
+        local f = assert(io.open(H.root .. "/LevelScout/LevelScout.toc", "rb"))
+        local toc = f:read("*a")
+        f:close()
+        contains(toc, "## Dependencies: QuestieDB")
+        ok(not toc:find("Variants.lua", 1, true) and not toc:find("QuestText.lua", 1, true), "no merged files in the TOC")
     end)
 
     test("no scraped Wowhead counts: no such count source, meta entry or file warning", function()
-        local _, D = init()
-        for id, rec in pairs(D.quests) do ok(not rec:find(":W", 1, true), "quest " .. id .. " has a Wowhead count") end
+        local Data, D = init()
+        for _, id in ipairs(Data.QuestIds()) do
+            ok(not Data.Raw("quests", id):find(":W", 1, true), "quest " .. id .. " has a Wowhead count")
+        end
         eq(D.meta.localOnly, nil, "meta.localOnly")
         eq(D.meta.sources.Wowhead, nil, "meta.sources.Wowhead")
         local f = assert(io.open(H.root .. "/LevelScout/data/Quests.lua", "rb"))
@@ -70,24 +117,25 @@ H.suite("Generated data", function()
     end)
 
     test("dungeons: entrance on a known map, levels, and quests that exist", function()
-        local Data, D = init()
+        local Data = init()
+        local world = Data.World()
         local n = 0
-        for id, d in pairs(D.world.dungeons) do
+        for _, d in pairs(world.dungeons) do
             n = n + 1
             local map, x, y = Data.DecodeSpot(d.ent:match("%S+"))
-            ok(map and D.world.maps[map], d.name .. ": entrance map")
+            ok(map and world.maps[map], d.name .. ": entrance map")
             ok(x >= 0 and x <= 100 and y >= 0 and y <= 100)
             ok(d.lo > 0 and d.hi >= d.lo and d.bosses > 0, d.name .. ": levels and bosses")
-            for q in d.quests:gmatch("%d+") do ok(D.quests[tonumber(q)], d.name .. ": quest " .. q) end
+            for q in d.quests:gmatch("%d+") do ok(Data.GetQuest(tonumber(q)), d.name .. ": quest " .. q) end
         end
         ok(n >= 15, "dungeon count " .. n)
-        eq(D.world.dungeons[36].name, "Deadmines")
-        ok(("," .. D.world.dungeons[36].quests .. ","):find(",166,", 1, true), "The Defias Brotherhood (final part) is a Deadmines quest")
+        eq(world.dungeons[36].name, "Deadmines")
+        ok(("," .. world.dungeons[36].quests .. ","):find(",166,", 1, true), "The Defias Brotherhood (final part) is a Deadmines quest")
     end)
 
     test("XP estimates cover every level for quests with and without objectives", function()
-        local Data, D = init()
-        local e = D.world.xpEstimate
+        local Data = init()
+        local e = Data.World().xpEstimate
         for level = 1, 60 do
             for _, kind in ipairs({ "o", "t" }) do
                 local v = e[kind][level]
@@ -95,7 +143,7 @@ H.suite("Generated data", function()
             end
         end
         local n = 0
-        for id in pairs(D.quests) do
+        for _, id in ipairs(Data.QuestIds()) do
             local q = Data.GetQuest(id)
             if q and not q.xp then
                 local xp, src = Data.GetQuestXP(id)
@@ -113,34 +161,33 @@ H.suite("Generated data", function()
                 local head = fh:read("*l") .. "\n" .. fh:read("*l") .. "\n" .. fh:read("*l")
                 fh:close()
                 ok(head:find("^%-%- Data: ForeverDB%.net %(https://foreverdb%.net%)"), f .. ": ForeverDB credit line")
-                contains(head, "QuestieDB", f)
                 contains(head, "CMaNGOS", f)
                 contains(head, "GPL-3.0", f)
+                contains(head, "QuestieDB is read", f)
             end
         end
     end)
 
     test("every record has the expected number of fields", function()
-        local Data, D = init()
+        local Data = init()
         local expect = Data.EXPECTED_FIELDS
-        for _, t in ipairs({ { "quests", expect.quest }, { "npcs", expect.npc }, { "objects", expect.object },
-            { "items", expect.item } }) do
-            for id, rec in pairs(D[t[1]]) do
-                if fieldCount(rec) ~= t[2] then error(string.format("%s[%d] has %d fields", t[1], id, fieldCount(rec))) end
+        local npcs, objects, items = referenced(Data)
+        local function check(tableName, ids, n)
+            for id in pairs(ids) do
+                local rec = Data.Raw(tableName, id)
+                if rec and fieldCount(rec) ~= n then error(string.format("%s[%d] has %d fields", tableName, id, fieldCount(rec))) end
             end
         end
-        for dt, byId in pairs(D.variants) do
-            local n = ({ Quest = expect.quest, Npc = expect.npc, Object = expect.object, Item = expect.item })[dt]
-            for id, byKey in pairs(byId) do
-                for key, rec in pairs(byKey) do
-                    if rec ~= "" and fieldCount(rec) ~= n then error(string.format("variant %s[%d][%s] fields", dt, id, key)) end
-                end
-            end
-        end
+        local quests = {}
+        for _, id in ipairs(Data.QuestIds()) do quests[id] = true end
+        check("quests", quests, expect.quest)
+        check("npcs", npcs, expect.npc)
+        check("objects", objects, expect.object)
+        check("items", items, expect.item)
     end)
 
     test("every quest, NPC, object and item parses; spots decode to valid map positions", function()
-        local Data, D = init()
+        local Data = init()
         local function checkSpots(list, what)
             for _, s in ipairs(list) do
                 if not (s.map > 0 and s.x >= 0 and s.x <= 100 and s.y >= 0 and s.y <= 100) then
@@ -148,37 +195,36 @@ H.suite("Generated data", function()
                 end
             end
         end
-        for id in pairs(D.quests) do
+        for _, id in ipairs(Data.QuestIds()) do
             local q = Data.GetQuest(id)
             ok(q and q.name ~= "", "quest " .. id)
             for _, o in ipairs(q.objectives) do ok(o.kind, "objective kind in quest " .. id) end
             for k, list in pairs(q.spots) do checkSpots(list, "quest " .. id .. " spots " .. tostring(k)) end
         end
-        for id in pairs(D.npcs) do checkSpots(Data.GetNpc(id).spots, "npc " .. id) end
-        for id in pairs(D.objects) do checkSpots(Data.GetObject(id).spots, "object " .. id) end
-        for id in pairs(D.items) do
-            for _, d in ipairs(Data.GetItem(id).drops) do
+        local npcs, objects, items = referenced(Data)
+        for id in pairs(npcs) do local npc = Data.GetNpc(id); if npc then checkSpots(npc.spots, "npc " .. id) end end
+        for id in pairs(objects) do local o = Data.GetObject(id); if o then checkSpots(o.spots, "object " .. id) end end
+        for id in pairs(items) do
+            for _, d in ipairs((Data.GetItem(id) or { drops = {} }).drops) do
                 ok(d.rate == nil or (d.rate >= 0 and d.rate <= 1), "item " .. id .. " rate")
             end
         end
     end)
 
     test("references from quests resolve (at most 1% dangling)", function()
-        local Data, D = init()
+        local Data = init()
         local refs, missing = 0, {}
-        for id in pairs(D.quests) do
+        local get = { npc = Data.GetNpc, kill = Data.GetNpc, object = Data.GetObject, item = Data.GetItem }
+        for _, id in ipairs(Data.QuestIds()) do
             local q = Data.GetQuest(id)
             for _, g in ipairs(q.starters) do
                 refs = refs + 1
-                local e = (g.kind == "npc" and D.npcs[g.id]) or (g.kind == "object" and D.objects[g.id]) or (g.kind == "item" and D.items[g.id])
-                if not e then missing[#missing + 1] = g.kind .. g.id end
+                if not get[g.kind](g.id) then missing[#missing + 1] = g.kind .. g.id end
             end
             for _, o in ipairs(q.objectives) do
                 for _, oid in ipairs(o.ids) do
                     refs = refs + 1
-                    local e = (o.kind == "kill" and D.npcs[oid]) or (o.kind == "object" and D.objects[oid])
-                        or (o.kind == "item" and D.items[oid]) or (o.kind ~= "kill" and o.kind ~= "object" and o.kind ~= "item")
-                    if not e then missing[#missing + 1] = o.kind .. oid end
+                    if get[o.kind] and not get[o.kind](oid) then missing[#missing + 1] = o.kind .. oid end
                 end
             end
         end
@@ -212,6 +258,10 @@ H.suite("Generated data", function()
         eq(Data.GetQuest(687).starters[1].id, 2787)
         eq(init("Alliance", "MAGE").GetQuest(8315).nextInChain, 8381)
         eq(init("Alliance", "DRUID").GetQuest(8315).nextInChain, 8382)
+        eq(init("Horde", "WARRIOR").GetQuest(84395).text,
+            "Collect 'Undead Potatoes' and bring it to Oran Snakewrithe in Undercity.", "QuestieDB's Horde text")
+        eq(init("Alliance", "WARRIOR").GetQuest(84395).text,
+            "Collect 'Undead Potatoes' and bring it to Jennea Cannon in Stormwind.", "and the Alliance one")
     end)
 
     test("known facts: eligibility for a human and an orc", function()
@@ -241,6 +291,66 @@ H.suite("Generated data", function()
         for _, e in ipairs(Data.QuestsInZone(1429)) do if e.id == 7 then found = true end end
         ok(found, "quest 7 on map 1429")
     end)
+
+    test("the index from QuestieDB's short reads equals the index from the full records", function()
+        local ns = load() -- a fresh copy: no records built yet
+        local Data = ns.Data
+        Data.Init({ faction = "Alliance", class = "WARRIOR" }, M.questieDB("Alliance", "WARRIOR"))
+        local function snapshot()
+            local index = Data.BuildIndex()
+            local maps, follow = {}, {}
+            for map in pairs(index.byMap) do maps[map] = Data.QuestsInZone(map) end
+            for id in pairs(index.followUps) do follow[id] = Data.GetFollowUps(id) end
+            local w = Data.World()
+            return { maps = maps, follow = follow, byItem = index.byItem, xp = w.xpEstimate, dungeons = w.dungeons }
+        end
+        local lean = snapshot()
+        for _, id in ipairs(Data.QuestIds()) do Data.GetQuest(id) end
+        local full = snapshot()
+        for _, k in ipairs({ "maps", "follow", "byItem", "xp", "dungeons" }) do ok(H.deepEq(lean[k], full[k]), k) end
+    end)
+end)
+
+-- The records the build-time importer wrote before QuestieDB became a runtime dependency
+-- (tests/fixtures/old_records.lua: a sample for one character). Built at runtime from the same
+-- QuestieDB and ForeverDB versions they must be the same, field for field.
+H.suite("Runtime records against the old importer", function()
+    local old = dofile(H.root .. "/tests/fixtures/old_records.lua")
+    local function sameSources(Data, D)
+        local qdb = Data.status.sources.QuestieDB or ""
+        return qdb:find("QuestieDB " .. old.sources.QuestieDB .. " ", 1, true) ~= nil
+            and D.meta.sources.ForeverDBData == old.sources.ForeverDBData
+    end
+    local function compare(what, getter)
+        local Data, D = init(old.faction, old.class)
+        if not sameSources(Data, D) then
+            io.write(string.format("  (skipped %s: the fixture is for QuestieDB %s and ForeverDB data %s; installed %s, baked %s)\n",
+                what, old.sources.QuestieDB, old.sources.ForeverDBData, tostring(Data.status.sources.QuestieDB),
+                tostring(D.meta.sources.ForeverDBData)))
+            return
+        end
+        local n, bad = 0, {}
+        for id, rec in pairs(old[what]) do
+            n = n + 1
+            local now = getter(Data, id)
+            if now ~= (rec or nil) and not H.deepEq(now, rec or nil) then
+                bad[#bad + 1] = string.format("%s %d:\n    old %s\n    new %s", what, id, H.serialize(rec), H.serialize(now))
+            end
+        end
+        ok(n > 50, what .. ": sample size " .. n)
+        ok(#bad == 0, #bad .. " of " .. n .. " differ:\n  " .. table.concat(bad, "\n  ", 1, math.min(#bad, 5)))
+    end
+    test("quests", function() compare("quests", function(Data, id) return Data.Raw("quests", id) end) end)
+    test("NPCs", function() compare("npcs", function(Data, id) return Data.Raw("npcs", id) end) end)
+    test("items", function() compare("items", function(Data, id) return Data.Raw("items", id) end) end)
+    test("objects", function() compare("objects", function(Data, id) return Data.Raw("objects", id) end) end)
+    test("quest spots", function() compare("questSpots", function(Data, id) return Data.Raw("questSpots", id) end) end)
+    test("XP estimates and dungeons", function()
+        local Data, D = init(old.faction, old.class)
+        if not sameSources(Data, D) then return end
+        eq(Data.World().xpEstimate, old.xpEstimate)
+        eq(Data.World().dungeons, old.dungeons)
+    end)
 end)
 
 -- The planner's search on the real data: a level 22 human in Redridge, a few zones to plan.
@@ -252,7 +362,7 @@ H.suite("Planner search (real data)", function()
         local saved = {}
         for k, v in pairs(settings or {}) do saved[k], ns.Planner[k] = ns.Planner[k], v end
         local completed = {}
-        for id in pairs(raw.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = Data.GetQuest(id)
             if q and q.level > 0 and q.level <= 18 then completed[id] = true end
         end
@@ -361,7 +471,7 @@ H.suite("Planner levels (real data)", function()
         local saved = {}
         for k, v in pairs(settings or {}) do saved[k], ns.Planner[k] = ns.Planner[k], v end
         local completed = {}
-        for id in pairs(raw.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = Data.GetQuest(id)
             if q and q.level > 0 and q.level <= 3 then completed[id] = true end
         end
@@ -446,7 +556,7 @@ H.suite("Itinerary (real data)", function()
         local ns = data()
         Data.BuildIndex()
         local completed, known = {}, {}
-        for id in pairs(raw.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = Data.GetQuest(id)
             if q and q.level > 0 and q.level <= 18 then completed[id] = true end
         end
@@ -757,7 +867,7 @@ H.suite("Planning yields (real data)", function()
         local ns = data()
         Data.BuildIndex()
         local completed = {}
-        for id in pairs(raw.quests) do
+        for _, id in ipairs(ns.Data.QuestIds()) do
             local q = Data.GetQuest(id)
             if q and q.level > 0 and q.level <= 18 then completed[id] = true end
         end
