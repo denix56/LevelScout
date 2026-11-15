@@ -59,7 +59,7 @@ return function(H, M)
         return H.loadAddon()
     end
 
-    function E.slash(msg) SlashCmdList.FOREVERLEVELING(msg) end
+    function E.slash(msg) SlashCmdList.LEVELSCOUT(msg) end
     function E.output() return table.concat(M.printed, "\n") end
 
     -- These tests are about the engine and the window, not about how good the route is.
@@ -78,8 +78,8 @@ return function(H, M)
     function E.start(over, opts)
         local ns = E.installGame(over)
         if opts and opts.noTomTom then M.set("TomTom", nil) end
-        M.set("ForeverLevelingDB", nil)
-        M.set("ForeverLevelingCharDB", nil)
+        M.set("LevelScoutDB", nil)
+        M.set("LevelScoutCharDB", nil)
         if not (opts and opts.search) then E.noSearch(ns) end
         if opts and opts.rounds then ns.Planner.SEARCH_ITERATIONS = opts.rounds end
         if opts and opts.goal then ns.Planner.GOAL = opts.goal end

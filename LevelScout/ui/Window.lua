@@ -1,4 +1,4 @@
--- ui/Window.lua: the ForeverLeveling window. One movable panel with three tabs:
+-- ui/Window.lua: the LevelScout window. One movable panel with three tabs:
 --   Route   the current step and what follows
 --   Zones   where leveling is best right now
 --   Quests  what the route leaves out, and why
@@ -50,7 +50,7 @@ local BAR = "Interface\\TargetingFrame\\UI-StatusBar"
 
 local root, rows, state = nil, {}, { tab = "route", scroll = 0, models = {} }
 UI.rows, UI.state = rows, state -- read by tests
-local settings -- ForeverLevelingDB.window
+local settings -- LevelScoutDB.window
 
 ---------------------------------------------------------------------------------------------
 -- Small building blocks
@@ -771,7 +771,7 @@ local function menuItems()
     local size, scale = settings.size or 2, settings.scale or 1
     local items = {
         { "Re-plan now", function() Engine.Replan(true) end },
-        { (Engine.chardb and Engine.chardb.zone) and "Let ForeverLeveling pick the zone" or nil, function() Engine.SetZone(nil) end },
+        { (Engine.chardb and Engine.chardb.zone) and "Let LevelScout pick the zone" or nil, function() Engine.SetZone(nil) end },
         { (settings.locked and "Unlock" or "Lock") .. " position", function() settings.locked = not settings.locked; applyPosition() end },
         { "Group quests: " .. (Engine.RoutesElite() and "in the route" or "listed only"), function() Engine.SetRouteElite(not Engine.RoutesElite()) end },
         -- talking to an NPC accepts and hands in the plan's quests there (Shift held: not this time)
@@ -843,7 +843,7 @@ local function toggleMenu(anchor)
 end
 
 local function build()
-    root = framed("Frame", "ForeverLevelingFrame", UIParent)
+    root = framed("Frame", "LevelScoutFrame", UIParent)
     root:SetFrameStrata("MEDIUM")
     root:SetClampedToScreen(true)
     root:EnableMouse(true)
@@ -868,7 +868,7 @@ local function build()
         close:SetPoint("RIGHT", 4, 0)
         close:SetScript("OnClick", function() UI.Toggle(false) end)
     else
-        close = button(header, 22, 22, function() UI.Toggle(false) end, "Hide (type /fl to show)")
+        close = button(header, 22, 22, function() UI.Toggle(false) end, "Hide (type /ls to show)")
         close:SetPoint("RIGHT", -4, -1)
         close.x = text(close, "GameFontHighlight", C.dim, "CENTER")
         close.x:SetPoint("CENTER", 0, 0)
@@ -1138,7 +1138,7 @@ function UI.Refresh()
     local paused = view.status == "paused" and plan ~= nil
     local ready = view.status == "ready" or ((view.status == "planning" or paused) and plan ~= nil)
 
-    root.title:SetText(ready and view.zoneName or "ForeverLeveling")
+    root.title:SetText(ready and view.zoneName or "LevelScout")
     if ready and plan and #plan.steps > 0 then
         root.summaryText:SetText(paused and (hex(C.warn) .. (view.message or "Paused") .. "|r  |cff5f646e·|r  the route goes on outside")
             or Format.PlanSummary(plan))
@@ -1219,7 +1219,7 @@ function UI.Refresh()
         local e = EMPTY[state.tab]
         if not ready then
             root.empty:SetText(view.message or "Loading")
-            root.emptySub:SetText(view.status == "error" and "Type /fl status for details." or "")
+            root.emptySub:SetText(view.status == "error" and "Type /ls status for details." or "")
         else
             root.empty:SetText(e[1]); root.emptySub:SetText(e[2])
         end
@@ -1314,4 +1314,4 @@ function UI.Start()
 end
 
 -- Addon compartment (the minimap addon list) click.
-function ForeverLeveling_OnAddonCompartmentClick() UI.Toggle() end
+function LevelScout_OnAddonCompartmentClick() UI.Toggle() end

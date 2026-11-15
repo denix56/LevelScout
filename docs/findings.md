@@ -1,4 +1,4 @@
-# ForeverLeveling — Verify-first findings
+# LevelScout — Verify-first findings
 
 Date: 2026-11-12. Client: WoW: Forever **1.60.1.70888** (from `/Applications/World of Warcraft/.build.info`).
 
@@ -16,7 +16,7 @@ Paths below are relative to each addon's folder.
 
 > **Current architecture (decided 2026-11-12; supersedes the dependency plan in sections 1 and 7).**
 >
-> **ForeverLeveling has no required runtime dependencies.** Its data is generated at build time by
+> **LevelScout has no required runtime dependencies.** Its data is generated at build time by
 > `tools/import/` from two required sources, QuestieDB and ForeverDB (ForeverDB 0.58.2, GPL-3.0
 > plus an attribution term). See [data-format.md](data-format.md) and
 > [../CREDITS.md](../CREDITS.md).
@@ -178,18 +178,18 @@ matching Npc, Item and Object tables), so fields can be read by name.
 - **Flavor suffixes.** Both `_Forever` and `_Camelot` appear. QuestieDB's config lists
   `_Forever`, with `_Camelot` as an alias (config.lua:62); Details uses `_Camelot`;
   QuestieTrace uses `-Camelot`. The simplest choice with no ambiguity is a single
-  `ForeverLeveling.toc` with `## Interface: 16001`. ForeverCompanion, OpenMap and QuestDropRates
+  `LevelScout.toc` with `## Interface: 16001`. ForeverCompanion, OpenMap and QuestDropRates
   all do this.
 - **Recommended header:**
 
   ```
   ## Interface: 16001
-  ## Title: ForeverLeveling
+  ## Title: LevelScout
   ## Version: 0.1.0
   ## Dependencies: QuestieDB            (see conflict C1)
   ## OptionalDeps: Questie, QuestDropRates, TomTom
-  ## SavedVariables: ForeverLevelingDB
-  ## SavedVariablesPerCharacter: ForeverLevelingCharDB
+  ## SavedVariables: LevelScoutDB
+  ## SavedVariablesPerCharacter: LevelScoutCharDB
   ## Category: Quests
   ## IconTexture: ...
   ## AddonCompartmentFunc: ...    (supported; OpenMap and ForeverCompanion use it)
@@ -378,7 +378,7 @@ What this tells us:
 | C3 | Dungeon and elite tags come from the API, with the zone and elite-mob heuristic as fallback. |
 | C4 | Party drops default to **round-robin**: about rate ÷ k items per kill. |
 
-These are implemented in `ForeverLeveling/adapters/Deps.lua`. C5 below is still open.
+These are implemented in `LevelScout/adapters/Deps.lua`. C5 below is still open.
 
 **C5 (open). Objective counts are not in the database.**
 
@@ -530,7 +530,7 @@ still worth running. If it works, it closes the Forever-range gap.
 > the drop rates QuestieDB itself ships under GPL-3.0. This section is kept as a record.
 
 **Plan change.** Wowhead data may be used for personal local experiments. It is never
-distributed: it stays in `local/wowhead/` (git-ignored) and is not written to `ForeverLeveling/data/`
+distributed: it stays in `local/wowhead/` (git-ignored) and is not written to `LevelScout/data/`
 by the default import. The shipped addon and its GPL-3.0 data are unchanged.
 
 **What Wowhead allows a script to reach** (checked 2026-11-12):
@@ -553,7 +553,7 @@ by the default import. The shipped addon and its GPL-3.0 data are unchanged.
 XP, drop rates, quest starters and finishers, prerequisites, spawns outside an NPC's primary
 zone.
 
-**Scrape scope** (`tools/scrape/targets.py`, computed from the current `ForeverLeveling/data`):
+**Scrape scope** (`tools/scrape/targets.py`, computed from the current `LevelScout/data`):
 
 | Type | Selected when | IDs |
 |---|---|---|

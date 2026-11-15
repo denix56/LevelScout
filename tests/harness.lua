@@ -67,10 +67,10 @@ function H.contains(str, pattern, msg)
     end
 end
 
---- Files listed in ForeverLeveling.toc, in order, with forward slashes.
+--- Files listed in LevelScout.toc, in order, with forward slashes.
 function H.tocFiles()
     local files = {}
-    for line in io.lines(H.root .. "/ForeverLeveling/ForeverLeveling.toc") do
+    for line in io.lines(H.root .. "/LevelScout/LevelScout.toc") do
         if not line:match("^%s*#") and line:match("%S") then
             files[#files + 1] = (line:gsub("\\", "/"):gsub("%s+$", ""))
         end
@@ -91,9 +91,9 @@ end
 function H.loadAddon(only, ns)
     ns = ns or {}
     for _, file in ipairs(only or H.tocFiles()) do
-        local chunk, err = loadfile(H.root .. "/ForeverLeveling/" .. file)
+        local chunk, err = loadfile(H.root .. "/LevelScout/" .. file)
         if not chunk then error("load " .. file .. ": " .. tostring(err)) end
-        chunk("ForeverLeveling", ns)
+        chunk("LevelScout", ns)
     end
     return ns
 end

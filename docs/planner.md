@@ -1,4 +1,4 @@
-# ForeverLeveling planner, guidance and window
+# LevelScout planner, guidance and window
 
 Written 2026-11-13. Describes what is built, where it departs from the original design and why,
 and what has to be checked in game.
@@ -256,14 +256,14 @@ Limits:
 The planner starts from database figures and moves them towards what this player sees. Small
 online estimators, updated one sample at a time. Pace and drop rates count solo play only: in a
 group kills are quicker and drops are shared out. Travel speed and step times are learned in a
-group too. `/fl learn` shows what has been learned; `/fl learn reset` forgets all of it.
+group too. `/ls learn` shows what has been learned; `/ls learn reset` forgets all of it.
 
 A plan takes several frames to make, and learning goes on in between. The Engine hands the
 planner a copy of what was learned when the plan started (`gather`), so every part of one plan
 (each zone, the kept order, the zones of the itinerary planned again from a projected state) uses
 the same figures. `Zones.Project` copies the learned tables into the projected state as they are.
 
-**Pace** (per character, `ForeverLevelingCharDB.pace`): seconds per kill, per collected item and per
+**Pace** (per character, `LevelScoutCharDB.pace`): seconds per kill, per collected item and per
 object, as a ratio to ForeverDB's median for the level band (`Cost.Pace`).
 
 - A sample is the time between two counts of the same objective in the quest log, when both
@@ -278,7 +278,7 @@ object, as a ratio to ForeverDB's median for the level band (`Cost.Pace`).
   same learned pace as the task itself (`task.paceC`).
 - A saved value outside the sample limits (a damaged file) is held to them when it is used.
 
-**Travel speed** (per character, in the same table: `ForeverLevelingCharDB.pace.r`): yards per
+**Travel speed** (per character, in the same table: `LevelScoutCharDB.pace.r`): yards per
 second while travelling, as a ratio to ForeverDB's run speed for the level band (`Cost.Pace`'s
 `r`, 7 in most bands). It replaces that run speed in `Zones.Context` (`pace.r`, which
 `Travel.New` gets as its speed), so it changes every walk in every plan; flights, boats and the
@@ -312,7 +312,7 @@ detour factor are untouched.
   taken as travel; the limits and the slow average bound what it can do); how the position
   behaves at a map border.
 
-**Drop rates** (per account, `ForeverLevelingDB.drops`): kills and drops per item and mob.
+**Drop rates** (per account, `LevelScoutDB.drops`): kills and drops per item and mob.
 
 - A kill (`PARTY_KILL`) of a mob that drops an item wanted by an open objective is one try. A count
   of that item within 120 seconds of such a kill is one drop.
@@ -329,7 +329,7 @@ detour factor are untouched.
   1/2 to 2. "Promised" is kills x database rate. An item's own counts are left out of its own
   source correction, so they are not used twice. This is what reaches items never farmed before.
 
-**Step log** (per character, `ForeverLevelingCharDB.steps`): planned against real time, per
+**Step log** (per character, `LevelScoutCharDB.steps`): planned against real time, per
 finished step. It measures how far off the plans are, and the step-time model below is fitted on
 each line as it is written.
 
@@ -344,7 +344,7 @@ each line as it is written.
 - A line: `k` kind, `w` action, `p` planned seconds, `pt` its travel part, `a` seconds taken,
   `lv` level, `g` group size, `e` elite step, `n` planned kills, `d` mob level minus own level
   (when the step started). The newest 300 are kept.
-- `/fl learn` shows the median of taken / planned, overall and by kind of step.
+- `/ls learn` shows the median of taken / planned, overall and by kind of step.
 - Both ends are read when a plan is published, up to about 3 seconds after the fact. Time spent
   on something other than the first step counts towards it. Once pace and travel speed are
   learned, the planned times already include them, so the log then shows what is left over.
@@ -352,7 +352,7 @@ each line as it is written.
   publishes, whichever way it was made (searched, kept order, the plain route that beat the
   searched one).
 
-**Step-time model** (per character, `ForeverLevelingCharDB.stepModel`): a correction of planned
+**Step-time model** (per character, `LevelScoutCharDB.stepModel`): a correction of planned
 times by kind of step, used by the search.
 
 - A step is travel, then what is done at the stop. The model predicts
@@ -385,7 +385,7 @@ times by kind of step, used by the search.
   kind (`workAs`).
 - The step log and the model are fitted against the uncorrected planned time (`rawTravel`,
   `rawSeconds` on the step), so the model does not chase its own correction.
-- `/fl learn` prints the model as factors: "elite x1.40" means the work at an elite stop takes
+- `/ls learn` prints the model as factors: "elite x1.40" means the work at an elite stop takes
   1.4 times the planned time, other things equal. They are the fitted weights as they are; the
   planner holds each combined factor within 1/2 to 2.
 - Limits:
@@ -436,7 +436,7 @@ Limits and unknowns:
   footer says so ("No Hearty Stew (+3% XP)"), and its ending is announced once in chat and on
   screen. The options menu has one switch per XP buff ("Remind: <buff> on/off") that turns off all three
   reminders for it; the buff still counts in the plan. A buff the addon has never recognised
-  cannot be missed: `/fl buffs` lists every buff with its id and description, to find out why.
+  cannot be missed: `/ls buffs` lists every buff with its id and description, to find out why.
 - The window's footer shows "Rested" and "+N% XP" when they apply; the XP-per-hour tooltip names
   the buffs.
 
@@ -510,22 +510,22 @@ Zones tab). This reverses the original design, which left dungeons out.
 
 | Path | Contents |
 |---|---|
-| `ForeverLeveling/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
-| `ForeverLeveling/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
-| `ForeverLeveling/core/Learn.lua` | Online estimates: own pace, travel speed, drop rates (with a correction per data source), step-time model |
-| `ForeverLeveling/core/Travel.lua` | Walking, known flight paths, boats and zeppelins: the seconds (`Seconds`) and the legs behind them (`Route`) |
-| `ForeverLeveling/core/Model.lua` | One quest as stops and tasks |
-| `ForeverLeveling/core/Planner.lua` | The route for one zone |
-| `ForeverLeveling/core/Objective.lua` | What the search maximises (the evaluator interface) |
-| `ForeverLeveling/core/Search.lua` | The search loop over a zone's route |
-| `ForeverLeveling/core/Memory.lua` | Plan memory between re-rankings |
-| `ForeverLeveling/core/Zones.lua` | Planning context, shortlist, ranking, move-on, order stability |
-| `ForeverLeveling/Engine.lua` | Reads game state, runs the planner in the background, publishes the view |
-| `ForeverLeveling/Tracker.lua` | Turns quest-log progress, kills, positions and finished steps into samples for `Learn`; keeps the step log |
-| `ForeverLeveling/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) and the way to the current step from where the player stands |
-| `ForeverLeveling/ui/Format.lua` | Step titles, durations, numbers, the way to the current step in words |
-| `ForeverLeveling/ui/Window.lua` | The window |
-| `ForeverLeveling/ui/Debug.lua` | The search view: the route on the map, frame by frame |
+| `LevelScout/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
+| `LevelScout/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
+| `LevelScout/core/Learn.lua` | Online estimates: own pace, travel speed, drop rates (with a correction per data source), step-time model |
+| `LevelScout/core/Travel.lua` | Walking, known flight paths, boats and zeppelins: the seconds (`Seconds`) and the legs behind them (`Route`) |
+| `LevelScout/core/Model.lua` | One quest as stops and tasks |
+| `LevelScout/core/Planner.lua` | The route for one zone |
+| `LevelScout/core/Objective.lua` | What the search maximises (the evaluator interface) |
+| `LevelScout/core/Search.lua` | The search loop over a zone's route |
+| `LevelScout/core/Memory.lua` | Plan memory between re-rankings |
+| `LevelScout/core/Zones.lua` | Planning context, shortlist, ranking, move-on, order stability |
+| `LevelScout/Engine.lua` | Reads game state, runs the planner in the background, publishes the view |
+| `LevelScout/Tracker.lua` | Turns quest-log progress, kills, positions and finished steps into samples for `Learn`; keeps the step log |
+| `LevelScout/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) and the way to the current step from where the player stands |
+| `LevelScout/ui/Format.lua` | Step titles, durations, numbers, the way to the current step in words |
+| `LevelScout/ui/Window.lua` | The window |
+| `LevelScout/ui/Debug.lua` | The search view: the route on the map, frame by frame |
 | `tests/sim.lua` | Plans for an imagined character on the real data and prints the result |
 | `tests/bench.lua` | Compares planner settings on eight imagined characters: route worth and CPU time |
 
@@ -533,7 +533,7 @@ Zones tab). This reverses the original design, which left dungeons out.
 
 **Inside an instance** the game gives no usable position, so nothing is planned and the waypoint is removed. The last route stays on screen, with "Paused inside an instance · the route goes on outside" above it, and its steps are brought up to date from the quest log on every log change: counts on work steps, "ready to turn in" on turn-ins, and on the dungeon's run step one line per quest ("Kobold Camp Cleanup: 3/10", "done", "not in the log"). Leaving the instance plans again as usual.
 
-`/fl` shows or hides it. So does the round button on the minimap's edge (drag it to move it
+`/ls` shows or hides it. So does the round button on the minimap's edge (drag it to move it
 around the minimap; the options menu can hide it), and the entry in the minimap addon list.
 
 - **Header**: zone name; options, collapse, close. Drag to move (position is saved).
@@ -567,7 +567,7 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
   position counts. Click a zone to plan it.
 - **Quests**: what the route leaves out, by reason. Click a quest to point at its giver; click a
   quest you skipped to bring it back.
-- **Options**: re-plan, let ForeverLeveling pick the zone, lock, size (4, 7 or 12 rows, or "Custom" after dragging the corner grip; picking it again returns to the presets), scale, reset
+- **Options**: re-plan, let LevelScout pick the zone, lock, size (4, 7 or 12 rows, or "Custom" after dragging the corner grip; picking it again returns to the presets), scale, reset
   position.
 
 **Getting to the current step** (`Travel:Route`, `Guide.lua`, `ui/Format.lua`): the arrow
@@ -645,7 +645,7 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
   - A stop before the first step is where the waypoint goes ("New flight point: Thelsamar"),
     and its row is the highlighted one. Once the point is learned the route is planned again
     and the row is gone.
-  - Click: point the arrow at it. Right-click: leave it out (`ForeverLevelingCharDB.skippedNodes`).
+  - Click: point the arrow at it. Right-click: leave it out (`LevelScoutCharDB.skippedNodes`).
   - Nothing is listed while no flight point is known at all (the flight map has not been
     read: every point would look new).
   - Limits: it earns no XP and is not weighed by the planner, so the route's times and XP per
@@ -744,7 +744,7 @@ that gets completed anyway has its turn-in planned, and it leaves the skipped li
 
 ## Search view (debug)
 
-`/fl debug`, or "Search view (debug)" in the options menu, opens a second window that shows how the search arrived at the route (`ui/Debug.lua`).
+`/ls debug`, or "Search view (debug)" in the options menu, opens a second window that shows how the search arrived at the route (`ui/Debug.lua`).
 
 - **Map**: the route drawn over the zone's map, gold at the start to blue at the end. Stops are coloured by kind (accept, work, turn in). Stops on other maps are not drawn and break the line.
 - **Frames**: the route as first built, one frame per search round, then the final route. A round's frame says what was taken out (marked red on the map), and whether the result was a new best, better, slightly worse but kept, or undone.
@@ -760,10 +760,10 @@ Not verified in the game: the map art (`C_Map.GetMapArtLayers` / `GetMapArtLayer
 None of this has run in the game. The tests drive the engine and the window against mocked game
 calls, which proves the code paths run, not that the client behaves as mocked.
 
-1. Log in. Expect a ForeverLeveling window with a route within a few seconds, and no Lua error.
+1. Log in. Expect a LevelScout window with a route within a few seconds, and no Lua error.
    If there is an error, paste it.
-2. `/fl status` — expect `planner: ready` and `waypoint: tomtom` (or `map` without TomTom).
-3. `/fl plan` — paste the output; the first step should be something sensible near you.
+2. `/ls status` — expect `planner: ready` and `waypoint: tomtom` (or `map` without TomTom).
+3. `/ls plan` — paste the output; the first step should be something sensible near you.
 4. Check the window: text not cut off or overlapping, rows readable, tabs switch, the mouse
    wheel scrolls, dragging the header moves it, the position survives `/reload`.
 5. Accept a quest, make progress, turn one in. The route should update within about 2 seconds
@@ -773,18 +773,18 @@ calls, which proves the code paths run, not that the client behaves as mocked.
    of its flight master (chat: "Learned flight point: <name>"); otherwise the tip asks you to
    open the flight map. This relies on the `UI_INFO_MESSAGE` event carrying the game's
    `ERR_NEWTAXIPATH` text, which is not verified on this client.
-   Open a flight master's map once, then `/fl replan`. Travel estimates should start using
-   flight paths (`/dump ForeverLevelingCharDB.knownNodes` should list node ids).
+   Open a flight master's map once, then `/ls replan`. Travel estimates should start using
+   flight paths (`/dump LevelScoutCharDB.knownNodes` should list node ids).
 7. Enter a dungeon: the window should say it is paused, and the waypoint should go.
-8. Watch the frame rate while it plans (`/fl replan`). It should not hitch.
-9. Learning. Solo, on a "kill N" quest, kill four mobs in a row, then `/fl learn`: expect
+8. Watch the frame rate while it plans (`/ls replan`). It should not hitch.
+9. Learning. Solo, on a "kill N" quest, kill four mobs in a row, then `/ls learn`: expect
    "time per kill: N% of players' typical (3 samples)" or close. On a "collect N" quest whose item
-   drops from mobs, kill and loot a few, then `/fl learn`: expect a line such as "Boar Hide from
+   drops from mobs, kill and loot a few, then `/ls learn`: expect a line such as "Boar Hide from
    Boar: 1 in 4 kills". If no such line appears, `PARTY_KILL` is not usable here (see findings.md
    section 6) and drop rates are not being learned.
-   After a few finished steps, `/fl learn` should also show "plan accuracy: N steps took X% of
+   After a few finished steps, `/ls learn` should also show "plan accuracy: N steps took X% of
    the planned time (median)"; paste it.
-   Run for a minute without stopping, then `/fl learn`: expect "travel speed: N% of the typical
+   Run for a minute without stopping, then `/ls learn`: expect "travel speed: N% of the typical
    run speed, X yards per second (5 samples)" or close, near 100% on foot. Take a flight path:
    the sample count must not go up during the flight. `/dump UnitOnTaxi("player")` in the air
    and `/dump IsMounted()` on a mount should both print true.

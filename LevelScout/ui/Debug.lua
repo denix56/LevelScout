@@ -1,7 +1,7 @@
 -- ui/Debug.lua: the search view (debug). Shows how the planner's search arrived at the route:
 -- the route drawn on the zone's map, one frame per search round, with a slider to step
 -- through them, and a curve of what the route was worth round by round.
--- Open with /fl debug or from the options menu. While it is open, the engine records the
+-- Open with /ls debug or from the options menu. While it is open, the engine records the
 -- search of the shown zone on every full re-plan (ns.Engine.SetTrace).
 
 local _, ns = ...
@@ -257,7 +257,7 @@ end
 
 local function build()
     local template = rawget(_G, "BackdropTemplateMixin") and "BackdropTemplate" or nil
-    root = CreateFrame("Frame", "ForeverLevelingDebugFrame", UIParent, template)
+    root = CreateFrame("Frame", "LevelScoutDebugFrame", UIParent, template)
     if root.SetBackdrop then
         root:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
             tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })

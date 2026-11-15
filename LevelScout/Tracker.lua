@@ -297,7 +297,7 @@ function Tracker.Reset()
     seen, kills, current, move = {}, {}, nil, nil
 end
 
---- What has been learned, as lines of text for /fl learn. `level` (optional) is the
+--- What has been learned, as lines of text for /ls learn. `level` (optional) is the
 --- character's level: the travel speed is then given in yards per second as well.
 function Tracker.Describe(level)
     local lines = {}

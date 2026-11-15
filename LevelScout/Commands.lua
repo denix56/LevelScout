@@ -1,5 +1,5 @@
--- Commands.lua: startup and the /fl command (also /leveling, and /zr from the addon's first name). /fl alone shows or hides the window; the rest
--- are debug commands.
+-- Commands.lua: startup and the /ls command (also /levelscout). /ls alone shows or hides the
+-- window; the rest are debug commands.
 
 local _, ns = ...
 local Data, Game, TomTom, Async = ns.Data, ns.Game, ns.TomTom, ns.Async
@@ -10,7 +10,7 @@ ns.CREDITS = {
     "Data from ForeverDB.net (https://foreverdb.net)",
     "Quest data from QuestieDB (https://github.com/Questie/Questie), GPL-3.0",
     "Classic data from CMaNGOS classic-db (https://github.com/cmangos/classic-db), GPL-3.0",
-    "ForeverLeveling is free software under the GNU GPL v3.0; see LICENSE, NOTICE.txt and CREDITS.md",
+    "LevelScout is free software under the GNU GPL v3.0; see LICENSE, NOTICE.txt and CREDITS.md",
 }
 
 local function printStatus()
@@ -63,7 +63,7 @@ end
 local function printQuest(id)
     local q = Data.GetQuest(id)
     if not q then
-        ns.Print("quest %s: not in ForeverLeveling's data", tostring(id))
+        ns.Print("quest %s: not in LevelScout's data", tostring(id))
         return
     end
     local tag, tagSource = Data.GetQuestTag(id)
@@ -116,10 +116,9 @@ local function printLog()
     end
 end
 
-SLASH_FOREVERLEVELING1 = "/fl"
-SLASH_FOREVERLEVELING2 = "/leveling"
-SLASH_FOREVERLEVELING3 = "/zr" -- the addon's first name was ZoneRouter
-SlashCmdList.FOREVERLEVELING = function(msg)
+SLASH_LEVELSCOUT1 = "/ls"
+SLASH_LEVELSCOUT2 = "/levelscout"
+SlashCmdList.LEVELSCOUT = function(msg)
     local cmd, arg = string.match(msg or "", "^%s*(%S*)%s*(.-)%s*$")
     cmd = string.lower(cmd or "")
     if cmd == "" or cmd == "show" or cmd == "hide" then
@@ -151,7 +150,7 @@ SlashCmdList.FOREVERLEVELING = function(msg)
             ns.Engine.Replan(true)
             ns.Print("forgot the learned pace, travel speed, drop rates, step log and step-time model")
         else
-            ns.Print("learned from your play (pace and drops: solo only; /fl learn reset to forget):")
+            ns.Print("learned from your play (pace and drops: solo only; /ls learn reset to forget):")
             for _, line in ipairs(ns.Tracker.Describe(ns.Game.GetPlayer().level)) do ns.Print("  %s", line) end
         end
     elseif cmd == "replan" then
@@ -171,10 +170,10 @@ SlashCmdList.FOREVERLEVELING = function(msg)
             ns.Print("  %d. %s%s", i, ns.Format.StepTitle(step), step.loc and step.loc.mx and string.format(" (%.1f, %.1f)", step.loc.mx, step.loc.my) or "")
         end
     elseif cmd == "about" or cmd == "credits" then
-        ns.Print("ForeverLeveling %s", ns.version)
+        ns.Print("LevelScout %s", ns.version)
         for _, line in ipairs(ns.CREDITS) do ns.Print("  %s", line) end
     elseif not Data.usable then
-        ns.Print("data not usable; see /fl status")
+        ns.Print("data not usable; see /ls status")
     elseif cmd == "quest" then
         printQuest(tonumber(arg))
     elseif cmd == "zone" then

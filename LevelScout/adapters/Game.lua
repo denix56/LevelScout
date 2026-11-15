@@ -409,7 +409,7 @@ function Game.GetXPBuffs()
     return total, list
 end
 
---- Every helpful buff as the addon sees it, for "/fl buffs":
+--- Every helpful buff as the addon sees it, for "/ls buffs":
 --- { {name, spellId, description, bonus}, ... }, or nil in combat and in instances.
 function Game.ListBuffs()
     if Game.InCombat() or Game.InInstance() then return nil end

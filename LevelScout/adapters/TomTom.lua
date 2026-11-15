@@ -1,7 +1,7 @@
 -- adapters/TomTom.lua
 --
 -- The only code that touches TomTom (optional): detection, version check, and the one
--- waypoint ForeverLeveling shows. Shape checked against TomTom v4.4.1-release
+-- waypoint LevelScout shows. Shape checked against TomTom v4.4.1-release
 -- (core/waypoints.lua: AddWaypoint/RemoveWaypoint/IsValidWaypoint/DefaultCallbacks).
 
 local _, ns = ...
@@ -78,7 +78,7 @@ function TomTomAdapter.Set(mapId, x, y, title)
     TomTomAdapter.Clear()
     -- TomTom changes the options table, so it is built fresh. cleardistance 0 keeps the
     -- waypoint while we work at the spot; it goes when the step is done.
-    local opts = { title = title, from = "ForeverLeveling", persistent = false, minimap = true, world = true,
+    local opts = { title = title, from = "LevelScout", persistent = false, minimap = true, world = true,
         crazy = true, silent = true, cleardistance = 0, arrivaldistance = 15 }
     local ok, uid = pcall(handle.AddWaypoint, handle, mapId, x, y, opts)
     if ok and type(uid) == "table" then

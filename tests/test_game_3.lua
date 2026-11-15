@@ -11,8 +11,8 @@ H.suite("Engine and window (real data)", function()
         -- (with the search on, as the view records it; 30 rounds a zone make plenty of frames)
         local ns = start(nil, { search = true, rounds = 30 })
         ok(not ns.Engine.view.trace, "nothing is recorded while the view is closed")
-        -- the button in the window's header opens and closes it, like /fl debug
-        local button = ForeverLevelingFrame.searchButton
+        -- the button in the window's header opens and closes it, like /ls debug
+        local button = LevelScoutFrame.searchButton
         ok(button, "a search-view button in the header")
         button.scripts.OnClick(button, "LeftButton")
         ok(ns.Debug.IsShown())
@@ -36,24 +36,24 @@ H.suite("Engine and window (real data)", function()
         ok(kinds.best or kinds.better, "some round improved the route")
         local st = ns.Debug.state
         eq(st.index, #trace.frames, "opens on the final route")
-        contains(ForeverLevelingDebugFrame.top.text, "Final route")
-        contains(ForeverLevelingDebugFrame.bottom.text, "XP/h")
+        contains(LevelScoutDebugFrame.top.text, "Final route")
+        contains(LevelScoutDebugFrame.bottom.text, "XP/h")
         ok(st.drawn.dots > 3, "stops are drawn")
         -- the slider
-        local slider = ForeverLevelingDebugFrame.slider
+        local slider = LevelScoutDebugFrame.slider
         slider.scripts.OnValueChanged(slider, 2)
         eq(st.index, 2)
-        contains(ForeverLevelingDebugFrame.top.text, "Round 1 of")
-        contains(ForeverLevelingDebugFrame.count.text, "2 / " .. #trace.frames)
+        contains(LevelScoutDebugFrame.top.text, "Round 1 of")
+        contains(LevelScoutDebugFrame.count.text, "2 / " .. #trace.frames)
         -- the wheel steps, and stops at the ends
-        ForeverLevelingDebugFrame.scripts.OnMouseWheel(ForeverLevelingDebugFrame, 1)
-        ForeverLevelingDebugFrame.scripts.OnMouseWheel(ForeverLevelingDebugFrame, 1)
+        LevelScoutDebugFrame.scripts.OnMouseWheel(LevelScoutDebugFrame, 1)
+        LevelScoutDebugFrame.scripts.OnMouseWheel(LevelScoutDebugFrame, 1)
         eq(st.index, 1)
-        contains(ForeverLevelingDebugFrame.top.text, "first built")
+        contains(LevelScoutDebugFrame.top.text, "first built")
         -- play runs to the end and stops
-        ForeverLevelingDebugFrame.play.scripts.OnClick(ForeverLevelingDebugFrame.play)
+        LevelScoutDebugFrame.play.scripts.OnClick(LevelScoutDebugFrame.play)
         ok(st.playing)
-        for _ = 1, #trace.frames + 5 do ForeverLevelingDebugFrame.scripts.OnUpdate(ForeverLevelingDebugFrame, 0.2) end
+        for _ = 1, #trace.frames + 5 do LevelScoutDebugFrame.scripts.OnUpdate(LevelScoutDebugFrame, 0.2) end
         eq(st.index, #trace.frames)
         ok(not st.playing)
         -- the shown route is the same as without recording: re-plan from the same shown plan
@@ -80,14 +80,14 @@ H.suite("Engine and window (real data)", function()
         ns.Tracker.OnPlan = onPlan
     end)
 
-    test("plan memory: forgotten on /fl learn reset and on entering the world; the search view writes none", function()
+    test("plan memory: forgotten on /ls learn reset and on entering the world; the search view writes none", function()
         local ns = start()
         local resets, remembered = 0, 0
         local reset, remember = ns.Memory.Reset, ns.Memory.Remember
         ns.Memory.Reset = function(...) resets = resets + 1; return reset(...) end
         ns.Memory.Remember = function(...) remembered = remembered + 1; return remember(...) end
         slash("learn reset")
-        eq(resets, 1, "/fl learn reset")
+        eq(resets, 1, "/ls learn reset")
         ok(M.settle())
         M.fire("PLAYER_ENTERING_WORLD")
         eq(resets, 2, "entering the world")

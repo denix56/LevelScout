@@ -1174,7 +1174,7 @@ H.suite("Learning", function()
         eq(boarKills({ ["300:200"] = { k = 20, d = 2 } }), ns.Cost.KillsForItems(4, 0.3))
         ok(boarKills({ ["300:200"] = { k = 20, d = 20 } }) < 10, "and for fewer kills when it drops more often")
 
-        -- /fl learn's text, and forgetting
+        -- /ls learn's text, and forgetting
         local text = table.concat(ns.Tracker.Describe(), "\n")
         H.contains(text, "Boar Hide from Boar: 1 in 4 kills; database 50%, planned with 46%")
         H.contains(text, "time per kill: players' typical (no samples yet)")

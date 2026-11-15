@@ -1,21 +1,21 @@
 ## Interface: 16001
-## Title: ForeverLeveling
+## Title: LevelScout
 ## Notes: Leveling planner: ranks zones, orders quests, tells you when to move on. Data from ForeverDB.net (https://foreverdb.net), QuestieDB and CMaNGOS.
 ## Author: Denys Senkin
 ## Version: @project-version@
 ## Category: Quests
 ## OptionalDeps: TomTom
-## SavedVariables: ForeverLevelingDB
-## SavedVariablesPerCharacter: ForeverLevelingCharDB
-## AddonCompartmentFunc: ForeverLeveling_OnAddonCompartmentClick
+## SavedVariables: LevelScoutDB
+## SavedVariablesPerCharacter: LevelScoutCharDB
+## AddonCompartmentFunc: LevelScout_OnAddonCompartmentClick
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
 ## X-License: GPL-3.0 (data from ForeverDB.net under GPL-3.0 with an attribution term; see NOTICE.txt and CREDITS.md)
 
-# PLACEHOLDERS, not yet filled in (no public repository or upload project exists yet). When they
-# do, put the real values here and remove the leading "# " from each line. The packager (BigWigs
-# release.sh) reads the two upload ids from this file; its -p and -a switches override them.
-# ## X-Website: <public repository or project page URL>
-# ## X-Curse-Project-ID: <CurseForge project id, a number>
+## X-Website: https://github.com/denix56/LevelScout
+## X-Curse-Project-ID: 1806231
+# PLACEHOLDER, not filled in yet (no Wago project exists). When it does, put the real id here and
+# remove the leading "# ". The packager (BigWigs release.sh) reads the upload ids from this file;
+# its -p and -a switches override them.
 # ## X-Wago-ID: <Wago project id, 8 characters>
 
 Init.lua

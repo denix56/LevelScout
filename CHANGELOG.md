@@ -1,4 +1,4 @@
-# ForeverLeveling
+# LevelScout
 
 ## 0.1.0
 
@@ -17,6 +17,6 @@ First release. A leveling planner for WoW: Forever (client 1.60.1).
 - **Learns from play**: your pace, travel speed and drop rates move the plan towards what you
   really see. XP buffs and rested XP are counted, with reminders before a buff ends.
 - **Groups and elites**: party XP and drop sharing, elite quests routed for a group.
-- `/fl` shows or hides the window; `/fl about` shows the credits.
+- `/ls` (or `/levelscout`) shows or hides the window; `/ls about` shows the credits.
 
 Data from ForeverDB.net (https://foreverdb.net), QuestieDB and CMaNGOS classic-db; see NOTICE.txt.

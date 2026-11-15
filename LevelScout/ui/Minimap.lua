@@ -48,7 +48,7 @@ function Button.Start(saved)
     settings = saved
     local minimap = rawget(_G, "Minimap")
     if button or not minimap then return end
-    button = CreateFrame("Button", "ForeverLevelingMinimapButton", minimap)
+    button = CreateFrame("Button", "LevelScoutMinimapButton", minimap)
     button:SetSize(31, 31)
     button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(8)
@@ -74,7 +74,7 @@ function Button.Start(saved)
     button:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("ForeverLeveling", 1, 0.82, 0)
+        GameTooltip:AddLine("LevelScout", 1, 0.82, 0)
         local view = ns.Engine.view
         if view.plan and view.plan.steps[1] then
             GameTooltip:AddLine(ns.Format.StepTitle(view.plan.steps[1]), 1, 1, 1, true)

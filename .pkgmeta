@@ -1,20 +1,21 @@
 # BigWigs packager (release.sh) settings. See README.md, "Releasing".
 #
 # How the zip is laid out: release.sh copies the whole checkout (minus "ignore" and dotfiles)
-# into .release/ForeverLeveling/, then move-folders lifts the addon folder's contents up into
+# into .release/LevelScout/, then move-folders lifts the addon folder's contents up into
 # that folder. The root files that are not ignored (LICENSE, NOTICE.txt, CREDITS.md,
-# CHANGELOG.md) stay next to them, so the zip has one top folder, ForeverLeveling/, holding the
+# CHANGELOG.md) stay next to them, so the zip has one top folder, LevelScout/, holding the
 # addon and its licence files, with no second copy of them in the repository.
 
-package-as: ForeverLeveling
+package-as: LevelScout
 
 move-folders:
-  ForeverLeveling/ForeverLeveling: ForeverLeveling
+  LevelScout/LevelScout: LevelScout
 
 ignore:
   - tests
   - tools
   - docs
+  - media
   - local
   - .tools
   - .claude
@@ -25,7 +26,7 @@ ignore:
 # Generated data: copied byte for byte (no keyword replacement, no line-ending rewrite), so
 # every file keeps its "-- Data: ForeverDB.net" first line exactly as the import wrote it.
 plain-copy:
-  - ForeverLeveling/data
+  - LevelScout/data
 
 manual-changelog:
   filename: CHANGELOG.md

@@ -20,7 +20,7 @@ case "$jobs" in ''|*[!0-9]*|0) echo "run_tests.sh: -j needs a positive number" >
 if [ -n "${SERIAL:-}" ]; then exec "$LUA" tests/run.lua "$@"; fi
 
 files="${TEST_FILES:-$(LIST_FILES=1 "$LUA" tests/run.lua)}"
-out="$(mktemp -d "${TMPDIR:-/tmp}/fl-tests.XXXXXX")" || exit 1
+out="$(mktemp -d "${TMPDIR:-/tmp}/levelscout-tests.XXXXXX")" || exit 1
 trap 'rm -rf "$out"' EXIT
 
 export LUA OUT="$out" FILTER="${1:-}"
