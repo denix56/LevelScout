@@ -271,11 +271,11 @@ end
 --- bestObj: the best's; ev gives the magnitude margins are taken of.)
 --- policy "anneal": within T * (1 - round/rounds) of the current (the allowance shrinks to nothing);
 --- policy "rrt": within RRT_MARGIN of the best (record-to-record travel; needs no schedule).
-function Search.Accept(policy, obj, curObj, bestObj, round, rounds, ev)
+function Search.Accept(policy, obj, curObj, bestObj, round, rounds, ev, tempScale)
     if policy == "rrt" then
         return obj >= bestObj - Search.RRT_MARGIN * ev:scale(bestObj)
     end
-    local T = ns.Planner.SEARCH_TEMPERATURE * (1 - round / rounds)
+    local T = ns.Planner.SEARCH_TEMPERATURE * (tempScale or 1) * (1 - round / rounds)
     return obj >= curObj - T * ev:scale(curObj)
 end
 
@@ -346,7 +346,7 @@ function Search.Run(sc)
         local kind
         if worth > best.worth * (1 + 1e-9) then kind = "best"
         elseif obj > cur.obj + 1e-9 * ev:scale(cur.obj) then kind = "better"
-        elseif Search.Accept(Search.ACCEPT, obj, cur.obj, best.obj, round, sc.rounds, ev) then kind = "kept"
+        elseif Search.Accept(Search.ACCEPT, obj, cur.obj, best.obj, round, sc.rounds, ev, sc.tempScale) then kind = "kept"
         else kind = "rejected" end
         if kind == "best" then sinceBest = 0 else sinceBest = sinceBest + 1 end
         local restart = Search.RESTART_AFTER and sinceBest > 0 and sinceBest % Search.RESTART_AFTER == 0

@@ -19,6 +19,13 @@ Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% b
 Zones.REUSE = false         -- hand out another zone's plan again at the next ranking while it still stands
 Zones.REUSE_MAX_AGE = 300   -- seconds: a plan is never reused for longer than this
 Zones.ITINERARY_WARM = true  -- the itinerary plans its later zones again starting from their ranked plans
+Zones.RACE = false         -- research: successive halving of the search budget across the ranked zones (see Zones.Rank)
+Zones.RACE_FIRST = 30      -- rounds every zone gets in the first stage
+Zones.RACE_KEEP = 3        -- leaders that get the rest of the budget
+Zones.RACE_MID_KEEP = nil  -- three stages: this many leaders get RACE_MID_ADD more rounds first
+Zones.RACE_MID_ADD = nil
+Zones.RACE_SCALE = 1       -- share of the stage-2 budget spent (to pay for the warm starts' own greedy builds)
+Zones.RACE_TEMP = 1        -- annealing allowance of a continued search, as a share of a fresh one's
 Zones.WARM_SHOWN = false   -- a quick re-plan of the shown zone starts from its last plan (measured worse: off)
 Zones.REFRESH_EVERY = 4     -- a zone's search starts from its last plan this many times in a row, then from scratch
 
@@ -514,11 +521,20 @@ function Zones.Rank(ctx, always)
             z.plan, z.reused = reused, true
         else
             z.why = why -- (why not: see Memory.Reusable)
-            z.plan = Zones.PlanZone(z.map, ctx, nil, from)
+            if Zones.RACE then
+                local was = ctx.searchRounds
+                ctx.searchRounds = Zones.RACE_FIRST
+                z.plan = Zones.PlanZone(z.map, ctx, nil, from)
+                ctx.searchRounds = was
+                z.from = from
+            else
+                z.plan = Zones.PlanZone(z.map, ctx, nil, from)
+            end
             if mem and Zones.REUSE and z.map ~= home then ns.Memory.Store(mem, ctx, z.map, from, z.plan) end
         end
         if #z.plan.steps > 0 or z.forced then ranked[#ranked + 1] = z end
     end
+    if Zones.RACE then Zones.RaceFinish(ctx, ranked, home) end
     if Planner.GOAL == "surplus" then
         table.sort(ranked, function(a, b)
             if a.plan.value ~= b.plan.value then return a.plan.value > b.plan.value end
@@ -534,6 +550,65 @@ function Zones.Rank(ctx, always)
         end)
     end
     return ranked
+end
+
+-- Successive halving (research): the zones were planned with Zones.RACE_FIRST rounds; the leaders
+-- are searched again, warm from their own plan, with the rest of the budget (the same total as
+-- N zones x full rounds). The better of a zone's two plans stays; plan.work counts both.
+local function planBetter(a, b)
+    if Planner.GOAL == "surplus" then return a.value > b.value end
+    return a.score > b.score
+end
+function Zones.RaceFinish(ctx, ranked, home)
+    local total = ctx.searchRounds or Planner.SEARCH_ITERATIONS
+    local searched = {}
+    for _, z in ipairs(ranked) do
+        if z.plan.search and not z.reused then searched[#searched + 1] = z end
+    end
+    local n = #searched
+    if n == 0 then return end
+    local budget = Zones.RACE_SCALE * n * (total - Zones.RACE_FIRST) -- rounds still to spend
+    local stages = {}
+    if Zones.RACE_MID_KEEP then
+        stages[1] = { keep = Zones.RACE_MID_KEEP, add = Zones.RACE_MID_ADD }
+        budget = budget - Zones.RACE_MID_KEEP * Zones.RACE_MID_ADD
+    end
+    stages[#stages + 1] = { keep = Zones.RACE_KEEP, add = math.max(1, math.floor(budget / Zones.RACE_KEEP)) }
+    local pool = searched
+    for si, st in ipairs(stages) do
+        table.sort(pool, function(a, b)
+            if a.plan.score ~= b.plan.score then return a.plan.score > b.plan.score end
+            return a.map < b.map
+        end)
+        local lead = {}
+        for i = 1, math.min(st.keep, #pool) do lead[i] = pool[i] end
+        if home then -- the zone being worked in is always among them
+            local inLead
+            for _, z in ipairs(lead) do if z.map == home then inLead = true end end
+            if not inLead then
+                for _, z in ipairs(pool) do
+                    if z.map == home then
+                        if #lead >= st.keep then lead[#lead] = z else lead[#lead + 1] = z end
+                    end
+                end
+            end
+        end
+        for _, z in ipairs(lead) do
+            local p1 = z.plan
+            local rounds, seedAdd, tempScale, uncapped = ctx.searchRounds, ctx.seedAdd, ctx.tempScale, ctx.warmUncapped
+            ctx.searchRounds, ctx.seedAdd, ctx.tempScale, ctx.warmUncapped = st.add, 7919 * 131 * si, Zones.RACE_TEMP, true
+            local p2 = Zones.PlanZone(z.map, ctx, nil, z.from, { readOnly = true,
+                warm = p1.searchOrder or false, weights = p1.search and p1.search.weights or nil })
+            ctx.searchRounds, ctx.seedAdd, ctx.tempScale, ctx.warmUncapped = rounds, seedAdd, tempScale, uncapped
+            local w = (p1.work or 0) + (p2.work or 0)
+            local keep = p1
+            if p2.search and planBetter(p2, p1) then keep = p2 end
+            if keep == p2 then z.plan = p2 end
+            z.plan.work = w
+            if z.plan ~= p1 then p1.work = nil end
+        end
+        pool = lead
+    end
 end
 
 --- The alternative rate for the surplus goal (XP per second, before Planner.ALT_SHARE): every

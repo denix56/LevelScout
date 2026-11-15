@@ -42,6 +42,8 @@ Planner.LEVELS_AHEAD = 3        -- level-ups the route is followed through (kill
 Planner.SEARCH_ITERATIONS = 120 -- take-out-and-put-back rounds on a fresh plan (0 = none)
 Planner.WARM_START = true      -- start a zone's search from an earlier plan of it when one is given (opts.warm)
 Planner.WARM_ROUNDS = 60       -- rounds at most in a search that started warm
+Planner.MULTI_START = nil      -- research: k > 1 = k searches of rounds/k each from the same start, the best route wins
+Planner.MULTI_FROM = nil       -- research: "best" = chain j+1 starts from chain j's best (fresh temperature) instead of the start
 Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much worse, to get out of a dead end
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
@@ -1987,13 +1989,15 @@ function Planner.Plan(zoneMap, ctx, opts)
         end
         frame("start", warmUsed and { warm = true } or nil)
         if searching then
-            found = ns.Search.Run({
+            local function runSearch(nRounds, seedAdd, weights)
+              return ns.Search.Run({
                 r = r, candidates = candidates, overhead = opts.overhead,
-                rounds = warmUsed and math.min(rounds, Planner.WARM_ROUNDS) or rounds,
+                rounds = nRounds,
                 work = ctx.searchWork,                        -- work: optional budget in work units
-                seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1,
-                weights = opts.weights,                       -- optional, from an earlier search
+                seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1 + (ctx.seedAdd or 0) + seedAdd,
+                weights = weights,                            -- optional, from an earlier search
                 warm = warmUsed,                              -- true when started from an earlier plan
+                tempScale = ctx.tempScale,
                 checkpoint = checkpoint, progress = ctx.progress,
                 fill = function(regretWeight, floorRatio, fresh)
                     -- nearby places only for the repair inside a round. No pcall here: the
@@ -2007,6 +2011,25 @@ function Planner.Plan(zoneMap, ctx, opts)
                 restore = function(snap) r:restore(snap, candidates); sync() end,
                 frame = trace and frame or nil,
             })
+            end
+            local rounds1 = (warmUsed and not ctx.warmUncapped) and math.min(rounds, Planner.WARM_ROUNDS) or rounds
+            local K = Planner.MULTI_START
+            if K and K > 1 and rounds1 >= K then
+                local start = r:snapshot()
+                local each, bestSnap, bestFound, wts = floor(rounds1 / K), nil, nil, opts.weights
+                local sumRounds, sumWork = 0, 0
+                for j = 1, K do
+                    if j > 1 and Planner.MULTI_FROM ~= "best" then r:restore(start, candidates); sync() end
+                    local f = runSearch(each, 1000003 * (j - 1), wts)
+                    sumRounds, sumWork = sumRounds + f.rounds, sumWork + f.work
+                    wts = f.weights
+                    if not bestFound or f.worth > bestFound.worth then bestFound, bestSnap = f, r:snapshot() end
+                end
+                r:restore(bestSnap, candidates); sync()
+                found = { rounds = sumRounds, work = sumWork, worth = bestFound.worth, weights = wts, stopped = bestFound.stopped }
+            else
+                found = runSearch(rounds1, 0, opts.weights)
+            end
             searched = true
             found.warm = warmUsed
             -- The route the search ended on, as step keys: what the next plan of this zone
