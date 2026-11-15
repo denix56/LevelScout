@@ -8,7 +8,9 @@ package.path = root .. "/tests/?.lua;" .. package.path
 local H = require("harness")
 local M = require("mocks")
 
-local FILES = { "test_import", "test_data", "test_core", "test_game", "test_realdata", "test_objective", "test_search", "test_surplus", "test_memory" }
+-- Longest first: run_tests.sh starts them in this order, so the long ones do not end up last.
+local FILES = { "test_game_3", "test_game", "test_game_2", "test_game_4", "test_realdata", "test_objective",
+    "test_objective_2", "test_memory", "test_surplus", "test_core", "test_search", "test_data", "test_import" }
 local pick = os.getenv("TEST_FILES")
 if pick and pick ~= "" then
     FILES = {}
