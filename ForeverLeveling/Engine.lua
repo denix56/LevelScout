@@ -17,6 +17,7 @@ Engine.PROGRESS_EVERY = 0.15 -- seconds between two progress notices to the wind
 -- SHARE_CHECK, then the next two hours (its own job) to the end. Shares of measured time.
 Engine.SHARE_RANK, Engine.SHARE_CHECK = 0.75, 0.8
 Engine.MOVE_EVERY = 1        -- seconds between two looks at where the player is (travel speed, see ns.Tracker.OnMove)
+Engine.NEAR_YARDS = 40       -- an accept or turn-in further down the route this close comes to its front
 
 local memory = ns.Memory.New()   -- plans kept between rankings (reused) and as warm starts (ns.Memory); never saved
 
@@ -40,6 +41,8 @@ local publish                    -- defined below; used by the buff reminders
 local xpBonus, xpBuffs = 0, {}   -- last XP buffs read out of combat
 local plannedRested = 0          -- rested pool the shown plan was made with
 local travel                     -- the ns.Travel object of the shown plan: the way to the current step (ns.Guide)
+local front                      -- keys of stops the player stands at, for the next plan to bring forward
+local frontAsked = {}            -- [key] = the quest log and level it was last asked for with (asked once each)
 
 Engine.REMIND_SLEEPING_BAG = 600 -- seconds before the sleeping-bag buff ends
 Engine.REMIND_OTHER = 180        -- seconds before any other XP buff (food) ends
@@ -437,6 +440,8 @@ local function run()
         applyLive(Engine.view.plan)
         return publish()
     end
+    local frontKeys = front -- (see nearbyLater)
+    front = nil
     lastSignature = signature(state.log)
     lastRun = Game.Now()
     local view = Engine.view
@@ -526,8 +531,9 @@ local function run()
         local saved = chardb.route
         if not shown and saved and saved.zone == zone then keep = saved.order end
         if keep then
-            local kept = Zones.PlanZone(zone, ctx, keep)
-            if not Zones.PreferFresh(kept, fresh) then plan = kept end
+            -- stops we stand at, further down: the shown route with them brought forward wins
+            local kept = Zones.PlanZone(zone, ctx, keep, nil, frontKeys and { front = frontKeys } or nil)
+            if kept.fronted or not Zones.PreferFresh(kept, fresh) then plan = kept end
         end
         return { ranked = ranked, plan = plan, fresh = fresh, zone = zone, state = state, full = full, travel = ctx.travel,
             flightStops = Zones.FlightStops(plan, ctx, chardb.skippedNodes) }
@@ -705,8 +711,35 @@ end
 function handlers.PARTY_KILL(_, targetGUID)
     Tracker.OnKill(Game.NpcFromGUID(targetGUID), trackInfo())
 end
---- Tell the tracker where the player is (it learns the travel speed from steady stretches).
---- Called about once a second. Returns the speed sample in yards per second when one was taken.
+-- The player stands at an NPC whose accept or turn-in comes later in the route, after a stop
+-- somewhere else: plan again with those stops brought to the front (when their quest allows it
+-- now: see Planner.Plan, opts.front). Each is asked for once until the log or the level changes.
+local function nearbyLater(loc, level)
+    local view, plan = Engine.view, Engine.view.plan
+    if view.status ~= "ready" or not (plan and plan.order) or pending or Async.IsRunning("plan") then return end
+    local stamp = tostring(lastSignature) .. "@" .. tostring(level)
+    local away, keys = false, nil -- away: a stop elsewhere comes first (the ones here are not next)
+    for i, s in ipairs(plan.steps) do
+        if not s.fromBag then
+            local d = s.loc and Geo.Dist(loc, s.loc)
+            if not (d and d <= Engine.NEAR_YARDS) then
+                away = true
+            elseif away and (s.kind == "accept" or s.kind == "turnin") and plan.order[i]
+                and not (s.needLevel and level and s.needLevel > level) and frontAsked[plan.order[i]] ~= stamp then
+                keys = keys or {}
+                keys[#keys + 1] = plan.order[i]
+            end
+        end
+    end
+    if not keys then return end
+    for _, key in ipairs(keys) do frontAsked[key] = stamp end
+    front = keys
+    Engine.Replan()
+end
+
+--- Tell the tracker where the player is (it learns the travel speed from steady stretches), and
+--- bring stops the player stands at forward in the route. Called about once a second. Returns
+--- the speed sample in yards per second when one was taken.
 function Engine.TrackMove()
     local info = Game.GetMovement()
     info.now, info.level = Game.Now(), Game.GetPlayer().level
@@ -714,6 +747,7 @@ function Engine.TrackMove()
         local map, x, y = Game.GetPosition(Geo.HasMap)
         if map then info.loc = Geo.Loc(map, x * 100, y * 100) end
     end
+    if info.loc then nearbyLater(info.loc, info.level) end
     return Tracker.OnMove(info)
 end
 -- A new level: everything is planned again (zones, dungeons, the route), at the new level.

@@ -269,7 +269,8 @@ end
 --- Plan one zone from the character's position (or the zone's main hub when there is no
 --- usable position). `seed` keeps a previous order.
 --- opts = { warm = order of an earlier plan to start the search from (false: from scratch),
----          weights = that search's operator weights, readOnly = do not write the memory }.
+---          weights = that search's operator weights, readOnly = do not write the memory,
+---          front = with a seed: stops to bring to the route's front (see Planner.Plan) }.
 --- With ctx.memory and without opts.warm, the zone's last plan in the memory is the warm start.
 function Zones.PlanZone(map, ctx, seed, from, opts)
     if from then
@@ -286,7 +287,7 @@ function Zones.PlanZone(map, ctx, seed, from, opts)
     if warm == nil and mem and not seed and Planner.WARM_START and not Zones.Dungeon(map) then
         warm, weights = ns.Memory.Seed(mem, map)
     end
-    local plan = Zones.PlanOne(map, ctx, seed, warm or nil, weights)
+    local plan = Zones.PlanOne(map, ctx, seed, warm or nil, weights, opts.front)
     if warm then plan.warmSeed, plan.warmWeights = warm, weights end -- (the debug view plans the same again)
     if mem and not seed and not opts.readOnly and not Zones.Dungeon(map) then
         ns.Memory.Remember(mem, map, plan, plan.search and plan.search.warm or false)
@@ -295,7 +296,7 @@ function Zones.PlanZone(map, ctx, seed, from, opts)
 end
 
 -- (PlanZone without the memory: from the position in ctx.start)
-function Zones.PlanOne(map, ctx, seed, warm, weights)
+function Zones.PlanOne(map, ctx, seed, warm, weights, front)
     local dungeon = Zones.Dungeon(map)
     if dungeon then
         -- Travel to the door, the givers and the prerequisite quests is all on the clock, so
@@ -304,7 +305,7 @@ function Zones.PlanOne(map, ctx, seed, warm, weights)
         ctx.dungeon = dungeonFor(dungeon, ctx)
         ctx.start = start or ctx.dungeon.loc
         ctx.near = ctx.dungeon.loc
-        local plan = Planner.Plan(dungeon.map, ctx, { overhead = 0, seed = seed })
+        local plan = Planner.Plan(dungeon.map, ctx, { overhead = 0, seed = seed, front = front })
         ctx.dungeon, ctx.start, ctx.near = nil, start, nil
         plan.zone, plan.dungeon = map, dungeon.name
         return plan
@@ -315,7 +316,7 @@ function Zones.PlanOne(map, ctx, seed, warm, weights)
         ctx.start = entryPoint(map, ctx.side)
     end
     ctx.near = Zones.EntryPoint(map, ctx.side)
-    local plan = Planner.Plan(map, ctx, { overhead = overhead, seed = seed, warm = warm, weights = weights })
+    local plan = Planner.Plan(map, ctx, { overhead = overhead, seed = seed, warm = warm, weights = weights, front = front })
     ctx.start, ctx.near = start, nil
     return plan
 end
