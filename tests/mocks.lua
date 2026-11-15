@@ -57,6 +57,9 @@ function M.install(opts)
     set("CreateFrame", function(kind, name)
         local f = M.widget(kind or "Frame")
         f.name = name
+        -- the frame ns.Async drives its jobs with (see M.asyncFrame)
+        local caller = debug.getinfo(2, "S")
+        f.isAsync = caller and caller.source:find("Async%.lua$") ~= nil or nil
         M.frames[#M.frames + 1] = f
         if name then set(name, f) end
         return f
@@ -115,10 +118,12 @@ function M.widget(kind)
 end
 
 --- The frame that drives background jobs (ns.Async), or nil when none is running.
+--- (Told apart by who made it: other unnamed frames with an OnUpdate script, such as the flight
+--- map's watcher while the map is open, are not background jobs.)
 function M.asyncFrame()
     for i = #M.frames, 1, -1 do
         local f = M.frames[i]
-        if f.kind == "Frame" and not f.name and next(f.events) == nil and f.scripts.OnUpdate and not f.isUI then return f end
+        if f.isAsync and f.scripts.OnUpdate then return f end
     end
 end
 

@@ -25,11 +25,21 @@ Leveling planner addon for WoW: Forever (client 1.60.1, Interface 16001).
 ## Running tests
 
 ```
-./run_tests.sh
+./run_tests.sh                       # every test file in its own process, one per core
+./run_tests.sh -j 4                  # at most 4 processes at once
+./run_tests.sh "planner"             # only tests whose name contains "planner"
+TEST_FILES="test_core test_game" ./run_tests.sh   # only these files (tests/run.lua lists them all)
+TIMES=1 ./run_tests.sh               # each file also lists its 25 slowest tests and its total
+SERIAL=1 ./run_tests.sh              # everything in one process, one file after another
 ```
 
 This uses `.tools/bin/lua5.1`, a local build of Lua 5.1.5. To use a different interpreter,
-set `LUA=/path/to/lua5.1 ./run_tests.sh`.
+set `LUA=/path/to/lua5.1 ./run_tests.sh`. The tests use a mocked clock, so running files side
+by side changes nothing but the wall time. The long files are split in parts that take about
+as long as each other (`test_game.lua` to `test_game_4.lua`, `test_objective.lua` and
+`test_objective_2.lua`; their shared setup is in `tests/game_env.lua` and `tests/objective_env.lua`),
+and `tests/run.lua` lists the files longest first. A test that filters by name may need the
+tests before it in its file: some files plan once and check the plans in several tests.
 
 ## Regenerating the data
 

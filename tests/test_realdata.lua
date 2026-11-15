@@ -323,10 +323,32 @@ H.suite("Planner search (real data)", function()
         for map, plan in pairs(searched) do
             ok(plan.score >= windows[map].score, string.format("map %d: searched %.0f, not searched %.0f", map, plan.score, windows[map].score))
         end
+        -- The quests a plan routes, as one string.
+        local function questSet(plan)
+            local ids = {}
+            for _, key in ipairs(plan.order) do
+                local id = key:match("^[PT]:(%d+)$")
+                if id and not ids[id] then ids[id] = true; ids[#ids + 1] = tonumber(id) end
+            end
+            table.sort(ids)
+            return table.concat(ids, " ")
+        end
+        local compared = 0
         for map, plan in pairs(windows) do
-            ok(plan.score >= plain[map].score * 0.999, string.format("map %d: %.0f against %.0f", map, plan.score, plain[map].score))
+            -- With the same quests, a stretch in its best order is never worse. The tidy-up after
+            -- the windows can still differ: in the plain route it may push a level-up back, and the
+            -- quest that waits for it goes out (with what follows from it), while the reordered
+            -- route keeps them. Then the windows plan does more: it routes more quests for more XP.
+            if questSet(plan) == questSet(plain[map]) then
+                ok(plan.score >= plain[map].score * 0.999, string.format("map %d: %.0f against %.0f", map, plan.score, plain[map].score))
+                compared = compared + 1
+            else
+                ok(plan.quests > plain[map].quests and plan.xp >= plain[map].xp, string.format(
+                    "map %d: other quests (%d against %d) and %d XP against %d", map, plan.quests, plain[map].quests, plan.xp, plain[map].xp))
+            end
             ok(wellFormed(plan))
         end
+        ok(compared >= 1, "at least one zone keeps the same quests")
     end)
 end)
 
