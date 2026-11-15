@@ -52,6 +52,7 @@ Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible orde
 Planner.GOAL = "rate"          -- what a route is worth: "rate" = its best XP-so-far / time-so-far (time floored at MIN_HORIZON,
                                -- plus a small tail term); "surplus" = its XP over what the next-best option would have made
                                -- in the same time (max over leaving points of XP(k) - R * time(k); see ctx.altRate)
+Planner.FINISH_BY = "score"      -- final searched-vs-unsearched choice: "score" or "discount"
 Planner.ALT_SHARE = 1.0        -- surplus goal: R = ctx.altRate * ALT_SHARE (the share of the best zone's rate the player can get elsewhere)
 
 ---------------------------------------------------------------------------------------------
@@ -1949,6 +1950,9 @@ function Planner.Plan(zoneMap, ctx, opts)
     if (ctx.goal or Planner.GOAL) == "surplus" then
         r.goalR = (ctx.altRate or r:score(opts.overhead)) * Planner.ALT_SHARE
     end
+    if (ns.Objective.MODE == "discount" or Planner.FINISH_BY == "discount") then
+        r.discRho = ns.Objective.DISCOUNT_RHO * (r:score(opts.overhead))
+    end
     local searched, unsearched, found, searchOrder = false, nil, nil, nil
     if not opts.seed then
         r:improve(Planner.IMPROVE_PASSES, checkpoint, 1)
@@ -2145,7 +2149,27 @@ function Planner.Plan(zoneMap, ctx, opts)
         r:restore(unsearched, candidates)
         sync()
         local plain = finish(false)
-        if (r.goalR and plain.value > plan.value) or (not r.goalR and plain.score > plan.score) then
+        local usePlain
+        if Planner.FINISH_BY == "discount" and not r.goalR then
+            local O = ns.Objective
+            local function dv(p)
+                local T, X = { p.overhead }, { 0 }
+                for i, st in ipairs(p.steps) do T[i + 1], X[i + 1] = st.t, st.cumXP end
+                return O.Discounted(T, X, #T, O.LAMBDA, r.discRho or 0)
+            end
+            usePlain = dv(plain) > dv(plan)
+            Planner.finishStats = Planner.finishStats or { plain = 0, total = 0 }
+            Planner.finishStats.total = Planner.finishStats.total + 1
+            if usePlain then Planner.finishStats.plain = Planner.finishStats.plain + 1 end
+        else
+            usePlain = (r.goalR and plain.value > plan.value) or (not r.goalR and plain.score > plan.score)
+            if not r.goalR then
+                Planner.finishStats = Planner.finishStats or { plain = 0, total = 0 }
+                Planner.finishStats.total = Planner.finishStats.total + 1
+                if usePlain then Planner.finishStats.plain = Planner.finishStats.plain + 1 end
+            end
+        end
+        if usePlain then
             plan = plain
             if trace then remove(trace, #trace - 1) end -- the searched route's last frame goes
         elseif trace then

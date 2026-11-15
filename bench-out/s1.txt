@@ -1,0 +1,57 @@
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1828    119.4     2273     0.80      15836      646
+                             base            +27.3%   +17.1%    +8.4%    +13.2%      7043     42.3    10029     0.70      16257        3
+                             l1800           +21.7%   +11.1%    +3.4%     +6.6%      6660     37.4     9079     0.73      15503      269
+                             l7200           +30.0%   +14.3%    +4.3%     +6.9%      6931     41.9    10176     0.68      17502        3
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       877     33.4     1203     0.73      22029      402
+                             base            +21.1%    +6.4%    +0.0%     +9.9%      4226     46.1     6367     0.66      25725      654
+                             l1800           +27.0%    +6.9%    +0.0%     +1.6%      4110     47.8     6050     0.68      24775      770
+                             l7200           +20.2%    +5.8%    +0.0%     +2.2%      4033     43.5     6000     0.67      22005     1279
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       400     36.6      389     1.03*     34367      277
+                             base            +19.6%    +5.7%    +0.0%     +8.9%      1131     41.4     2833     0.40      36148      185
+                             l1800           +15.7%    +4.0%    -0.0%     +3.4%      1233     43.2     2959     0.42      34335      368
+                             l7200           +16.0%    +4.3%    -0.0%     +5.4%      1316     44.2     2976     0.44      33130      276
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       548     40.4      505     1.09*     56972       99
+                             base            +44.0%   +11.6%    +0.0%     +8.5%      1191     38.5     2628     0.45      57947      192
+                             l1800           +36.7%    +9.9%    +0.0%     +3.5%      1240     39.1     2626     0.47      64671      260
+                             l7200           +39.0%    +7.7%    +0.0%     +4.8%      1301     37.7     2997     0.43      61232      406
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       515     35.4      475     1.08*     55360      233
+                             base            +15.6%    +4.5%    +0.0%     +4.9%      1586     41.1     3022     0.52      56699      102
+                             l1800           +15.6%    +3.7%    +0.0%     +2.5%      1413     44.4     2723     0.52      55310      159
+                             l7200           +15.6%    +4.0%    +0.0%     +3.8%      1387     44.3     2761     0.50      56730       69
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       483     45.7      365     1.32*     58182       61
+                             base            +30.9%    +8.3%    +0.0%    +19.7%      1195     50.1     2324     0.51      64599      198
+                             l1800           +12.7%    +4.7%    +0.0%    +10.5%      1021     44.3     2227     0.46      64152      278
+                             l7200           +10.5%    +3.5%    +0.0%     +6.5%      1169     44.1     2365     0.49      60062       72
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       826     34.5     1171     0.71*     20892        5
+                             base            +13.1%    +6.6%    +0.9%     +4.9%      3566     27.6     6672     0.53      21385      144
+                             l1800            +8.4%    +3.9%    +0.1%     +2.7%      3418     31.7     6245     0.55      21739        4
+                             l7200           +15.0%    +6.1%    +0.3%     +4.5%      3912     38.5     6797     0.58      21988        5
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%       376     35.3      178     2.11*     39865        2
+                             base            +15.2%    +3.5%    +0.0%     +1.4%       666     27.7     1461     0.46      38298        2
+                             l1800           +13.6%    +3.1%    +0.0%     +1.4%       693     25.4     1492     0.46      37988        2
+                             l7200           +10.2%    +3.0%    +0.0%     +1.4%       742     30.7     1483     0.50      38448        2
+unsearched plan chosen [old]: 1 of 6 (16.7%)
+unsearched plan chosen [base]: 12 of 139 (8.6%)
+unsearched plan chosen [l1800]: 32 of 142 (22.5%)
+unsearched plan chosen [l7200]: 29 of 138 (21.0%)
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+old           itinerary 2 h        303503    -4.3%   -3.83%    1.70  -13.7%   7/8       820      732  worse
+              top zone 120 min     277098    -4.3%   -4.71%    2.35  -18.1%   4/8 
+base          itinerary 2 h        317056    +0.0%   +0.00%    0.00   +0.0%   0/8      4417     2576  (base)
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+l1800         itinerary 2 h        318472    +0.4%   -0.05%    1.98   -5.0%   5/8      4175     2473  worse
+              top zone 120 min     272328    -6.0%   -4.38%    2.39  -20.5%   7/8 
+l7200         itinerary 2 h        311096    -1.9%   -1.23%    2.13  -13.6%   3/8      4444     2599  worse
+              top zone 120 min     284177    -1.9%   -0.54%    2.73  -14.3%   4/8 
+(8 characters x 3 salts = 24 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork   (mean zone: standard error)
+old                  +0.0%        +0.0%        +0.0%          732      119.4       820      0.89   +-0.00
+base                 +7.6%        +0.0%        +8.9%         2576       50.1      4417      0.58   +-0.14
+l1800                +5.7%        -0.0%        +4.0%         2473       47.8      4175      0.59   +-0.50
+l7200                +5.6%        -0.0%        +4.4%         2599       44.3      4444      0.58   +-0.42

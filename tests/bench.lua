@@ -146,6 +146,7 @@ local function xpWithin(plan, limit)
 end
 
 -- salt: Search.SEED_SALT; budget: { [map] = work units } for one search per zone (rounds uncapped)
+local FINISH = {} -- overrides -> { plain, total }: how often the unsearched plan was chosen
 local function run(char, overrides, salt, budget)
     M.reset(); M.install()
     local ns = H.loadAddon()
@@ -213,6 +214,12 @@ local function run(char, overrides, salt, budget)
         local it = ns.Zones.Itinerary(state, ctx, ranked)
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
+    end
+    local fs = ns.Planner.finishStats
+    if fs then
+        local f = FINISH[overrides] or { plain = 0, total = 0 }
+        FINISH[overrides] = f
+        f.plain, f.total = f.plain + fs.plain, f.total + fs.total
     end
     return out
 end
@@ -378,6 +385,10 @@ local function verdict(p)
     if p.mean < -2 * p.se or p.worst < -2 then return "worse" end
     if p.mean > 2 * p.se and p.worst >= -1 then return "better" end
     return "no clear difference"
+end
+for ci, config in ipairs(CONFIGS) do
+    local f = FINISH[config[2]]
+    if f then print(string.format("unsearched plan chosen [%s]: %d of %d (%.1f%%)", config[1], f.plain, f.total, 100 * f.plain / f.total)) end
 end
 local MEASURE = ITIN and "itinerary" or "top zone 120 min"
 print("")

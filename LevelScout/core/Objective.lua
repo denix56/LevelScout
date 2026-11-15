@@ -23,7 +23,9 @@ ns.Objective = Objective
 
 local max, min, abs, huge = math.max, math.min, math.abs, math.huge
 
-Objective.MODE = "worth"     -- or "dinkelbach"
+Objective.MODE = "worth"     -- or "dinkelbach", "discount"
+Objective.LAMBDA = 1 / 3600  -- discount: hazard of leaving the route, per second
+Objective.DISCOUNT_RHO = 0   -- discount: outside rate as a share of the greedy route's score (0 = none)
 Objective.EPOCH = 20         -- rounds between raising R (dinkelbach)
 Objective.POLISH = false     -- polish after a repair
 Objective.POLISH_RADIUS = 2  -- stops either side of a placed stop that are tried too
@@ -33,6 +35,7 @@ Objective.POLISH_MAX_TRIES = 40 -- moves looked at per round
 Objective.SHORTCUT = true    -- evalFrom: stop at the point where the rest of the route is the reference's
 Objective.CHECK = false      -- tests: verify what evalFrom assumes about the route
 
+local exp = math.exp
 local BROKEN = -1            -- what a route with a stop before its level is worth to the search (dinkelbach)
 
 local Ev = {}
@@ -46,6 +49,10 @@ function Objective.New(r, overhead)
     if r.goalR then mode = "surplus" elseif mode == "surplus" then mode = "worth" end -- the route's goal decides
     local ev = setmetatable({ r = r, overhead = overhead, mode = mode }, Ev)
     if mode == "surplus" then ev.R = r.goalR end
+    if mode == "discount" then
+        ev.lambda = Objective.LAMBDA
+        ev.rho = r.discRho or Objective.DISCOUNT_RHO * (r:score(overhead))
+    end
     if ev.mode == "dinkelbach" then
         local c = r:prefix(overhead)
         local n = c.n
@@ -66,11 +73,37 @@ local function surplus(R, xs, ts, Xn, Tn)
     return g + P.TAIL_WEIGHT * (Xn - P.PRUNE_RATIO * R * Tn)
 end
 
+-- The discounted value of a route given by its stop times and cumulative XP (arrays 1..n, index 1
+-- = the start): lambda * max_k [ sum_{i<=k} gain_i e^(-lambda t_i) + (rho / lambda) e^(-lambda t_k) ].
+-- XP per second (an equivalent constant rate). rho = 0: the sum over the whole route.
+function Objective.Discounted(T, X, n, lambda, rho)
+    local D, e = 0, exp(-lambda * T[1])
+    local best = rho * e / lambda
+    local out = rho / lambda
+    for i = 2, n do
+        local gain = X[i] - X[i - 1]
+        e = exp(-lambda * T[i])
+        D = D + gain * e
+        if gain > 0 or rho > 0 then
+            local v = D + out * e
+            if v > best then best = v end
+        end
+    end
+    if rho == 0 then best = D end
+    return lambda * best
+end
+
 --- obj (larger is better; units depend on the mode), worth (today's R:worth, XP/s), memo
 --- (opaque: lets objOf value this route again later without restoring it)
 function Ev:eval()
     if self.mode == "surplus" then
         local o = self.r:goalWorth(self.overhead)
+        return o, o, o
+    end
+    if self.mode == "discount" then
+        local c = self.r:prefix(self.overhead)
+        if not c.OK[c.n] then return -1, -1, -1 end
+        local o = Objective.Discounted(c.T, c.X, c.n, self.lambda, self.rho)
         return o, o, o
     end
     if self.mode ~= "dinkelbach" then
@@ -106,6 +139,7 @@ end
 
 --- the magnitude used for relative margins around `ref`
 function Ev:scale(ref)
+    if self.mode == "discount" then return abs(ref) end
     if self.mode == "surplus" then return max(abs(ref), self.R) end
     if self.mode ~= "dinkelbach" then return ref end
     return max(abs(ref), self.R)
@@ -237,7 +271,7 @@ end
 --- when the objective rises. `touched` = the stops placed during the repair (some may be gone).
 --- Draws no random numbers; calls the checkpoint.
 function Objective.Polish(r, ev, touched, S)
-    if ev.mode == "surplus" then return end -- (polish is not built for the surplus goal)
+    if ev.mode == "surplus" or ev.mode == "discount" then return end -- (polish is not built for the surplus goal)
     if not Objective.POLISH or not touched or #touched == 0 then return end
     local route, pos = r.route, r.pos
     local radius, reach, seg = Objective.POLISH_RADIUS, Objective.POLISH_REACH, Objective.POLISH_SEG
