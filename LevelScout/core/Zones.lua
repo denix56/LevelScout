@@ -514,7 +514,10 @@ function Zones.Rank(ctx, always)
             z.plan, z.reused = reused, true
         else
             z.why = why -- (why not: see Memory.Reusable)
+            local budget0 = ctx.budget
+            if Zones.BUDGET_RANK then ctx.budget = Zones.BUDGET_RANK end
             z.plan = Zones.PlanZone(z.map, ctx, nil, from)
+            ctx.budget = budget0
             if mem and Zones.REUSE and z.map ~= home then ns.Memory.Store(mem, ctx, z.map, from, z.plan) end
         end
         if #z.plan.steps > 0 or z.forced then ranked[#ranked + 1] = z end
@@ -644,6 +647,8 @@ Zones.MIN_STAY = 600           -- a zone is not visited for less than this (the 
 -- a worse itinerary (5% and 11% less XP), so the full search is kept.
 Zones.ITINERARY_ROUNDS = 40 -- with ITINERARY_WARM: the later zones start from their ranked plans
 Zones.KEEP_ITINERARY = 1.05    -- a different order of zones replaces the shown one only when 5% better
+Zones.BUDGET_LATER = false     -- the last zone of an itinerary is planned again for the time it has left (orienteering objective)
+Zones.BUDGET_RANK = nil        -- seconds: every zone ranked is planned for that time budget instead of the generic rate
 Zones.SHORT_IN_HAND = true     -- the zone on screen may be left after less than MIN_STAY: we are in it already
 
 -- Step indices after which a plan may be left: its best moment, the first turn-in after each
@@ -930,6 +935,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         local fixed, swap = { cand.segments[1].leave }, {}
         local st, cx, plan, leave, carried = state, ctx, cand.segments[1].plan, cand.segments[1].leave, nil
         local got = cand
+        local clock = cand.segments[1].travel + cand.segments[1].seconds -- when zone 1 is left (itinerary clock)
         for depth = 2, #order do
             local after
             part()
@@ -939,6 +945,17 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             after.altRate = after.altRate or ctx.altRate
             local cx2 = Zones.Context(after)
             cx2.searchRounds = Zones.ITINERARY_ROUNDS
+            -- The last zone of the itinerary has H - clock seconds left from the moment it is left
+            -- behind. The itinerary reaches step i of the new plan at clock + trip + since(i), where
+            -- trip = SWITCH_OVERHEAD + travel to its first stop, and since(i) = t_i - (time the
+            -- plan's first stop is reached); the plan's own clock t_i already holds its overhead
+            -- (SWITCH_OVERHEAD for a zone, 0 for a dungeon) and that same travel. So the two
+            -- clocks differ by clock (+ SWITCH_OVERHEAD for a dungeon), and the budget on the plan's
+            -- clock is H - clock (- SWITCH_OVERHEAD for a dungeon). A middle zone is left on the
+            -- old objective: its own leave moment is not known yet.
+            if Zones.BUDGET_LATER and depth == #order then
+                cx2.budget = H - clock - (Zones.Dungeon(order[depth]) and Planner.SWITCH_OVERHEAD or 0)
+            end
             -- start from the order this zone was ranked with: today's state, not the projected one,
             -- but most of the route is the same (what is done or gone by then is left out)
             local ranked_ = rankedPlan[order[depth]]
@@ -956,6 +973,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             local seg = got and got.segments[depth]
             if not seg or not seg.leave then break end -- nothing follows: every zone in it is planned again
             fixed[depth] = seg.leave
+            clock = clock + seg.travel + seg.seconds
             st, cx, plan, leave = after, cx2, again, seg.leave
         end
         return got
