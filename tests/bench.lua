@@ -213,6 +213,13 @@ local function run(char, overrides, salt, budget)
         local it = ns.Zones.Itinerary(state, ctx, ranked)
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
+        if os.getenv("DUMP") then
+            local seq = {}
+            for _, sg in ipairs(it and it.segments or {}) do seq[#seq + 1] = tostring(sg.name or sg.map) .. "(" .. sg.xp .. ")" end
+            local rk = {}
+            for i = 1, math.min(3, #ranked) do rk[i] = tostring(ns.Zones.Name(ranked[i].map) or ranked[i].map) .. string.format("[%.0f]", ranked[i].plan.score) end
+            print(string.format("DUMP %s | rank: %s | itin: %s", char[8] or "?", table.concat(rk, " > "), table.concat(seq, " -> ")))
+        end
     end
     return out
 end

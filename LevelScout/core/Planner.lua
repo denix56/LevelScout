@@ -27,6 +27,9 @@ local insert, remove, sort = table.insert, table.remove, table.sort
 
 Planner.MIN_HORIZON = 3600     -- seconds: a zone is judged on at least this much play (60 minutes),
                                -- so a one-off trip does not decide the ranking
+Planner.SCORE = nil            -- nil = best XP/time with the MIN_HORIZON floor; "gittins" = the Gittins index of the route
+Planner.GITTINS_LAMBDA = 1 / 3600 -- per second: the discount rate of the index (larger trusts the near future more)
+Planner.GITTINS_SCOPE = nil    -- "rank": the index only ranks zones and picks the leave point (describe); the search keeps today's score
 Planner.TAIL_RATIO = 0.6       -- the route's end counts as a slow tail below this share of the peak rate
 Planner.PRUNE_RATIO = 0.5      -- drop a quest paying less than this share of the route's rate
 Planner.SWITCH_OVERHEAD = 120  -- seconds lost when changing zone (bags, orientation)
@@ -879,6 +882,8 @@ end
 -- MIN_HORIZON (the same rule `describe` reports). Used to compare two orders of one route.
 function R:score(overhead)
     local route, t, xp, best = self.route, overhead or 0, 0, 0
+    local lam = Planner.SCORE == "gittins" and Planner.GITTINS_SCOPE ~= "rank" and Planner.GITTINS_LAMBDA or nil
+    local num = 0 -- Gittins: sum of gain * exp(-lam * t_i)
     self.work = self.work + #route
     local pool = self.restedBonus
     local ups, d, nextUp, gated = self.ups, 0, self.ups[1], self.gated
@@ -894,7 +899,13 @@ function R:score(overhead)
         t = t + self:tt(route[i - 1], node) + s
         xp = xp + gain
         while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
-        if gain > 0 then
+        if lam then
+            if gain > 0 then
+                num = num + gain * math.exp(-lam * t)
+                local g = num * lam / (1 - math.exp(-lam * t))
+                if g > best then best = g end
+            end
+        elseif gain > 0 then
             local rate = xp / max(t, Planner.MIN_HORIZON)
             if rate > best then best = rate end
         end
@@ -1660,6 +1671,22 @@ local function describe(r, plan)
     plan.peak = peak
     plan.rate = peakRate * 3600                                   -- XP per hour, leaving at the best moment
     plan.score = (#steps > 0) and steps[peak].cumXP / max(steps[peak].t, Planner.MIN_HORIZON) * 3600 or 0
+    if Planner.SCORE == "gittins" then
+        -- Gittins index: discounted XP up to the stop over discounted time up to it (see R:score)
+        local lam, num = Planner.GITTINS_LAMBDA, 0
+        local bestG, at = 0, nil
+        for i, step in ipairs(steps) do
+            if step.xp > 0 then
+                num = num + step.xp * math.exp(-lam * step.t)
+                local g = num * lam / (1 - math.exp(-lam * step.t))
+                if g > bestG then bestG, at = g, i end
+            end
+        end
+        peak, peakRate = at or #steps, bestG
+        plan.peak = peak
+        plan.rate = peakRate * 3600
+        plan.score = peakRate * 3600
+    end
     plan.fullRate = t > 0 and xp / t * 3600 or 0
     -- The slow tail: the last stretch of the route whose own rate is well under the peak.
     local tailStart, sufXP, sufT = #steps + 1, 0, 0
