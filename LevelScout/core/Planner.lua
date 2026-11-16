@@ -911,6 +911,35 @@ function R:worth(overhead)
     return best + Planner.TAIL_WEIGHT * (xp - Planner.PRUNE_RATIO * best * t) / Planner.MIN_HORIZON
 end
 
+-- The time-budget goal (ctx.budget, seconds on the plan's own clock, overhead included): the XP
+-- the route collects by time B, per second of B (the orienteering objective). A work stop under
+-- way at B counts pro rata, a turn-in only when complete (as Zones' untilHorizon counts), and a
+-- stop before its level breaks the route. Returns the rate XP(B) / B (nil when broken), and the
+-- number the search maximises: that rate plus a small tail term (today's TAIL_WEIGHT form, with
+-- the rate in place of the peak rate) so the route after B is not left in a mess.
+function R:budgetWorth(overhead)
+    local B = max(self.budget, 60)
+    local c = self:prefix(overhead)
+    local n, T, X = c.n, c.T, c.X
+    if not c.OK[n] then return nil, Planner.TAIL_WEIGHT * (c.xpBad or 0) / Planner.MIN_HORIZON end
+    local route, xb = self.route, 0
+    for i = 2, n do
+        if T[i] <= B then
+            xb = X[i]
+        else
+            local node = route[i]
+            if node.kind == "W" then
+                local secs = T[i] - T[i - 1] - self:tt(route[i - 1], node)
+                local start = T[i] - secs
+                if secs > 0 and B > start then xb = X[i - 1] + (X[i] - X[i - 1]) * min(1, (B - start) / secs) end
+            end
+            break
+        end
+    end
+    local rate = xb / B
+    return rate, rate + Planner.TAIL_WEIGHT * (X[n] - Planner.PRUNE_RATIO * rate * T[n]) / Planner.MIN_HORIZON
+end
+
 -- The surplus goal (Planner.GOAL = "surplus"): with R = self.goalR (XP per second the player can
 -- get elsewhere), leaving after stop k is worth V(k) = XP(k) - R * T(k) (T includes the overhead).
 -- Leaving before the first stop is V = -R * overhead. Returns the best V (XP), the route index
@@ -936,6 +965,7 @@ end
 -- surplus goal the value V in XP (a route's V is a small difference of large numbers, so it is
 -- guarded as XP: a move may cost SCORE_GIVE of it, not of R + V / H). Broken: -huge.
 function R:guardScore(overhead)
+    if not self.goalR and self.budget then return self:budgetWorth(overhead) or 0 end
     if not self.goalR then return (self:score(overhead)) end
     return self:surplus(overhead) or -huge
 end
@@ -945,6 +975,7 @@ end
 -- worth, so the loop's relative margins mean the same). A route with a stop before its level is -1.
 function R:goalWorth(overhead)
     local rate = self.goalR
+    if not rate and self.budget then return (select(2, self:budgetWorth(overhead))) end
     if not rate then return self:worth(overhead) end
     local v = self:surplus(overhead)
     if not v then return -1 end
@@ -1661,6 +1692,12 @@ local function describe(r, plan)
     plan.rate = peakRate * 3600                                   -- XP per hour, leaving at the best moment
     plan.score = (#steps > 0) and steps[peak].cumXP / max(steps[peak].t, Planner.MIN_HORIZON) * 3600 or 0
     plan.fullRate = t > 0 and xp / t * 3600 or 0
+    if r.budget and not r.goalR then
+        -- judged within the budget: the score is the XP per hour the route makes by then
+        local rate, worth = r:budgetWorth(plan.overhead)
+        plan.budget, plan.budgetValue = r.budget, worth
+        plan.score = (rate or 0) * 3600
+    end
     -- The slow tail: the last stretch of the route whose own rate is well under the peak.
     local tailStart, sufXP, sufT = #steps + 1, 0, 0
     for i = #steps, 2, -1 do
@@ -1726,6 +1763,7 @@ function Planner.Plan(zoneMap, ctx, opts)
     -- that camp's stop is.
     table.sort(candidates, function(a, b) return a.id < b.id end)
     local r = newRoute(ctx)
+    r.budget = ctx.budget -- seconds on this plan's clock the route is judged within (nil: today's goal)
     for _, m in ipairs(candidates) do
         if m.gate then r.gated = true end
     end
@@ -2145,7 +2183,8 @@ function Planner.Plan(zoneMap, ctx, opts)
         r:restore(unsearched, candidates)
         sync()
         local plain = finish(false)
-        if (r.goalR and plain.value > plan.value) or (not r.goalR and plain.score > plan.score) then
+        if (r.goalR and plain.value > plan.value) or (not r.goalR and r.budget and plain.budgetValue > plan.budgetValue)
+            or (not r.goalR and not r.budget and plain.score > plan.score) then
             plan = plain
             if trace then remove(trace, #trace - 1) end -- the searched route's last frame goes
         elseif trace then

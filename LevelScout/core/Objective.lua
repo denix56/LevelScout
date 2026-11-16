@@ -44,6 +44,7 @@ local function planner() return ns.Planner end
 function Objective.New(r, overhead)
     local mode = Objective.MODE
     if r.goalR then mode = "surplus" elseif mode == "surplus" then mode = "worth" end -- the route's goal decides
+    if r.budget and not r.goalR then mode = "budget" end -- judged within a time budget (R:budgetWorth)
     local ev = setmetatable({ r = r, overhead = overhead, mode = mode }, Ev)
     if mode == "surplus" then ev.R = r.goalR end
     if ev.mode == "dinkelbach" then
@@ -69,7 +70,7 @@ end
 --- obj (larger is better; units depend on the mode), worth (today's R:worth, XP/s), memo
 --- (opaque: lets objOf value this route again later without restoring it)
 function Ev:eval()
-    if self.mode == "surplus" then
+    if self.mode == "surplus" or self.mode == "budget" then
         local o = self.r:goalWorth(self.overhead)
         return o, o, o
     end
@@ -237,7 +238,7 @@ end
 --- when the objective rises. `touched` = the stops placed during the repair (some may be gone).
 --- Draws no random numbers; calls the checkpoint.
 function Objective.Polish(r, ev, touched, S)
-    if ev.mode == "surplus" then return end -- (polish is not built for the surplus goal)
+    if ev.mode == "surplus" or ev.mode == "budget" then return end -- (polish is not built for the surplus goal)
     if not Objective.POLISH or not touched or #touched == 0 then return end
     local route, pos = r.route, r.pos
     local radius, reach, seg = Objective.POLISH_RADIUS, Objective.POLISH_REACH, Objective.POLISH_SEG

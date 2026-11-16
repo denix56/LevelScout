@@ -216,6 +216,13 @@ local function run(char, overrides, salt, budget)
         out.itinWork, out.itinDiffers = ns.Zones.itinWork, ns.Zones.itinStats.differs
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
+        if os.getenv("SEGS") then -- SEGS=1: one line per run with the itinerary's zones and minutes (travel+stay)
+            local parts = {}
+            for _, g in ipairs(it and it.segments or {}) do
+                parts[#parts + 1] = string.format("%s %d+%dmin %dXP", tostring(g.name or g.map), math.floor(g.travel / 60 + 0.5), math.floor(g.seconds / 60 + 0.5), g.xp)
+            end
+            io.stderr:write(string.format("SEGS %s | %s | %s\n", tostring(CURCFG), char[8], table.concat(parts, " ; ")))
+        end
     end
     return out
 end
@@ -234,6 +241,7 @@ end
 -- results[ci][i][si] = the plain run of config ci, character i, salt SALTS[si]
 local results = {}
 for ci, config in ipairs(CONFIGS) do
+    CURCFG = config[1]
     results[ci] = {}
     for i, char in ipairs(CHARACTERS) do
         if not only or only == i then
