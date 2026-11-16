@@ -43,6 +43,8 @@ Planner.SEARCH_ITERATIONS = 120 -- take-out-and-put-back rounds on a fresh plan 
 Planner.WARM_START = true      -- start a zone's search from an earlier plan of it when one is given (opts.warm)
 Planner.WARM_ROUNDS = 60       -- rounds at most in a search that started warm
 Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much worse, to get out of a dead end
+Planner.RATE_CAP = nil          -- seconds: a prefix longer than this is not a leaving point (nil: any; set per plan by JOINT_CAP)
+Planner.JOINT_CAP = nil         -- a joint plan (ctx.horizon) counts only prefixes up to this many horizons (nil: all)
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
 Planner.VALUE_CACHE = true     -- remember each stop's value and the route's level-up profile (a pure speed-up: same plans)
@@ -435,7 +437,7 @@ function R:prefix(overhead)
         t = t + self:tt(route[i - 1], node) + s
         xp = xp + gain
         while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
-        if ok and gain > 0 then
+        if ok and gain > 0 and t <= (Planner.RATE_CAP or huge) then
             local rate = xp / max(t, H)
             if rate > br then br = rate end
         end
@@ -894,7 +896,7 @@ function R:score(overhead)
         t = t + self:tt(route[i - 1], node) + s
         xp = xp + gain
         while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
-        if gain > 0 then
+        if gain > 0 and t <= (Planner.RATE_CAP or huge) then
             local rate = xp / max(t, Planner.MIN_HORIZON)
             if rate > best then best = rate end
         end
@@ -1250,8 +1252,11 @@ local function listEntry(m, reason)
 end
 
 -- Models of every quest relevant to the zone, sorted into routable ones and the lists.
-local function collect(zoneMap, ctx, lists)
+local function collect(zoneMap, ctx, lists, also)
     local Data = ns.Data
+    -- A joint plan (opts.alsoZones): the zones whose quests are planned as one route.
+    local inZones = { [zoneMap] = true }
+    for _, map in ipairs(also or {}) do inZones[map] = true end
     local models, order, undecided, reds = {}, {}, {}, {}
     ctx.campKeys = {} -- camps (mob kinds, objects) the plan's quests use so far
     -- What the plan reads about quests (for ns.Memory): `ids` = every quest asked about (is it
@@ -1271,7 +1276,7 @@ local function collect(zoneMap, ctx, lists)
             local g = Model.Build(m.id, setmetatable({ level = need }, { __index = ctx }))
             if not g then return nil end
             if g.status == "ok" then
-                if not ctx.chain and g.pickup and g.pickup.map ~= zoneMap and g.pickup.map ~= ctx.startMap then return nil end
+                if not ctx.chain and g.pickup and not inZones[g.pickup.map] and g.pickup.map ~= ctx.startMap then return nil end
                 g.gate, g.needLevel, g.deps, g.anyDeps, g.baseDeps = d, need, m.deps, m.anyDeps, m.baseDeps
                 return g
             end
@@ -1322,6 +1327,16 @@ local function collect(zoneMap, ctx, lists)
     -- quest plan (ctx.chain) is built the same way from the chain's quests: those and their
     -- lead-up are the plan's must-dos (`must`), whatever they pay.
     local entries = Data.QuestsInZone(zoneMap) or {}
+    if also and #also > 0 and not (ctx.dungeon or ctx.chain) then
+        local merged, have = {}, {}
+        for _, e in ipairs(entries) do merged[#merged + 1] = e; have[e.id] = true end
+        for _, map in ipairs(also) do
+            for _, e in ipairs(Data.QuestsInZone(map) or {}) do
+                if not have[e.id] then merged[#merged + 1] = e; have[e.id] = true end
+            end
+        end
+        entries = merged
+    end
     if ctx.dungeon or ctx.chain then
         entries = {}
         local added = {}
@@ -1376,9 +1391,9 @@ local function collect(zoneMap, ctx, lists)
             end
         elseif not seen[id] then
             local m = Model.Build(id, ctx)
-            local here = m and m.turnin and m.turnin.map == zoneMap
+            local here = m and m.turnin and inZones[m.turnin.map]
             for _, t in ipairs(m and m.tasks or {}) do
-                if t.loc and t.loc.map == zoneMap then here = true end
+                if t.loc and inZones[t.loc.map] then here = true end
             end
             if not here and m and ctx.carried and ctx.carried[id] and entry.isComplete and m.turnin then here = true end
             if here then consider(id, m) end
@@ -1392,9 +1407,9 @@ local function collect(zoneMap, ctx, lists)
         if not seen[id] and not ctx.log[id] and not ctx.dungeon and not ctx.chain and Data.IsAvailable(id, ctx.avail) then
             seen[id] = true
             local m = Model.Build(id, ctx)
-            local here = m and m.zone == zoneMap or (m and m.turnin and m.turnin.map == zoneMap)
+            local here = m and inZones[m.zone] or (m and m.turnin and inZones[m.turnin.map])
             for _, t in ipairs(m and m.tasks or {}) do
-                if t.loc and t.loc.map == zoneMap then here = true end
+                if t.loc and inZones[t.loc.map] then here = true end
             end
             if here then consider(id, m) end
         end
@@ -1449,7 +1464,7 @@ local function collect(zoneMap, ctx, lists)
         local stops, maps = {}, {}
         for _, m in ipairs(order) do
             for _, t in ipairs(m.tasks) do
-                if t.loc and t.loc.map and t.loc.map ~= zoneMap then stops[#stops + 1] = t.loc; maps[t.loc.map] = true end
+                if t.loc and t.loc.map and not inZones[t.loc.map] then stops[#stops + 1] = t.loc; maps[t.loc.map] = true end
             end
         end
         for map in pairs(maps) do
@@ -1652,7 +1667,7 @@ local function describe(r, plan)
     local horizon = min(Planner.MIN_HORIZON, max(t, 1))
     local peak, peakRate = #steps, 0
     for i, step in ipairs(steps) do
-        if step.xp > 0 then
+        if step.xp > 0 and step.t <= (Planner.RATE_CAP or huge) then
             local rate = step.cumXP / max(step.t, horizon)
             if rate > peakRate then peak, peakRate = i, rate end
         end
@@ -1715,12 +1730,12 @@ end
 ---                  allow (the player stands at them now) }
 --- Returns { zone, steps, order, rate, score, peak, seconds, xp, lists, quests, fronted = the
 --- keys of `front` that were brought forward (nil: none) }.
-function Planner.Plan(zoneMap, ctx, opts)
+local function plan_(zoneMap, ctx, opts)
     opts = opts or {}
     local checkpoint = ctx.checkpoint
     local lists = { later = {}, group = {}, skipped = {}, unlocated = {}, ignored = {}, unconfirmed = {} }
     ctx.near = ctx.near or ctx.start
-    local candidates, _, inputs = collect(zoneMap, ctx, lists)
+    local candidates, _, inputs = collect(zoneMap, ctx, lists, opts.alsoZones)
     -- Always in the same order: a table keyed by quest models is walked in memory order, which
     -- differs from one run to the next, and the first quest tried at a camp decides where
     -- that camp's stop is.
@@ -2157,5 +2172,21 @@ function Planner.Plan(zoneMap, ctx, opts)
     plan.work = r.work  -- all work units of this plan (build, search, finish of both routes)
     plan.inputs = inputs -- what the plan read about quests (ns.Memory)
     plan.searchOrder = searchOrder -- the route the search ended on, as keys (nil without a search): a warm start's seed
+    return plan
+end
+
+--- Plan a zone (see plan_ above). Two extras for the joint plan of several zones:
+---   opts.alsoZones = { map, ... }: the quests of these zones are candidates too (one route over all),
+---   ctx.horizon: the plan is judged on at least this many seconds in place of MIN_HORIZON.
+function Planner.Plan(zoneMap, ctx, opts)
+    local horizon = ctx.horizon
+    if not horizon then return plan_(zoneMap, ctx, opts) end
+    local wasCap = Planner.RATE_CAP
+    if Planner.JOINT_CAP then Planner.RATE_CAP = horizon * Planner.JOINT_CAP end
+    -- (everything that prices a route reads Planner.MIN_HORIZON: set it for this plan only)
+    local was = Planner.MIN_HORIZON
+    Planner.MIN_HORIZON = horizon
+    local plan = plan_(zoneMap, ctx, opts)
+    Planner.MIN_HORIZON, Planner.RATE_CAP = was, wasCap
     return plan
 end

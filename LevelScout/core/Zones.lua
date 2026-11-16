@@ -379,6 +379,23 @@ function Zones.PlanOne(map, ctx, seed, warm, weights, front)
     return plan
 end
 
+--- One route over the quests of several zones (idea: plan them jointly instead of zone by zone).
+--- maps = { first, second, ... } (no dungeons): start, overhead and "near" are those of the first.
+--- Judged on at least Zones.JOINT_HORIZON seconds, searched for Zones.JOINT_ROUNDS rounds.
+Zones.JOINT = false           -- bench: plan pairs of zones jointly as well (see tests/bench.lua)
+Zones.JOINT_HORIZON = nil    -- seconds the joint plan is judged on (nil: Zones.HORIZON)
+Zones.JOINT_ROUNDS = 240
+function Zones.PlanJoint(maps, ctx)
+    local first = maps[1]
+    local jc = setmetatable({ horizon = Zones.JOINT_HORIZON or Zones.HORIZON, searchRounds = Zones.JOINT_ROUNDS }, { __index = ctx })
+    local overhead = (first ~= ctx.startMap) and Planner.SWITCH_OVERHEAD or 0
+    if not jc.start then jc.start = entryPoint(first, ctx.side) end
+    jc.near = Zones.EntryPoint(first, ctx.side)
+    local also = {}
+    for i = 2, #maps do also[#also + 1] = maps[i] end
+    return Planner.Plan(first, jc, { overhead = overhead, alsoZones = also })
+end
+
 local zoneAtCache = setmetatable({}, { __mode = "k" })
 
 --- The zone a location is in, as a uiMap id: its own map when that is a zone or city of the
@@ -950,7 +967,8 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     end
 
     local single = search(nil, nil, nil, 1)
-    local best = search()
+    local best = search(nil, nil, nil, nil, nil, Zones.FORCE_TWO and 2 or nil)
+    if Zones.FORCE_TWO and not best then best = search() end
     if not best then return nil end
     -- keep the shown order of zones unless another is clearly better
     -- (zones at its front with nothing left by now are finished: the rest of the order stands)

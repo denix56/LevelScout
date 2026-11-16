@@ -208,7 +208,7 @@ function Ev:evalFrom(p, same)
         t = t + r:tt(route[i - 1], node) + s
         xp = xp + gain
         while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
-        if ok and gain > 0 then
+        if ok and gain > 0 and t <= (P.RATE_CAP or huge) then
             local denom = max(t, H)
             if dink then
                 local v = xp - R * denom
