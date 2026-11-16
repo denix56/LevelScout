@@ -128,7 +128,6 @@ local only = os.getenv("ONLY") and tonumber(os.getenv("ONLY"))
 local SALTS = numbers("SALTS", "0")
 local BUDGETS = os.getenv("BUDGET") and numbers("BUDGET", "") or {}
 local REPEAT = math.max(1, tonumber(os.getenv("REPEAT")) or 1)
-local ns_H = 7200 -- Zones.HORIZON of this branch
 local ITIN = os.getenv("ITIN") ~= "0" and os.getenv("ITIN") ~= ""
 
 -- XP earned in the first `limit` seconds of a plan: its steps in order (the zone switch included in
@@ -215,9 +214,17 @@ local function run(char, overrides, salt, budget)
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
         out.itinXP0 = out.itinXP
-        -- Zones.JOINT: also plan pairs of zones as ONE route (Zones.PlanJoint, judged over 7200 s) and take
-        -- the better of the itinerary and the best joint plan within 7200 s. true = the itinerary's own first
-        -- two zones; "all" = also pairs among the top 3 ranked non-dungeon zones. All their work is counted.
+        -- the itinerary's own span (Zones.HORIZON, or longer when its two zones take longer) and its pace, XP per second
+        local Hh = ns.Zones.HORIZON
+        local span = it and it.horizon or Hh
+        out.H = Hh
+        out.stitchedPace = it and it.xp / math.max(span, Hh) or 0
+        out.paceXP = out.stitchedPace * Hh -- "XP per horizon": pace x H
+        out.stitchedTwo = it and #it.segments >= 2
+        -- Zones.JOINT: also plan pairs of zones as ONE route (Zones.PlanJoint, horizon = the itinerary's span) and keep
+        -- the joint route when its pace (best leave point: max over steps of cumXP / max(t, H)) beats the stitched one.
+        -- true = the itinerary's own first two zones; "all" = also pairs among the top 3 ranked non-dungeon zones.
+        -- All joint plans' work is counted.
         if ns.Zones.JOINT then
             local pairsList, seenPair = {}, {}
             local function addPair(a, b)
@@ -230,25 +237,22 @@ local function run(char, overrides, salt, budget)
             end
             if it and it.segments[2] then addPair(it.segments[1].map, it.segments[2].map) end
             if ns.Zones.JOINT == "all" then
-                local top = {}
+                local tops = {}
                 for _, z in ipairs(ranked) do
-                    if not ns.Zones.Dungeon(z.map) and #top < 3 then top[#top + 1] = z.map end
+                    if not ns.Zones.Dungeon(z.map) and #tops < 3 then tops[#tops + 1] = z.map end
                 end
-                for i = 1, #top do for j = i + 1, #top do addPair(top[i], top[j]) end end
+                for i = 1, #tops do for j = i + 1, #tops do addPair(tops[i], tops[j]) end end
             end
-            local bestJ, jw = 0, 0
-            local H = ns.Zones.HORIZON
-            -- how a joint plan splits between its two maps inside H, and how it crosses
-            local function split(jp, A, B)
-                local sp = { xpA = 0, xpB = 0, tA = 0, tB = 0, cross = 0, held = 0, lastA = 0, lastAxp = 0 }
+            -- how a joint plan splits between its two maps up to the leave step, and how it crosses
+            local function split(jp, A, B, upTo)
+                local sp = { xpA = 0, xpB = 0, cross = 0, held = 0, lastA = 0 }
                 local prevT, prevXP, cur, acc = 0, 0, nil, {}
-                for _, st in ipairs(jp.steps) do
-                    if st.t > H then break end
+                for k = 1, upTo do
+                    local st = jp.steps[k]
                     local m = st.loc and st.loc.map
-                    local dt, dx = st.t - prevT, st.cumXP - prevXP
-                    if m == A then sp.xpA, sp.tA, sp.lastA = sp.xpA + dx, sp.tA + dt, st.t
-                    elseif m == B then sp.xpB, sp.tB = sp.xpB + dx, sp.tB + dt end
-                    if (m == A or m == B) then
+                    local dx = st.cumXP - prevXP
+                    if m == A then sp.xpA, sp.lastA = sp.xpA + dx, st.t elseif m == B then sp.xpB = sp.xpB + dx end
+                    if m == A or m == B then
                         if cur and m ~= cur then sp.cross = sp.cross + 1 end
                         cur = m
                     end
@@ -261,38 +265,37 @@ local function run(char, overrides, salt, budget)
                 sp.shareMin = math.min(sp.shareB, 1 - sp.shareB)
                 return sp
             end
-            local bestPlan
+            local jw, bestPace, best = 0, 0, nil
+            local cap = (ns.Planner.JOINT_CAP and span * ns.Planner.JOINT_CAP) or math.huge
             for _, pr in ipairs(pairsList) do
-                local jp = ns.Zones.PlanJoint(pr, ctx)
+                local jp = ns.Zones.PlanJoint(pr, ctx, span)
                 jw = jw + (jp.work or 0)
-                local xj = xpWithin(jp, H)
-                if xj > bestJ then bestJ, bestPlan = xj, { jp = jp, pr = pr } end
-                -- pace at the best leave point: max over paying steps of cumXP / max(t, H) (the plan's own score, per hour)
-                local paceJ = jp.score / 3600
-                if not out.jointPace or paceJ > out.jointPace then out.jointPace = paceJ end
-                local sp = split(jp, pr[1], pr[2])
-                if not out.jointSplit or xj >= (out.jointSplit.xp or 0) then sp.xp = xj; out.jointSplit = sp end
-                if os.getenv("JDEBUG") then
-                    local function zx(m) for _, z in ipairs(ranked) do if z.map == m then return xpWithin(z.plan, 7200), z.plan.score end end return 0, 0 end
-                    local x1, s1 = zx(pr[1]); local x2, s2 = zx(pr[2])
-                    print(string.format("   joint %d+%d: xp7200 %.0f (steps %d, end t %.0f, quests %d, work %.0fk, peak step %d) | zone alone %.0f / %.0f | itin %.0f",
-                        pr[1], pr[2], xpWithin(jp, 7200), #jp.steps, jp.seconds, jp.quests, jp.work / 1000, jp.peak, x1, x2, out.itinXP0))
+                local k, pace, kx, kt = nil, 0, 0, 0
+                for n, st in ipairs(jp.steps) do
+                    if st.xp > 0 and st.t <= cap then
+                        local r = st.cumXP / math.max(st.t, Hh)
+                        if r > pace then k, pace, kx, kt = n, r, st.cumXP, st.t end
+                    end
+                end
+                if k and pace > bestPace then
+                    bestPace = pace
+                    best = { jp = jp, pr = pr, k = k, xp = kx, t = kt, xpH = xpWithin(jp, Hh) }
                 end
             end
-            -- the best TWO-ZONE itinerary (no single-zone fallback): XP inside H, and pace xp / H
-            ns.Zones.FORCE_TWO = true
-            local it2 = ns.Zones.Itinerary(state, ctx, ranked)
-            ns.Zones.FORCE_TWO = false
-            out.it2XP = it2 and #it2.segments >= 2 and it2.xp or nil
-            out.it2Segs = it2 and #it2.segments or 0
-            if it2 and it2.segments[1] then
-                out.it2Leave = it2.segments[1].seconds
-                -- the joint plan's time at which it last works in the itinerary's first zone (if same maps)
-                if bestPlan and bestPlan.pr[1] == it2.segments[1].map then out.jointLastA = out.jointSplit.lastA end
-            end
             out.work = out.work + jw
-            out.jointWork, out.jointXP, out.jointN = jw, bestJ, #pairsList
-            out.itinXP = math.max(out.itinXP, math.floor(bestJ))
+            out.jointWork, out.jointN, out.jointPace = jw, #pairsList, bestPace
+            if best then
+                out.jointSplit = split(best.jp, best.pr[1], best.pr[2], best.k)
+                out.jointXPH, out.jointLeaveT, out.jointXPleave = best.xpH, best.t, best.xp
+                if it and it.segments[1] and best.pr[1] == it.segments[1].map then
+                    out.jointLastA, out.stitchedLeave = out.jointSplit.lastA, it.segments[1].seconds
+                end
+            end
+            if bestPace > out.stitchedPace then
+                out.jointWins = true
+                out.itinXP = math.floor(best.xp)
+                out.paceXP = bestPace * Hh
+            end
         end
     end
     return out
@@ -475,58 +478,42 @@ for ci, config in ipairs(CONFIGS) do
         if ITIN then
             print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d %s  %s", config[1], "itinerary 2 h", p1.xp, p1.vs, p1.mean, p1.se, p1.worst, p1.worse, t.chars, cost, v))
             print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d", "", "top zone 120 min", p2.xp, p2.vs, p2.mean, p2.se, p2.worst, p2.worse, t.chars))
+            local p3 = paired(ci, "paceXP")
+            print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d", "", "pace x H (XP/H)", p3.xp, p3.vs, p3.mean, p3.se, p3.worst, p3.worse, t.chars))
         else
             print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d %s  %s", config[1], "top zone 120 min", p2.xp, p2.vs, p2.mean, p2.se, p2.worst, p2.worse, t.chars, cost, v))
         end
     end
 end
-for ci, config in ipairs(CONFIGS) do -- joint plans: how often they beat the itinerary, and by how much
-    local n, wins, gain, jw, sumJ, sumI = 0, 0, 0, 0, 0, 0
+for ci, config in ipairs(CONFIGS) do -- joint plans against the stitched itinerary, by pace = XP / max(time, H)
+    local n, wins, two, cross, held, shareSum, jp, sp, gain, jw, nl, lastA, leave = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    local winTwo, nWin = 0, 0
     for i in ipairs(CHARACTERS) do
         for si = 1, #SALTS do
             local r = results[ci][i] and results[ci][i][si]
-            if r and r.jointXP and r.itinXP0 and r.itinXP0 > 0 then
+            if r and r.jointPace and r.H then
                 n, jw = n + 1, jw + r.jointWork
-                sumJ, sumI = sumJ + r.jointXP, sumI + r.itinXP0
-                if r.jointXP > r.itinXP0 then wins, gain = wins + 1, gain + pct(r.jointXP, r.itinXP0) end
-            end
-        end
-    end
-    if n > 0 then
-        print(string.format("JOINT %-13s best joint plan beats the itinerary in %d of %d runs, by %+.1f%% on average when it does; all runs: joint %+.1f%% vs itinerary alone; joint work %.0fk per run",
-            config[1], wins, n, wins > 0 and gain / wins or 0, pct(sumJ, sumI), jw / n / 1000))
-    end
-end
-for ci, config in ipairs(CONFIGS) do -- two-zone comparison and the joint route's shape
-    local n, two, cross, held, shareSum, n2, jx, ix, jpace, ipace, wins2, lastA, itLeave, nl = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    for i in ipairs(CHARACTERS) do
-        for si = 1, #SALTS do
-            local r = results[ci][i] and results[ci][i][si]
-            if r and r.jointSplit then
-                n = n + 1
-                local sp = r.jointSplit
-                if sp.shareMin >= 0.10 and sp.cross >= 1 then two = two + 1 end
-                cross, held, shareSum = cross + sp.cross, held + sp.held, shareSum + sp.shareMin
-                if r.it2XP then
-                    n2 = n2 + 1
-                    jx, ix = jx + r.jointXP, ix + r.it2XP
-                    jpace, ipace = jpace + r.jointPace, ipace + r.it2XP / ns_H
-                    if r.jointXP > r.it2XP then wins2 = wins2 + 1 end
-                    if r.jointLastA and r.it2Leave then lastA, itLeave, nl = lastA + r.jointLastA, itLeave + r.it2Leave, nl + 1 end
+                jp, sp = jp + r.jointPace * r.H, sp + r.stitchedPace * r.H
+                if r.jointWins then wins, gain = wins + 1, gain + pct(r.jointPace, r.stitchedPace) end
+                local s = r.jointSplit
+                if s then
+                    local isTwo = s.shareMin >= 0.10 and s.cross >= 1
+                    if isTwo then two = two + 1 end
+                    if r.jointWins then nWin = nWin + 1; if isTwo then winTwo = winTwo + 1 end end
+                    cross, held, shareSum = cross + s.cross, held + s.held, shareSum + s.shareMin
                 end
+                if r.jointLastA and r.stitchedLeave then nl, lastA, leave = nl + 1, lastA + r.jointLastA, leave + r.stitchedLeave end
             end
         end
     end
     if n > 0 then
-        print(string.format("TWOZONE %-13s joint plans really two-zone (each map >=10%% of XP, >=1 crossing): %d of %d; mean crossings %.1f, mean minor-zone XP share %.0f%%, turn-ins held across the border %.1f per plan",
-            config[1], two, n, cross / n, shareSum / n * 100, held / n))
-        if n2 > 0 then
-            print(string.format("TWOZONE %-13s vs forced two-zone itinerary (%d runs): XP in H joint %.0f vs itinerary %.0f (%+.1f%%), joint better in %d; pace per hour joint %.0f (best leave point, may run to 1.1 H) vs itinerary XP/H %.0f (%+.1f%%)",
-                config[1], n2, jx / n2, ix / n2, pct(jx, ix), wins2, jpace / n2 * 3600, ipace / n2 * 3600, pct(jpace, ipace)))
-        end
+        print(string.format("JOINT %-13s joint pace beats the stitched itinerary's in %d of %d runs (by %+.1f%% on average when it does); mean pace x H: joint best %.0f vs stitched %.0f; joint work %.0fk per run",
+            config[1], wins, n, wins > 0 and gain / wins or 0, jp / n, sp / n, jw / n / 1000))
+        print(string.format("JOINT %-13s best joint plan (up to its leave step) really two-zone (each map >=10%% of XP and >=1 crossing): %d of %d runs, %d of the %d winners; mean crossings %.1f, minor-zone XP share %.0f%%, turn-ins held across the border %.1f per plan",
+            config[1], two, n, winTwo, nWin, cross / n, shareSum / n * 100, held / n))
         if nl > 0 then
-            print(string.format("TWOZONE %-13s where the joint route leaves the itinerary's first zone: last step there at %.0f s on average vs the itinerary's leave at %.0f s (%d runs with the same first zone)",
-                config[1], lastA / nl, itLeave / nl, nl))
+            print(string.format("JOINT %-13s last step in the itinerary's first zone: joint %.0f s vs stitched leave %.0f s (%d runs where the joint pair starts in the itinerary's first zone)",
+                config[1], lastA / nl, leave / nl, nl))
         end
     end
 end

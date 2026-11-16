@@ -385,9 +385,9 @@ end
 Zones.JOINT = false           -- bench: plan pairs of zones jointly as well (see tests/bench.lua)
 Zones.JOINT_HORIZON = nil    -- seconds the joint plan is judged on (nil: Zones.HORIZON)
 Zones.JOINT_ROUNDS = 240
-function Zones.PlanJoint(maps, ctx)
+function Zones.PlanJoint(maps, ctx, horizon)
     local first = maps[1]
-    local jc = setmetatable({ horizon = Zones.JOINT_HORIZON or Zones.HORIZON, searchRounds = Zones.JOINT_ROUNDS }, { __index = ctx })
+    local jc = setmetatable({ horizon = horizon or Zones.JOINT_HORIZON or Zones.HORIZON, searchRounds = Zones.JOINT_ROUNDS }, { __index = ctx })
     local overhead = (first ~= ctx.startMap) and Planner.SWITCH_OVERHEAD or 0
     if not jc.start then jc.start = entryPoint(first, ctx.side) end
     jc.near = Zones.EntryPoint(first, ctx.side)
@@ -967,8 +967,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     end
 
     local single = search(nil, nil, nil, 1)
-    local best = search(nil, nil, nil, nil, nil, Zones.FORCE_TWO and 2 or nil)
-    if Zones.FORCE_TWO and not best then best = search() end
+    local best = search()
     if not best then return nil end
     -- keep the shown order of zones unless another is clearly better
     -- (zones at its front with nothing left by now are finished: the rest of the order stands)
