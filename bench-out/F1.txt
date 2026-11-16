@@ -1,0 +1,69 @@
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms itinwk k differ
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1249     41.0     2273     0.55      15836      624     1078   0.00
+                             base            +26.3%   +15.7%    +6.6%     +9.5%      6409     39.8    10165     0.63      15927        2        0   0.00
+                             k5              +26.3%   +15.7%    +6.6%     +9.5%      6357     39.1    10165     0.63      15927        2        0   0.00
+                             k8              +26.3%   +15.7%    +6.6%     +9.5%      6280     40.7    10165     0.62      15927        2        0   0.00
+                             more150         +27.9%   +17.1%    +9.5%    +10.8%      7710     36.9    11628     0.66      15753      354      361   0.00
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       858     43.2     1203     0.71*     22029      417      651   0.00
+                             base            +23.8%    +7.7%    +0.0%     +7.5%      3859     39.7     6449     0.60      25733      477      761   0.00
+                             k5              +23.8%    +7.7%    +0.0%     +7.5%      4088     42.6     6449     0.63      26019     2139     3225   0.40
+                             k8              +23.8%    +7.7%    +0.0%     +7.5%      4172     55.4     6449     0.65      26019     2802     4247   0.40
+                             more150         +30.5%    +9.6%    +0.0%     +7.7%      4614     40.9     7376     0.63      25352      217      513   0.00
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       424     44.9      389     1.09*     34367      332      469   0.00
+                             base            +20.4%    +5.5%    -0.0%     +9.7%      1169     42.8     2824     0.41      35719      233      458   0.00
+                             k5              +20.4%    +5.5%    -0.0%     +9.7%      1114     41.6     2824     0.39      36821     1054     2100   0.40
+                             k8              +20.4%    +5.5%    -0.0%     +9.7%      1102     39.8     2824     0.39      36821     1453     2956   0.40
+                             more150         +21.1%    +5.9%    -0.0%    +10.5%      1240     42.2     3242     0.38      34714      304      659   0.00
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       486     32.6      505     0.96*     56972      104      285   0.00
+                             base            +41.3%   +11.5%    +0.0%     +7.2%      1235     38.7     2693     0.46      57313      201      397   0.00
+                             k5              +41.3%   +11.5%    +0.0%     +7.2%      1125     38.2     2693     0.42      59627      725     1732   0.80
+                             k8              +41.3%   +11.5%    +0.0%     +7.2%      1101     38.6     2693     0.41      59627     1020     2390   0.80
+                             more150         +42.5%   +11.4%    +0.0%     +8.3%      1345     38.2     3104     0.43      58958      240      525   0.00
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       480     41.3      475     1.01*     55360      220      275   0.00
+                             base            +15.6%    +4.4%    +0.0%     +5.2%      1552     42.6     3022     0.51      56421      116      172   0.00
+                             k5              +15.6%    +4.4%    +0.0%     +5.2%      1394     44.2     3022     0.46      56981      702     1337   0.40
+                             k8              +15.6%    +4.4%    +0.0%     +5.2%      1304     35.7     3022     0.43      56981      949     1974   0.40
+                             more150         +15.6%    +4.4%    +0.0%     +5.2%      1610     37.2     3429     0.47      56421      101      173   0.00
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       436     32.5      365     1.20*     58182       70      152   0.00
+                             base            +25.8%    +7.3%    +0.0%    +16.6%      1101     42.4     2306     0.48      65115      203      372   0.00
+                             k5              +25.8%    +7.3%    +0.0%    +16.6%       949     38.3     2306     0.41      67282      703     1274   0.20
+                             k8              +25.8%    +7.3%    +0.0%    +16.6%       961     43.7     2306     0.42      68778      995     1895   0.60
+                             more150         +31.6%    +7.5%    +0.0%    +18.1%      1127     41.9     2623     0.43      65376      190      393   0.00
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       803     26.2     1171     0.69*     20892        5        0   0.00
+                             base            +13.7%    +6.7%    +0.7%     +3.8%      3489     29.0     6627     0.53      21960       91      229   0.00
+                             k5              +13.7%    +6.7%    +0.7%     +3.8%      3383     28.6     6627     0.51      22311      502     1379   0.20
+                             k8              +13.7%    +6.7%    +0.7%     +3.8%      3206     26.0     6627     0.48      22311     1058     2394   0.20
+                             more150         +13.3%    +6.6%    +0.7%     +3.0%      3966     32.1     7639     0.52      21230       46       97   0.00
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%       359     28.0      178     2.02*     39865        2        0   0.00
+                             base            +12.7%    +3.0%    +0.0%     +1.4%       676     29.0     1454     0.46      38236        2        0   0.00
+                             k5              +12.7%    +3.0%    +0.0%     +1.4%      1275     51.9     1454     0.88*     38236        4        0   0.00
+                             k8              +12.7%    +3.0%    +0.0%     +1.4%       596     26.7     1454     0.41      38236        1        0   0.00
+                             more150         +12.7%    +2.7%    +0.0%     +1.4%       718     24.6     1663     0.43      38265        2        0   0.00
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+  [old] itin ms/char 221.7, itin work k/char 364, refined winner differs from unrefined in 0.00 of 8 chars (per salt mean)
+old           itinerary 2 h        303503    -4.1%   -3.73%    1.25  -14.0%   5/8       820      637  worse
+              top zone 120 min     277098    -3.3%   -3.36%    1.86  -16.0%   5/8 
+  [base] itin ms/char 165.7, itin work k/char 299, refined winner differs from unrefined in 0.00 of 8 chars (per salt mean)
+base          itinerary 2 h        316424    +0.0%   +0.00%    0.00   +0.0%   0/8      4443     2436  (base)
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+  [k5] itin ms/char 728.7, itin work k/char 1381, refined winner differs from unrefined in 2.40 of 8 chars (per salt mean)
+k5            itinerary 2 h        323204    +2.1%   +1.92%    0.66   +0.0%   0/8      4443     2461  better
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+  [k8] itin ms/char 1035.0, itin work k/char 1982, refined winner differs from unrefined in 2.80 of 8 chars (per salt mean)
+k8            itinerary 2 h        324699    +2.6%   +2.20%    0.67   +0.0%   0/8      4443     2340  better
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+  [more150] itin ms/char 181.9, itin work k/char 340, refined winner differs from unrefined in 0.00 of 8 chars (per salt mean)
+more150       itinerary 2 h        316069    -0.1%   -0.34%    1.34   -3.1%   3/8      5088     2791  worse
+              top zone 120 min     283328    -1.1%   -0.55%    1.06   -6.7%   3/8 
+(8 characters x 5 salts = 40 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork   (mean zone: standard error)
+old                  +0.0%        +0.0%        +0.0%          637       44.9       820      0.78   +-0.00
+base                 +7.4%        -0.0%        +7.6%         2436       42.8      4443      0.55   +-0.15
+k5                   +7.4%        -0.0%        +7.6%         2461       51.9      4443      0.55   +-0.15
+k8                   +7.4%        -0.0%        +7.6%         2340       55.4      4443      0.53   +-0.15
+more150              +7.7%        -0.0%        +8.1%         2791       42.2      5088      0.55   +-0.22

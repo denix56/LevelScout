@@ -1,0 +1,69 @@
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms itinwk k differ
+10 Dun Morogh, Kharanos      old              +0.0%    +0.0%    +0.0%     +0.0%       642     49.3     1222     0.53*     16395        6        0   0.00
+                             base            +31.5%   +12.9%    +0.8%     +7.7%      2785     39.9     6792     0.41      20066        6        0   0.00
+                             k5              +31.5%   +12.9%    +0.8%     +7.7%      2848     44.2     6792     0.42      20066        7        0   0.00
+                             k8              +31.5%   +12.9%    +0.8%     +7.7%      2717     39.7     6792     0.40      20066        6        0   0.00
+                             more150         +31.6%   +12.6%    +0.5%     +8.1%      3294     46.2     7788     0.42      20630        5        0   0.00
+18 Darkshore, Auberdine      old              +0.0%    +0.0%    +0.0%     +0.0%       623     39.2      786     0.79*     26228      305      583   0.00
+                             base            +39.7%    +6.7%    -0.2%     +2.8%      2227     42.5     4769     0.47      29249      318      516   0.00
+                             k5              +39.7%    +6.7%    -0.2%     +2.8%      2304     40.1     4769     0.48      29479     1240     2265   0.40
+                             k8              +39.7%    +6.7%    -0.2%     +2.8%      2111     39.8     4769     0.44      29479     2362     3865   0.40
+                             more150         +38.6%    +6.5%    -0.2%     +2.8%      2506     40.0     5502     0.46      28490      243      508   0.00
+26 Wetlands, Menethil        old              +0.0%    +0.0%    +0.0%     +0.0%       561     38.8      650     0.86*     42523      197      488   0.00
+                             base            +27.0%    +6.8%    -1.4%     +0.2%      1969     40.0     4210     0.47      43897      142      427   0.00
+                             k5              +27.0%    +6.8%    -1.4%     +0.2%      1923     40.7     4210     0.46      45810     1212     2402   0.60
+                             k8              +27.0%    +6.8%    -1.4%     +0.2%      1933     39.1     4210     0.46      45810     1961     3851   0.60
+                             more150         +27.0%    +7.4%    -0.5%     +2.4%      2145     40.5     4801     0.45      44968       98      310   0.00
+38 Stranglethorn, Booty Bay  old              +0.0%    +0.0%    +0.0%     +0.0%       675     38.4      877     0.77*     55510      172      158   0.00
+                             base            +27.3%    +6.2%    +0.0%     +2.5%      2972     39.2     5202     0.57      55741      343      455   0.00
+                             k5              +27.3%    +6.2%    +0.0%     +2.5%      2845     41.1     5202     0.55      55977     1342     2192   0.40
+                             k8              +27.3%    +6.2%    +0.0%     +2.5%      2825     39.8     5202     0.54      55977     2096     3628   0.40
+                             more150         +27.0%    +6.3%    +0.0%     +3.2%      3252     40.6     5987     0.54      55364       63      133   0.00
+9 Mulgore, Bloodhoof         old              +0.0%    +0.0%    +0.0%     +0.0%      1391     30.3     2181     0.64      14582        3        0   0.00
+                             base            +12.8%    +6.2%    +1.0%     +2.4%      7291     30.8    10398     0.70      15990      433      574   0.00
+                             k5              +12.8%    +6.2%    +1.0%     +2.4%      8623     30.5    10398     0.83      16341     2049     3377   0.20
+                             k8              +12.8%    +6.2%    +1.0%     +2.4%      6992     32.4    10398     0.67      16341     3572     5189   0.20
+                             more150         +13.6%    +6.1%    +1.5%     +1.5%      7714     35.7    11901     0.65      15671      501      767   0.00
+17 Silverpine, Sepulcher     old              +0.0%    +0.0%    +0.0%     +0.0%      1895     34.4     1853     1.02      24657        2        0   0.00
+                             base             +2.1%    +0.4%    -0.0%     -0.0%      7798     35.3     8771     0.89      24887        2        0   0.00
+                             k5               +2.1%    +0.4%    -0.0%     -0.0%      8808     36.4     8771     1.00      24887        3        0   0.00
+                             k8               +2.1%    +0.4%    -0.0%     -0.0%      8081     34.9     8771     0.92      24887        2        0   0.00
+                             more150          +2.3%    +0.4%    -0.0%     -0.0%      8205     32.6    10278     0.80      24657        2        0   0.00
+29 Ashenvale, Splintertree   old              +0.0%    +0.0%    +0.0%     +0.0%       346     32.0      277     1.25*     38198       36       20   0.00
+                             base            +30.8%    +8.1%    -0.5%     +0.0%       698     29.8     1614     0.43      42304      174      330   0.00
+                             k5              +30.8%    +8.1%    -0.5%     +0.0%       748     31.8     1614     0.46      42304      471      918   0.00
+                             k8              +30.8%    +8.1%    -0.5%     +0.0%       764     34.6     1614     0.47      42304      669     1265   0.00
+                             more150         +35.1%    +8.8%    -0.2%     +0.0%       765     33.2     1797     0.43      41024      173      295   0.00
+40 Stranglethorn, Booty Bay  old              +0.0%    +0.0%    +0.0%     +0.0%       566     29.3      770     0.74*     67582        1        0   0.00
+                             base            +14.3%    +2.8%    +0.0%     +3.8%      2567     32.2     4619     0.56      72169       22       47   0.00
+                             k5              +14.3%    +2.8%    +0.0%     +3.8%      2470     29.8     4619     0.53      72169      445      857   0.00
+                             k8              +14.3%    +2.8%    +0.0%     +3.8%      2523     34.2     4619     0.55      72169      696     1396   0.00
+                             more150         +13.8%    +2.8%    +0.0%     +4.6%      2679     27.1     5301     0.51      72968        9       21   0.00
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+  [old] itin ms/char 90.2, itin work k/char 156, refined winner differs from unrefined in 0.00 of 8 chars (per salt mean)
+old           itinerary 2 h        285675    -6.1%   -6.78%    1.33  -18.1%   7/8      1077      837  worse
+              top zone 120 min     261616    -4.1%   -2.57%    1.96   -9.6%   6/8 
+  [base] itin ms/char 179.8, itin work k/char 293, refined winner differs from unrefined in 0.00 of 8 chars (per salt mean)
+base          itinerary 2 h        304303    +0.0%   +0.00%    0.00   +0.0%   0/8      5797     3538  (base)
+              top zone 120 min     272906    +0.0%   +0.00%    0.00   +0.0%   0/8 
+  [k5] itin ms/char 846.3, itin work k/char 1501, refined winner differs from unrefined in 1.60 of 8 chars (per salt mean)
+k5            itinerary 2 h        307033    +0.9%   +1.04%    0.52   +0.0%   0/8      5797     3821  better
+              top zone 120 min     272906    +0.0%   +0.00%    0.00   +0.0%   0/8 
+  [k8] itin ms/char 1420.7, itin work k/char 2399, refined winner differs from unrefined in 1.60 of 8 chars (per salt mean)
+k8            itinerary 2 h        307033    +0.9%   +1.04%    0.52   +0.0%   0/8      5797     3493  better
+              top zone 120 min     272906    +0.0%   +0.00%    0.00   +0.0%   0/8 
+  [more150] itin ms/char 136.7, itin work k/char 254, refined winner differs from unrefined in 0.00 of 8 chars (per salt mean)
+more150       itinerary 2 h        303772    -0.2%   -0.18%    0.93   -2.8%   5/8      6670     3820  worse
+              top zone 120 min     274761    +0.7%   +0.80%    1.60   -3.8%   4/8 
+(8 characters x 5 salts = 40 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork   (mean zone: standard error)
+old                  +0.0%        +0.0%        +0.0%          837       49.3      1077      0.78   +-0.00
+base                 +6.1%        -3.1%        +2.4%         3538       42.5      5797      0.61   +-0.16
+k5                   +6.1%        -3.1%        +2.4%         3821       44.2      5797      0.66   +-0.16
+k8                   +6.1%        -3.1%        +2.4%         3493       39.8      5797      0.60   +-0.16
+more150              +6.2%        -1.2%        +2.8%         3820       46.2      6670      0.57   +-0.26
