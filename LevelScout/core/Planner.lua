@@ -1991,7 +1991,7 @@ function Planner.Plan(zoneMap, ctx, opts)
                 r = r, candidates = candidates, overhead = opts.overhead,
                 rounds = warmUsed and math.min(rounds, Planner.WARM_ROUNDS) or rounds,
                 work = ctx.searchWork,                        -- work: optional budget in work units
-                seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1,
+                seed = (zoneMap % 100000) * 7919 + (ctx.level or 1) * 104729 + #candidates * 31 + 1 + (ctx.seedAdd or 0) * 1000003, -- (seedAdd: Zones.POOL members)
                 weights = opts.weights,                       -- optional, from an earlier search
                 warm = warmUsed,                              -- true when started from an earlier plan
                 checkpoint = checkpoint, progress = ctx.progress,

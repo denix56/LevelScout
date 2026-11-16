@@ -515,6 +515,9 @@ function Zones.Rank(ctx, always)
         else
             z.why = why -- (why not: see Memory.Reusable)
             z.plan = Zones.PlanZone(z.map, ctx, nil, from)
+            if (Zones.POOL or 1) > 1 and not Zones.Dungeon(z.map) and z.plan.search then
+                Zones.PlanPool(z, ctx, from)
+            end
             if mem and Zones.REUSE and z.map ~= home then ns.Memory.Store(mem, ctx, z.map, from, z.plan) end
         end
         if #z.plan.steps > 0 or z.forced then ranked[#ranked + 1] = z end
@@ -534,6 +537,36 @@ function Zones.Rank(ctx, always)
         end)
     end
     return ranked
+end
+
+-- Zones.POOL = n (nil/1: off): each searched zone is planned n times with different search seeds
+-- and POOL_ROUNDS_SHARE of the rounds (default 1/n); z.plan is the best member as ranked,
+-- z.pool lists all members (seed order), and the itinerary chooses among them by its own XP.
+Zones.POOL = nil
+Zones.POOL_ROUNDS_SHARE = nil
+Zones.POOL_FIRST = false -- the itinerary tries the members for its first zone only
+local function poolBetter(a, b)
+    if Planner.GOAL == "surplus" then
+        if a.value ~= b.value then return a.value > b.value end
+        if a.bestValue ~= b.bestValue then return a.bestValue > b.bestValue end
+    end
+    return a.score > b.score
+end
+function Zones.PlanPool(z, ctx, from)
+    local n = Zones.POOL
+    local rounds, seedAdd = ctx.searchRounds, ctx.seedAdd
+    ctx.searchRounds = math.floor((rounds or Planner.SEARCH_ITERATIONS) * (Zones.POOL_ROUNDS_SHARE or 1 / n) + 0.5)
+    local pool, work = {}, 0
+    for k = 1, n do
+        ctx.seedAdd = k
+        pool[k] = Zones.PlanZone(z.map, ctx, nil, from, { readOnly = true })
+        work = work + (pool[k].work or 0)
+    end
+    ctx.searchRounds, ctx.seedAdd = rounds, seedAdd
+    local best = 1
+    for k = 2, n do if poolBetter(pool[k], pool[best]) then best = k end end
+    z.plan, z.pool = pool[best], pool
+    z.plan.work = work -- the whole pool's work is charged to the plan that is kept
 end
 
 --- The alternative rate for the surplus goal (XP per second, before Planner.ALT_SHARE): every
@@ -827,7 +860,12 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     for _, z in ipairs(ranked or {}) do
         local plan = (z.map == opts.shown and opts.plan) or z.plan
         if plan and #plan.steps > 0 and (#zones < Zones.ITINERARY_ZONES or z.map == opts.shown) then
-            zones[#zones + 1] = { map = z.map, plan = plan }
+            local alts = { plan }
+            if z.pool and not (z.map == opts.shown and opts.plan) then
+                alts = { z.plan } -- (the ranked one first: it wins ties)
+                for _, m in ipairs(z.pool) do if m ~= z.plan then alts[#alts + 1] = m end end
+            end
+            zones[#zones + 1] = { map = z.map, plan = plan, alts = alts }
         end
     end
     if #zones == 0 then return nil end
@@ -863,13 +901,17 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     -- Try every order (or only `order`, a list of maps; or only those starting in `first`),
     -- every leave point (or only `fixed[n]` for the n-th zone), with `swap[map]` in place of
     -- that zone's plan when it is not the first zone.
-    local function search(order, fixed, swap, depthMax, first)
+    local function search(order, fixed, swap, depthMax, first, pin)
         local best
         local segs, used = {}, {}
         local function go(depth, time, xp, loc)
             for _, z in ipairs(zones) do
                 if not used[z.map] and (not order or order[depth] == z.map) and (depth > 1 or not first or first == z.map) then
-                    local plan = (swap and depth > 1 and swap[z.map]) or z.plan
+                    local swapped = swap and depth > 1 and swap[z.map]
+                    local alts = swapped and { swapped } or z.alts
+                    if depth == 1 and pin then alts = { pin }
+                    elseif Zones.POOL_FIRST and depth > 1 then alts = { swapped or z.plan } end
+                    for _, plan in ipairs(alts) do
                     local first = plan.steps[1]
                     local lead = depth == 1 and (first.t - first.seconds) or trip(loc, plan)
                     local start = time + lead
@@ -895,6 +937,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
                             used[z.map] = nil
                         end
                         segs[depth] = nil
+                    end
                     end
                 end
                 if checkpoint then checkpoint() end
@@ -929,6 +972,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         for i, seg in ipairs(cand.segments) do order[i] = seg.map end
         local fixed, swap = { cand.segments[1].leave }, {}
         local st, cx, plan, leave, carried = state, ctx, cand.segments[1].plan, cand.segments[1].leave, nil
+        local pin = plan -- (the member of the first zone the leave step belongs to)
         local got = cand
         for depth = 2, #order do
             local after
@@ -942,17 +986,21 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             -- start from the order this zone was ranked with: today's state, not the projected one,
             -- but most of the route is the same (what is done or gone by then is left out)
             local ranked_ = rankedPlan[order[depth]]
+            -- (with a pool: the member the search chose for this zone)
+            if got.segments[depth] and got.segments[depth].map == order[depth] and not swap[order[depth]] then
+                ranked_ = got.segments[depth].plan
+            end
             local again = Zones.PlanZone(order[depth], cx2, nil, nil, { readOnly = true,
                 warm = Zones.ITINERARY_WARM and ranked_ and (ranked_.searchOrder or ranked_.order) or false,
                 weights = ranked_ and ranked_.search and ranked_.search.weights or nil })
             if #again.steps == 0 then
                 for i = #order, depth, -1 do order[i] = nil end
-                got = search(order, fixed, swap)
+                got = search(order, fixed, swap, nil, nil, pin)
                 break
             end
             again.carried = carried
             swap[order[depth]] = again
-            got = search(order, fixed, swap)
+            got = search(order, fixed, swap, nil, nil, pin)
             local seg = got and got.segments[depth]
             if not seg or not seg.leave then break end -- nothing follows: every zone in it is planned again
             fixed[depth] = seg.leave
