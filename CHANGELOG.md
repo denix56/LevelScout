@@ -1,5 +1,21 @@
 # LevelScout
 
+## Unreleased
+
+- **A red quest waits until it is orange**: a quest 5 or more levels above you is no longer worked on while it
+  is red, also when you have taken it. Its work and turn-in come after the level-up at which it turns orange (its
+  level minus 4), counted from your level and XP now. The route on screen is put right after each step: when that
+  level-up comes later than planned, only that quest's steps move after it, and when the route does not reach the
+  level at all, the quests that pay most are added until it does. Until then it is listed under Later ("At level
+  N"). Before, a red quest you had taken was planned at your level: at 38, [43] Smuggler's Paradise came before
+  turning in [42] It Takes Guts, which levels you to 39. A red quest is also no longer done on the side because
+  another quest sends you to its camp. Not benchmarked. (For developers: `Planner.REACH_GATES`, false: a quest left
+  before its level waits, as before.)
+- **Quests near red mobs wait too**: a quest whose work is done within 80 yards of a regular mob (not elite, rare
+  or boss) 5 or more levels above you waits for the level at which that mob is no longer red. Elites, friendly
+  NPCs and neutral beasts do not count, nor do mobs where you accept or turn in a quest. Not benchmarked. (For
+  developers: `Cost.RED_MOB`, `Cost.RED_MOB_YARDS`, 0: off; `Data.MobSpawns`, `Model.HighestMobNear`.)
+
 ## 0.3.0
 
 - **The next stop shows the moment you finish a step**: accepting the quest the route asks for, turning it
