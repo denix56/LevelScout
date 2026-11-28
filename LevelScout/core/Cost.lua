@@ -163,9 +163,9 @@ end
 function Cost.KillSeconds(base, diff)
     if diff <= -3 then return base * 0.75 end
     if diff <= 0 then return base end
-    if diff == 1 then return base * 1.2 end
-    if diff == 2 then return base * 1.45 end
-    return base * 1.8
+    if diff == 1 then return base * 1.25 end
+    if diff == 2 then return base * 1.55 end
+    return base * 1.95
 end
 
 --- Kills to plan for when `items` must drop at chance `rate`: the 70th percentile of the

@@ -149,7 +149,7 @@ H.suite("Core numbers", function()
         near(C.GroupXPFactor(5), 0.28, 1e-9)
         eq({ C.MobXP(10, 10, false, 2), C.MobXP(10, 10, false, 3), C.MobXP(10, 10, true, 5) }, { 48, 37, 53 },
             "a group shares the kill: half each for two; a bonus from three members")
-        eq({ C.KillSeconds(30, -3), C.KillSeconds(30, 0), C.KillSeconds(30, 2) }, { 22.5, 30, 43.5 })
+        eq({ C.KillSeconds(30, -3), C.KillSeconds(30, 0), C.KillSeconds(30, 2) }, { 22.5, 30, 46.5 })
     end)
 
     test("kills planned for drops: the 70th percentile, not the mean", function()
