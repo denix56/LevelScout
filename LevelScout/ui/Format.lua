@@ -119,6 +119,7 @@ function Format.StepDetail(step, current)
         end
         if step.kills and (step.action == "collect" or lines) then bits[#bits + 1] = "about " .. step.kills .. " kills" end
         if parts[1] and parts[1].guessed then bits[#bits + 1] = "count is a guess" end
+        if step.needLevel then bits[#bits + 1] = "needs level " .. step.needLevel end
     end
     if step.action == "run" then
         local n = #(step.quests or {})

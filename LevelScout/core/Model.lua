@@ -126,6 +126,63 @@ function Model.MinLevel(q)
     return guess
 end
 
+Model.MOB_CELL = 20 -- yards: the cells the red-mob check keeps each map's regular mobs in (the highest level per cell)
+
+-- Each map's regular mobs (Data.MobSpawns) in cells of MOB_CELL yards, the highest level per cell;
+-- made the first time the map is asked about and kept while that data is (a new Init makes new data).
+local mobGrids = setmetatable({}, { __mode = "k" })
+local function mobGrid(map)
+    local sp = ns.Data.MobSpawns(map)
+    if not sp then return nil end
+    local g = mobGrids[sp]
+    if g then return g end
+    g = {}
+    local C, floor = Model.MOB_CELL, math.floor
+    for i = 1, sp.n do
+        local l = Geo.Loc(map, sp.mx[i], sp.my[i])
+        local key = (floor(l.x / C) + 5000) * 1e4 + (floor(l.y / C) + 5000)
+        local lv = sp.lv[i]
+        if not g[key] or g[key] < lv then g[key] = lv end
+    end
+    mobGrids[sp] = g
+    return g
+end
+
+--- The highest level of a regular mob (Data.MobSpawns) spawning within Cost.RED_MOB_YARDS of `loc` on
+--- loc's map (a cell counts when its middle is that close), or nil: none, or no index yet.
+function Model.HighestMobNear(loc)
+    if not (loc and loc.map and loc.x and loc.y) then return nil end
+    local g = mobGrid(loc.map)
+    if not g then return nil end
+    local C, R, floor = Model.MOB_CELL, Cost.RED_MOB_YARDS, math.floor
+    local cx, cy, k = floor(loc.x / C), floor(loc.y / C), ceil(R / C)
+    local top
+    for dx = -k, k do
+        for dy = -k, k do
+            local lv = g[(cx + dx + 5000) * 1e4 + (cy + dy + 5000)]
+            if lv and (not top or lv > top) then
+                local ex, ey = (cx + dx + 0.5) * C - loc.x, (cy + dy + 0.5) * C - loc.y
+                if ex * ex + ey * ey <= R * R then top = lv end
+            end
+        end
+    end
+    return top
+end
+
+-- Red mobs where the quest is done (Cost.RED_MOB): a regular mob 5 or more levels above us within
+-- Cost.RED_MOB_YARDS of a stop of its work (its own targets too) makes it wait, as a red quest does,
+-- until the level at which none of them is red (their highest level minus 4).
+local function redMobs(m, ctx)
+    if (Cost.RED_MOB_YARDS or 0) <= 0 then return end
+    for _, t in ipairs(m.tasks) do
+        local top = t.loc and Model.HighestMobNear(t.loc)
+        if top and top - ctx.level >= Cost.RED_MOB then
+            if m.status == "ok" then m.status, m.detail = "later", "red mobs where it is done" end
+            m.needLevel = max(m.needLevel or 0, top - Cost.RED_MOB + 1)
+        end
+    end
+end
+
 --- Build the model of one quest for this character.
 --- ctx = { level, xpBonus (0.05 = +5% from buffs), pace, drops, dropBias (own drop counts and what they say about each data source, see ns.Learn; optional), near (location), log = { [questId] = log entry },
 ---         tagOf = function(questId) -> "dungeon"|"raid"|"elite"|nil (optional) }
@@ -137,7 +194,8 @@ end
 ---               is routed, `elite` set)
 ---   "escort"    escort quest, when ctx.routeEscort is off and it is not taken, or failed in the log
 ---               whatever the option (otherwise it is routed; its escort stop has escort = true)
----   "later"     needs a higher level (`needLevel`; a red quest only when not taken)
+---   "later"     needs a higher level (`needLevel`: its required level, a red quest (taken or not), its own
+---               targets too strong, or red mobs where it is done)
 ---   "excluded"  repeatable, daily, weekly or seasonal
 ---   "unconfirmed" no player data shows the quest exists in Forever (see Model.Unconfirmed)
 ---   "item"      starts from an item
@@ -197,16 +255,13 @@ function Model.Build(questId, ctx)
     -- A taken elite quest is built as with the option on (killTask and Model.Task read
     -- ctx.routeElite). Made after the share above is set: the rest reads it through the proxy.
     if asElite then ctx = setmetatable({ routeElite = true }, { __index = ctx }) end
-    -- A red quest (5 or more levels above us) waits, unless it is taken: one in the log is
-    -- planned, and its mobs' level is in the kill times. A taken quest whose own targets are
-    -- too strong still waits (task.tooHigh below). Once it is complete, only the turn-in is
-    -- left and that is planned.
+    -- A red quest (5 or more levels above us) waits until it is orange, also when it is taken: the
+    -- planner plans it after the level-up at which it is (Planner: `gate`), or lists it under Later.
+    -- Once it is complete only the turn-in is left, and that is planned. (A dungeon's plan takes no
+    -- quest for a later level: there a taken one is planned at today's level, as before.)
     local shownLevel = (entry and type(entry.level) == "number" and entry.level > 0) and entry.level or q.level
-    if shownLevel - ctx.level >= Cost.RED_QUEST and not taken and not (entry and entry.isComplete) then
+    if shownLevel - ctx.level >= Cost.RED_QUEST and not (entry and entry.isComplete) and not (taken and ctx.dungeon) then
         m.status, m.needLevel, m.detail = "later", shownLevel - Cost.RED_QUEST + 1, "red quest"
-        -- the planner may still take it along when its work is in a camp we visit anyway (not an
-        -- escort while escorts are listed only)
-        m.red = (not (m.escort and not ctx.routeEscort)) or nil
     end
     if not entry then
         if q.flags.repeatable or q.flags.daily or q.flags.weekly or q.flags.event then m.status = "excluded"; return m end
@@ -370,6 +425,7 @@ function Model.Build(questId, ctx)
             m.escort = nil -- its escort is done: the rest is planned as any quest
         end
     end
+    if not ctx.dungeon and (m.status == "ok" or m.status == "later") then redMobs(m, ctx) end
     return m
 end
 

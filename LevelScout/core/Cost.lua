@@ -11,6 +11,8 @@ local floor, ceil, sqrt, max, min = math.floor, math.ceil, math.sqrt, math.max, 
 Cost.RED_QUEST = 5            -- a quest this many levels above the player shows red in the log: later
 Cost.SOLO_CUTOFF = 4          -- mobs this many levels above the player wait for later
 Cost.GROUP_CUTOFF = 6         -- the same for elite mobs, which are fought in a group
+Cost.RED_MOB = 5              -- a mob this many levels above the player cons red: a quest done near one waits (Model)
+Cost.RED_MOB_YARDS = 80       -- yards around a stop of work in which such a mob counts: the camp (0 = off)
 Cost.ELITE_GROUP = 3          -- members assumed for an elite quest when the real group is smaller
 Cost.ELITE_KILL_FACTOR = 2.5  -- an elite takes this many times a normal mob's fight (an assumption)
 -- A dungeon run, with no measurements to go by: a fixed part plus time and kills per boss.

@@ -35,6 +35,8 @@ Planner.IMPROVE_GATES = true   -- `improve` without a guard takes back a move th
                                -- needs (a stop paying XP moved past it); false = as before
 Planner.TIDY_GATES = true      -- the tidy-up starts from a route with every quest after its level: one that dropping slow
                                -- quests left before it waits first (see `finish`); false = as before
+Planner.REACH_GATES = true     -- a kept route's quest before its level goes after it, and a quest you have taken for a
+                               -- later level gets the XP to reach it (see reachGates in Plan); false = as before (it waits)
 Planner.SCORE_GIVE = 0.05      -- a shorter route may cost up to this share of the peak XP per hour
 Planner.SEGMENT_MOVES = 3      -- longest run of consecutive stops moved together when improving
 Planner.SAME_PLACE_YARDS = 40  -- stops this close are one place: accept everything there at once
@@ -1478,7 +1480,7 @@ local function collect(zoneMap, ctx, lists, also)
     -- quests are candidates too (`also`, maps).
     local inZones = { [zoneMap] = true }
     for _, map in ipairs(also or {}) do inZones[map] = true end
-    local models, order, undecided, reds = {}, {}, {}, {}
+    local models, order, undecided = {}, {}, {}
     ctx.campKeys = {} -- camps (mob kinds, objects) the plan's quests use so far
     -- What the plan reads about quests (for ns.Memory): `ids` = every quest asked about (is it
     -- available? build its model), `used` = those of them in the log, `logSeen` = the whole log.
@@ -1535,9 +1537,7 @@ local function collect(zoneMap, ctx, lists, also)
             for _, t in ipairs(m.tasks) do
                 if t.key then ctx.campKeys[t.key] = true end -- later quests prefer these mobs
             end
-        elseif m.status == "later" and m.red and not m.blocked and #m.tasks > 0 then
-            reds[#reds + 1] = m -- decided below, once we know where the plan goes
-        elseif m.status == "later" then later(m)
+        elseif m.status == "later" then later(m) -- (a red quest too, taken or not: planned from the level it is orange)
         elseif m.status == "group" then lists.group[#lists.group + 1] = listEntry(m)
         elseif m.status == "escort" then lists.escort[#lists.escort + 1] = listEntry(m)
         elseif m.status == "unconfirmed" then lists.unconfirmed[#lists.unconfirmed + 1] = listEntry(m)
@@ -1636,48 +1636,6 @@ local function collect(zoneMap, ctx, lists, also)
             if here then consider(id, m) end
         end
     end
-    -- A red quest normally waits. But when everything it asks for is in a camp another quest
-    -- takes us to anyway (the same mobs, or the same spot), it comes along: the mobs are being
-    -- fought either way.
-    do
-        local keys, spots = {}, {}
-        for _, m in ipairs(order) do
-            for _, t in ipairs(m.tasks) do
-                if t.key then keys[t.key] = true end
-                if t.loc then spots[#spots + 1] = t.loc end
-            end
-        end
-        for i, red in ipairs(reds) do
-            -- build it again now that the plan's camps are known, so its drops are taken
-            -- from the mobs we will be killing anyway
-            local m = Model.Build(red.id, ctx) or red
-            reds[i], models[m.id] = m, m
-            local shared, total = 0, #m.tasks
-            for _, t in ipairs(m.tasks) do
-                local here = t.key and keys[t.key] or false
-                if not here and t.loc then
-                    for _, spot in ipairs(spots) do
-                        local d = Geo.Dist(spot, t.loc)
-                        if d and d <= Planner.ON_THE_WAY_YARDS then here = true; break end
-                    end
-                end
-                if here then shared = shared + 1 end
-            end
-            -- at least half of what it asks for is in camps we visit anyway
-            local along = m.red and not m.blocked and m.status == "later" and total > 0 and shared >= 1 and shared * 2 >= total
-            if along then
-                m.status, m.alongside = "ok", true
-                order[#order + 1] = m
-                for _, t in ipairs(m.tasks) do
-                    if t.key then keys[t.key] = true end
-                    if t.loc then spots[#spots + 1] = t.loc end
-                end
-            else
-                later(m)
-            end
-        end
-    end
-
     -- On the way: when the zone's quests send us into another zone, quests that start right
     -- where we will be standing there are worth a look too (a letter found in the camp we
     -- clear, a prisoner next to it). They are added as candidates; the usual value check
@@ -1860,6 +1818,8 @@ local function describe(r, plan)
             step.kind, step.action, step.seconds, step.xp = "work", ACTION[first.kind] or "do", seconds, killXP + rested
             step.restedXP = rested > 0 and rested or nil
             step.group = needsGroup(node) or nil
+            local g = gateOf(node)
+            step.needLevel = g > 0 and (r.level + g) or nil -- (a stop of a quest for a later level: "needs level N")
             step.target, step.from, step.kills = first.label, first.from, kills > 0 and kills or nil
             step.mobLevel = first.mobLevel    -- for the step log only
             step.quests, step.parts = {}, {}
@@ -2018,7 +1978,9 @@ end
 ---                 brought forward (`front`). The turn-in of a quest complete in the log that is new
 ---                 to the route or after the first Planner.HOLD_WINDOW seconds goes inside that
 ---                 window (see `soon`). A quest of the seed that cannot be rebuilt is left out,
----                 as always (the Engine then plans again),
+---                 as always (the Engine then plans again). A quest of the seed left before its level
+---                 moves after it, and a quest you have taken for a later level gets quests added to
+---                 reach it (Planner.REACH_GATES, see reachGates),
 ---          seam = the way across a zone border planned together (Zones.PlanSeam; no seed): see
 ---                 seamSearch below. The result is then { zone, seam = (seamSearch's result or nil),
 ---                 work } instead of a plan }
@@ -2676,6 +2638,119 @@ function Planner.Plan(zoneMap, ctx, opts)
         end
     end
 
+    -- A quest put in the route, as `commit` does, when the order rules and its level leave a place for it.
+    local function put(m)
+        if not r:try(m, true) then return false end
+        remaining[m], routedIds[m.id] = nil, true
+        return true
+    end
+
+    -- Is a quest you have taken (`held`) before the level it needs?
+    local function heldBefore()
+        if not r.gated then return false end
+        local route, after = r.route, r:profile()
+        for i = 2, #route do
+            local node, d = route[i], after[i - 1]
+            if gateOf(node) > d then
+                if node.kind ~= "W" then
+                    if node.quest.held then return true end
+                else
+                    for _, req in ipairs(node.reqs) do
+                        if req.quest.held and (req.quest.gate or 0) > d then return true end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    -- Make room for a quest you have taken whose level the route never reaches: the quest out of the route
+    -- that pays most per added second goes in at its cheapest place, then the next, until the quest fits
+    -- after its level-up. When it never does, the route is put back as it was. A bound first: the route's
+    -- XP and, for every quest out of it, its reward and its kills at today's level, with the rested bonus on
+    -- those kills; when even that falls short of the level, nothing is tried.
+    local function raise(m, want)
+        local need = r.ups[m.gate]
+        if not need then return false end
+        local _, xp = r:totals()
+        local kills = 0
+        for _, c in ipairs(candidates) do
+            if remaining[c] and not want[c] and not c.gate and not c.border then
+                xp = xp + (c.xp or 0)
+                for _, t in ipairs(c.tasks) do kills = kills + (t.kills or 0) * (t.xpPerKill or 0) end
+            end
+        end
+        if xp + kills + min(kills, r.restedBonus) < need then return false end
+        local snap = r:snapshot()
+        while true do
+            if put(m) then return true end
+            local best, bestKey
+            for _, c in ipairs(candidates) do
+                if remaining[c] and not want[c] and not c.gate and not c.border
+                    and not exclusiveWith(c, routedIds) and ready(r, c) then
+                    local added, gain = r:try(c, false)
+                    if added and gain > 0 then
+                        local key = gain / max(added, 1)
+                        if not best or key > bestKey then best, bestKey = c, key end -- (ties: the lower id)
+                    end
+                end
+                if checkpoint then checkpoint() end
+            end
+            if not best then break end
+            put(best)
+        end
+        r:restore(snap, candidates)
+        sync()
+        return false
+    end
+
+    -- Quests for a later level put right (Planner.REACH_GATES), before the tidy-up lists what stayed out.
+    -- In a route kept from an earlier plan (opts.seed: the route on screen, held or not), a quest left
+    -- before the level it needs (its level-up comes later than when the route was made) comes out with what
+    -- follows from it and goes back after its level-up, each stop at its cheapest place: the rest of the
+    -- route stays as it is. A quest you have taken (`held`) for a later level that is not in the route goes
+    -- in the same way, the nearest level first; when the route never gets to its level, quests are added to
+    -- reach it (raise). Returns the follow-ups left out because what they follow waits.
+    local function reachGates()
+        local waits = {}
+        if not (Planner.REACH_GATES and r.gated) then return waits end
+        local want, list = {}, {}
+        local function wants(q)
+            if not want[q] then want[q] = true; list[#list + 1] = q end
+        end
+        if opts.seed then
+            for _ = 1, #candidates do
+                local m = r:brokenGate()
+                if not m or not r.routed[m] then break end
+                takeOut(m, wants) -- (onOut sees it and each follow-up taken out with it, in that order)
+            end
+        end
+        for g = 1, Planner.LEVELS_AHEAD do
+            for _, m in ipairs(candidates) do
+                if m.gate == g and m.held and remaining[m] then wants(m) end
+            end
+        end
+        local tried, progress = {}, true
+        while progress do
+            progress = false
+            for _, m in ipairs(list) do
+                if remaining[m] and ready(r, m) and not exclusiveWith(m, routedIds) then
+                    if put(m) then
+                        progress = true
+                    elseif m.gate and m.held and not tried[m] then
+                        tried[m] = true
+                        if raise(m, want) then progress = true end
+                    end
+                end
+                if checkpoint then checkpoint() end
+            end
+        end
+        for _, m in ipairs(list) do
+            if remaining[m] and not m.gate then waits[m] = true end
+        end
+        return waits
+    end
+
     -- Tidy the route as it stands and describe it as a plan: list what stayed out, drop slow
     -- quests, batch accepts, shorten, solve short stretches exactly. Works on its own copy of
     -- the lists, so it can be run on more than one route.
@@ -2687,6 +2762,9 @@ function Planner.Plan(zoneMap, ctx, opts)
             for i, e in ipairs(list) do copy[i] = e end
             lists[name] = copy
         end
+        -- Quests for a later level put right first (Planner.REACH_GATES, see reachGates). Not for an exact
+        -- seed or the quests taken along: nothing else is added there.
+        local waits = (not exact and not border) and reachGates() or {}
         for _, m in ipairs(candidates) do
             if remaining[m] and not exclusiveWith(m, routedIds) then
                 -- after a search, a quest that fits but stayed out is one that did not pay
@@ -2700,6 +2778,8 @@ function Planner.Plan(zoneMap, ctx, opts)
                     lists.skipped[#lists.skipped + 1] = e
                 elseif m.gate then
                     lists.later[#lists.later + 1] = listEntry(m) -- the route does not reach its level (or not in time)
+                elseif waits[m] then
+                    lists.later[#lists.later + 1] = listEntry(m, "follows a quest that waits for a level")
                 elseif added then
                     lists.skipped[#lists.skipped + 1] = listEntry(m,
                         string.format("slow: about %d XP per hour here", floor(gain / max(added, 1) * 3600)))
@@ -2734,13 +2814,14 @@ function Planner.Plan(zoneMap, ctx, opts)
             end
         end
         -- (an exact seed keeps every quest it has, and so does a held route)
+        local keepFor = {}
         while nRouted > 1 and not exact and not hold do
             local t0, x0 = r:totals()
             if t0 <= 0 then break end
             local worst, worstRatio
             for _, m in ipairs(candidates) do
                 -- (with quests taken along only they may go: the rest of the route is kept as it is)
-                if r.routed[m] and not m.must and not m.held and #(m.dependents or {}) == 0 and (not border or m.border) then
+                if r.routed[m] and not m.must and not m.held and not keepFor[m] and #(m.dependents or {}) == 0 and (not border or m.border) then
                     local t1, x1 = r:totals(m)
                     local ratio = (x0 - x1) / max(t0 - t1, 1)
                     -- (a quest taken along pays where it is finished: that XP against its time here)
@@ -2754,11 +2835,19 @@ function Planner.Plan(zoneMap, ctx, opts)
                 if checkpoint then checkpoint() end
             end
             if not worst then break end
-            local e = listEntry(worst, string.format("slow: about %d XP per hour here", floor(worstRatio * 3600)))
-            if worst.borderXP then e.xp = worst.borderXP end -- (the XP it pays where it is finished)
-            lists.skipped[#lists.skipped + 1] = e
+            -- (dropping it would leave a quest you have taken before its level: it stays, as one it needs)
+            local snap = Planner.REACH_GATES and r.gated and not heldBefore() and r:snapshot() or nil
             r:removeQuest(worst)
-            nRouted = nRouted - 1
+            if snap and heldBefore() then
+                r:restore(snap, candidates)
+                sync()
+                keepFor[worst] = true
+            else
+                local e = listEntry(worst, string.format("slow: about %d XP per hour here", floor(worstRatio * 3600)))
+                if worst.borderXP then e.xp = worst.borderXP end -- (the XP it pays where it is finished)
+                lists.skipped[#lists.skipped + 1] = e
+                nRouted = nRouted - 1
+            end
         end
 
         -- A quest the drops left before the level it needs waits before the tidy-up: the tidy-up's

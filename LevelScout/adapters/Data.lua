@@ -127,7 +127,7 @@ local function useRecords(lib, fdb, player)
 end
 
 local function reset()
-    cache = { quest = {}, npc = {}, object = {}, item = {} }
+    cache = { quest = {}, npc = {}, object = {}, item = {}, mobs = {} }
     packed = { quests = {}, npcs = {}, objects = {}, items = {} }
     questText, questSpots = {}, {}
     Data._index = nil
@@ -654,7 +654,32 @@ function Data.BuildIndex(checkpoint)
         merge.LoadDropTables() -- (once, here, rather than in the middle of the first plan)
         merge.ReleaseQuestCache()
     end
-    Data._index = { byMap = byMap, followUps = followUps, byItem = byItem, classMask = classMask, find = find, questCount = n }
+    -- NPCs that may be regular mobs, by the maps they stand on (Data.MobSpawns reads them)
+    local npcByMap, npcPut = {}, {}
+    local function putNpc(map, id)
+        if not map or map <= 0 then return end
+        local key = map * 1e7 + id
+        if npcPut[key] then return end
+        npcPut[key] = true
+        local t = npcByMap[map]
+        if not t then t = {}; npcByMap[map] = t end
+        t[#t + 1] = id
+    end
+    if merge then
+        if checkpoint then checkpoint() end
+        merge.MobNpcMaps(putNpc, checkpoint)
+        merge.ReleaseNpcCache()
+    else
+        local nids = {}
+        for id in pairs(D.npcs or {}) do nids[#nids + 1] = id end
+        table.sort(nids)
+        for _, id in ipairs(nids) do
+            for _, map in ipairs(entityMaps("n", id)) do putNpc(map, id) end
+        end
+    end
+    for _, t in pairs(npcByMap) do table.sort(t) end
+    Data._index = { byMap = byMap, followUps = followUps, byItem = byItem, classMask = classMask, find = find, questCount = n,
+        npcByMap = npcByMap }
     return Data._index
 end
 
@@ -669,6 +694,46 @@ function Data.QuestsInZone(uiMapId)
         out[#out + 1] = { id = questId, inZone = hasBit(via, VIA_ZONE), giverInZone = hasBit(via, VIA_GIVER) }
     end
     table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+
+Data.MOB_LEVEL_SPREAD = 5 -- an NPC whose levels span more than this is no regular mob (scaled, or the data is off)
+Data.MOB_MIN_SPOTS = 3    -- an NPC with fewer spots on the map is a named NPC, not a camp of mobs
+
+--- Where regular mobs stand on a uiMap, for the red-mob check (ns.Model): { n, mx = {}, my = {}, lv = {} }
+--- (their spots on that map, 0-100, and the NPC's highest level), from the NPCs the index puts on the map
+--- whose record is rank 0 (not elite, rare elite, boss or rare), with no services (npcFlags 0), friendly
+--- to neither faction (QuestieDB marks neutral beasts friendly to both), with known levels at most
+--- MOB_LEVEL_SPREAD apart and at least MOB_MIN_SPOTS spots on the map. Kept per map until the next Init.
+--- nil before the index is built.
+function Data.MobSpawns(map)
+    local index = Data._index
+    if not (Data.usable and index and index.npcByMap) or type(map) ~= "number" then return nil end
+    local hit = cache.mobs[map]
+    if hit then return hit end
+    local out, n, xs, ys = { mx = {}, my = {}, lv = {} }, 0, {}, {}
+    for _, id in ipairs(index.npcByMap[map] or {}) do
+        local rec = raw("npcs", id)
+        if rec then
+            local f = split(rec)
+            local lo, hi = num(f[2]) or 0, num(f[3]) or 0
+            if hi < lo then hi = lo end
+            if (num(f[4]) or 0) == 0 and (num(f[5]) or 0) == 0 and (f[6] or "") == ""
+                and hi > 0 and hi - lo <= Data.MOB_LEVEL_SPREAD then
+                local k = 0
+                for token in (f[7] or ""):gmatch("%S+") do
+                    local m, x, y = Data.DecodeSpot(token)
+                    if m == map then k = k + 1; xs[k], ys[k] = x, y end
+                end
+                if k >= Data.MOB_MIN_SPOTS then
+                    for i = 1, k do n = n + 1; out.mx[n], out.my[n], out.lv[n] = xs[i], ys[i], hi end
+                end
+            end
+        end
+    end
+    out.n = n
+    cache.mobs[map] = out
+    if mode == "merge" then ns.Merge.ReleaseNpcCache() end -- (the spawns of a few hundred NPCs were read)
     return out
 end
 
