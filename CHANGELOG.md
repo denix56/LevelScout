@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A finished quest nearby is turned in now**: the route on screen brings the turn-in of a quest complete in
+  your log forward when an earlier stop costs little, also when it was already planned for later in the next
+  2 h 30. Before, it stayed where it was: at Powderfuse Port, [43] Unfriendly Competition was ready 60 yards away,
+  but step 1 sent you 1,000 yards to Farholde Keep. It never moves later than it was. Not benchmarked. (For
+  developers: `Planner.HOLD_SOONER`, false: as before.)
 - **A red quest waits until it is orange**: a quest 5 or more levels above you is no longer worked on while it
   is red, also when you have taken it. Its work and turn-in come after the level-up at which it turns orange (its
   level minus 4), counted from your level and XP now. The route on screen is put right after each step: when that

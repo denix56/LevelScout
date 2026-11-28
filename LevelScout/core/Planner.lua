@@ -65,6 +65,8 @@ Planner.HOLD_WINDOW = 9000     -- seconds of a held route (opts.hold) inside whi
 Planner.HOLD_EARLY = 1         -- held route: the share of such a turn-in's XP counted as lost by waiting the whole window
                                -- (in proportion for less), so a near place that costs a little more wins; 0 = the cheapest
                                -- place inside the window
+Planner.HOLD_SOONER = true     -- held route: such a turn-in inside the window already moves to an earlier place worth more
+                               -- (the same cost as above); false = it stays where it is, as before
 -- The hearthstone (describe; docs/planner.md, "The hearthstone"): off until benched.
 Planner.HEARTH = true          -- use the hearthstone on the route (ctx.stone, from state.hearth); benched "better"
 Planner.HEARTH_MIN_SAVE = 120  -- seconds: a leg goes by hearthstone only when that is at least this much quicker
@@ -2458,7 +2460,9 @@ function Planner.Plan(zoneMap, ctx, opts)
 
     -- The held route's turn-ins of quests complete in the log (opts.hold, Planner.HOLD_WINDOW): one new
     -- to the route (`new`) or after the window goes to the place inside the window worth most
-    -- (R:bestSoon). One the order rules keep after the window stays where it is.
+    -- (R:bestSoon). One the order rules keep after the window stays where it is. One inside the window
+    -- already moves only sooner (Planner.HOLD_SOONER), when an earlier place is worth more than its own:
+    -- a turn-in a few steps from where the route now passes is not left for a later visit.
     local function soon(new)
         local W = Planner.HOLD_WINDOW
         local function inside() -- the last route index reached within the window
@@ -2472,11 +2476,14 @@ function Planner.Plan(zoneMap, ctx, opts)
             local e = ctx.log[m.id]
             if r.routed[m] and m.T and e and e.isComplete and #m.tasks == 0 and not m.border then
                 local from = r.pos[m.T]
-                if new[m] or from - 1 > inside() then
+                local after = from - 1 > inside()
+                if new[m] or after or Planner.HOLD_SOONER then
                     r:unplace(m.T)
                     local lo, hi = r:bounds(m.T)
                     local top = inside()
                     if top < hi then hi = top end
+                    -- (inside the window: its own place or an earlier one, never later)
+                    if not (new[m] or after) and from - 1 < hi then hi = from - 1 end
                     if lo > hi then
                         r:place(m.T, from - 1)
                     else
