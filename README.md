@@ -8,9 +8,9 @@ Source: https://github.com/denix56/LevelScout
 ## Requirements
 
 - **[QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** (required; contract 4, tested
-  with 1.1.1). LevelScout reads its quests, NPCs, objects, items, prerequisites, spawns, drop
-  sources and rates, zone mapping and quest XP from the installed QuestieDB at runtime, with
-  QuestieDB's own corrections for the character you play. The TOC declares
+  with 1.1.7, which provides contract 5). LevelScout reads its quests, NPCs, objects, items,
+  prerequisites, spawns, drop sources and rates, zone mapping and quest XP from the installed
+  QuestieDB at runtime, with QuestieDB's own corrections for the character you play. The TOC declares
   `## Dependencies: QuestieDB`; without it (or with a QuestieDB of an incompatible contract)
   LevelScout prints one chat message saying what is missing and stays inactive. Questie itself
   is not needed.

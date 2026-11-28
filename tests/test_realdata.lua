@@ -8,7 +8,7 @@ local H, M = ...
 local test, eq, ok, contains = H.test, H.eq, H.ok, H.contains
 
 local function load()
-    M.install()
+    M.install({ questiedb = M.questieDB() }) -- QuestieDB loaded, with its TOC version, as in the game
     local ns = {}
     local files = {}
     for _, f in ipairs(H.tocFiles()) do if f:match("^data/") then files[#files + 1] = f end end
@@ -65,7 +65,7 @@ H.suite("Generated data", function()
         ok(D.meta.sources.ForeverDB and D.meta.sources.ForeverDBData)
         eq(D.meta.sources.QuestieDB, nil, "QuestieDB is not baked in")
         eq(D.meta.requires.QuestieDBContract, data().Merge.CONTRACT)
-        contains(Data.status.sources.QuestieDB, "contract 4")
+        contains(Data.status.sources.QuestieDB, "(contract " .. M.questieDB().contractVersion .. ")")
         ok(#Data.QuestIds() > 4000, "quest count")
     end)
 
