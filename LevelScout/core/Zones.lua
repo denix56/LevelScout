@@ -1025,6 +1025,9 @@ end
 
 Zones.HORIZON = 9000           -- seconds an itinerary covers (two and a half hours; Planner.HOLD_WINDOW is the same figure)
 Zones.ITINERARY_ZONES = 5      -- best-ranked zones that may appear in it
+Zones.ITINERARY_PICK = "score" -- which ranked zones those are: "score" = the first by the ranking (plan.score, its time
+                               -- floored at Planner.MIN_HORIZON, so a short route reads at a fraction of its rate);
+                               -- "stay" = the best by Zones.StayRate (time floored at Zones.MIN_STAY, the shortest visit)
 Zones.ITINERARY_STOPS = 3      -- zones in a row at most
 Zones.LEAVE_EVERY = 900        -- a zone may be left at the first turn-in after each quarter of an hour
 Zones.MIN_STAY = 600           -- a zone is not visited for less than this (the zone on screen may be: we are in it already)
@@ -1060,6 +1063,40 @@ Zones.SEAM_NEAR = 300          -- yards: stops of the two sides this close to ea
 Zones.SEAM_ROUNDS = 40         -- search rounds over the stretch (it starts as the itinerary has it)
 Zones.SEAM_WORK = 250000       -- work units at most for that search
 Zones.SEAM_GAIN = 0.005        -- a new way across is taken when the itinerary earns this much more; the one on screen stays while it earns no less
+
+--- A plan's best XP per hour over a visit the itinerary may make: the best "XP so far / time so far"
+--- over its steps, the time (trip included) floored at Zones.MIN_STAY. 0 for a plan with no XP.
+function Zones.StayRate(plan)
+    local best = 0
+    for _, step in ipairs(plan and plan.steps or {}) do
+        if (step.xp or 0) > 0 then
+            local rate = step.cumXP / math.max(step.t, Zones.MIN_STAY)
+            if rate > best then best = rate end
+        end
+    end
+    return best * 3600
+end
+
+--- The ranked zones the itinerary may use under Zones.ITINERARY_PICK = "stay": the
+--- Zones.ITINERARY_ZONES best by Zones.StayRate (ties by the ranking's order). The shown zone is
+--- in whatever its rate, as under "score" (where it takes a place when it is among the first).
+--- Returns { [map] = true }.
+function Zones.PickByStay(ranked, opts)
+    local list = {}
+    for i, z in ipairs(ranked or {}) do
+        local plan = (z.map == opts.shown and opts.plan) or z.plan
+        if plan and #plan.steps > 0 then
+            list[#list + 1] = { map = z.map, rate = Zones.StayRate(plan), i = i }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.rate ~= b.rate then return a.rate > b.rate end
+        return a.i < b.i
+    end)
+    local out = {}
+    for i = 1, math.min(#list, Zones.ITINERARY_ZONES) do out[list[i].map] = true end
+    return out
+end
 
 -- Step indices after which a plan may be left: its best moment, the first turn-in after each
 -- quarter of an hour, and its end.
@@ -1485,9 +1522,11 @@ function Zones.Itinerary(state, ctx, ranked, opts)
     opts = opts or {}
     local H = Zones.HORIZON
     local zones = {}
+    local picked = Zones.ITINERARY_PICK == "stay" and Zones.PickByStay(ranked, opts) or nil
     for _, z in ipairs(ranked or {}) do
         local plan = (z.map == opts.shown and opts.plan) or z.plan
-        if plan and #plan.steps > 0 and (#zones < Zones.ITINERARY_ZONES or z.map == opts.shown) then
+        if plan and #plan.steps > 0 and (z.map == opts.shown
+            or (picked and picked[z.map]) or (not picked and #zones < Zones.ITINERARY_ZONES)) then
             zones[#zones + 1] = { map = z.map, plan = plan }
         end
     end
