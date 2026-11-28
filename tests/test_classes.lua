@@ -548,10 +548,11 @@ H.suite("Class quests (real data)", function()
     test("a paladin chain through a quest no Forever player has seen is planned to its end", function()
         -- A Strange Artifact (78088) > ... > A Second Opinion (78090, not seen in Forever) >
         -- Earning Your Salt (78091, seen) > It Must Be Destroyed (78092); quests of level 30,
-        -- offered from level 26 (they are red before)
+        -- offered from level 26 (they are red before). Planned at 30: below it the last quest waits
+        -- for red mobs (a level 34 mob stands by the Motes of Mannoroth in Ashenvale, Cost.RED_MOB)
         local ns = E.installGame({ questiedb = M.questieDB("Alliance", "PALADIN") })
         M.set("UnitClass", function() return "Paladin", "PALADIN", 2 end)
-        M.set("UnitLevel", function() return 26 end)
+        M.set("UnitLevel", function() return 30 end)
         M.set("UnitXP", function() return 0 end)
         M.set("UnitXPMax", function() return 20000 end)
         M.set("LevelScoutDB", nil)

@@ -749,6 +749,46 @@ function Merge.Npc(id)
         concat(order, " ") }, "|")
 end
 
+--- NPC ids under this are the original game's. QuestieDB also carries NPCs of other versions of the game
+--- (Season of Discovery, Wrath, retail) next to Forever's own; such an NPC counts for the red-mob check only
+--- when ForeverDB saw it in Forever, or it belongs to one of Forever's own areas (FOREVER_AREA_FROM on: the
+--- original game's areas end near 3,500, QuestieDB's own stand-ins at 10,074; Riverglades is 16591).
+Merge.CLASSIC_NPC_TOP = 20000
+Merge.FOREVER_AREA_FROM = 15000
+
+local MOB_KEYS = { "rank", "npcFlags", "friendlyToFaction", "zoneID" }
+
+--- The NPCs that may be regular mobs, by the uiMaps they stand on (Data.BuildIndex, once): QuestieDB's NPCs of
+--- rank 0, with no services (npcFlags 0), friendly to neither faction, of the original game or confirmed as
+--- above. `put(map, id)` for the map of the NPC's own zone (QuestieDB's zoneID) and each map ForeverDB saw it on.
+function Merge.MobNpcMaps(put, checkpoint)
+    local ids = L.Npc.GetAllIds()
+    for i = 1, #ids do
+        local id = ids[i]
+        local p = L.Npc.GetAll(id, MOB_KEYS)
+        if p and (p[1] or 0) == 0 and (p[2] or 0) == 0 and (p[3] == nil or p[3] == "") then
+            local area = p[4] or 0
+            if id < Merge.CLASSIC_NPC_TOP or area >= Merge.FOREVER_AREA_FROM
+                or F.npcLv[id] or F.qfNpcNames[id] or F.qfNpcSpots[id] then
+                local map = uiMapOf(area)
+                if map then put(map, id) end
+                for token in (F.qfNpcSpots[id] or ""):gmatch("%S+") do
+                    local n = tonumber(token, 36)
+                    if n then put(floor(n / 1e6), id) end
+                end
+            end
+        end
+        if checkpoint and i % 250 == 0 then checkpoint() end
+    end
+end
+
+--- QuestieDB's cache of the NPC fields read for the red-mob check, handed back (as ReleaseQuestCache does).
+function Merge.ReleaseNpcCache()
+    if rawget(_G, "Questie") or rawget(_G, "QuestieLoader") then return false end
+    if type(L) ~= "table" or type(L.InvalidateCache) ~= "function" then return false end
+    return (pcall(L.InvalidateCache, "Npc"))
+end
+
 --- The dungeon (its id in the dungeon table, world.dungeons) an NPC or object (kind "npc" or
 --- "object") stands in, from the areas of its QuestieDB spawns: nil when it has a spawn outside
 --- every dungeon, or none known. Needs Merge.DungeonsFrom (the index) to have run.

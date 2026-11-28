@@ -39,7 +39,11 @@ decode (native in the game), so nothing is read twice.
 milliseconds) reads only what it needs of each quest through `Merge.QuestIndex`: zone, starters,
 prerequisites, start spots, and what the XP estimates and dungeon lists need (level, XP, kind,
 area). It builds no quest record. It does build the records of the NPCs and objects that start
-quests (to know where they stand). At its end it computes `world.xpEstimate` and
+quests (to know where they stand). It also reads, for every NPC, QuestieDB's rank, npcFlags,
+friendlyToFaction and zoneID, to learn which may be regular hostile mobs and on which maps they stand
+(`Merge.MobNpcMaps`; the red-mob check reads their records per map, `Data.MobSpawns`), and hands back
+QuestieDB's cache of those NPC fields too (`InvalidateCache("Npc")`, not when Questie itself is
+loaded). At its end it computes `world.xpEstimate` and
 `world.dungeons`, parses QuestieDB's drop-rate tables once, and hands back QuestieDB's cache of
 the quest fields it read (`LibQuestieDB.InvalidateCache("Quest")`; not when Questie itself is
 loaded, which reads those quests all session). Reading `world.xpEstimate` or `world.dungeons`
