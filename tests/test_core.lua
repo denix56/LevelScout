@@ -514,8 +514,9 @@ H.suite("Planner", function()
         eq(turnin.xp, 1234)
     end)
 
-    test("a red quest waits for later until you take it; once complete it is turned in", function()
+    test("a red quest waits until it is orange, also once you take it; once complete it is turned in", function()
         local ns = load(function(data)
+            data.quests[10] = nil -- (Slow Crawl's kills would make level 10 reachable from level 8)
             data.quests[30] = quest({ name = "Preserving Knowledge", level = 14, min = 6, xp = 9000, starts = "n100", ends = "n100",
                 objectives = "c206:5:C" })
             data.quests[32] = quest({ name = "Red High Wolves", level = 14, min = 6, xp = 9000, starts = "n100", ends = "n100",
@@ -530,14 +531,23 @@ H.suite("Planner", function()
         for _, e in ipairs(fresh.lists.later) do if e.id == 30 then entry = e end end
         ok(entry, "listed under Later")
         eq(entry.needLevel, 10, "yellow-orange again at level 10")
-        local function red(extra)
+        local function red(extra, st)
             local e = { id = 30, level = 14, isComplete = false, objectives = { { have = 0, need = 5, finished = false } } }
             for k, v in pairs(extra or {}) do e[k] = v end
-            return plan({ log = { e } })
+            local s = { log = { e } }
+            for k, v in pairs(st or {}) do s[k] = v end
+            return plan(s)
         end
         local taken = red()
-        ok(indexOf(taken, "T:30") and indexOf(taken, "W:m206"), "taken: planned whatever its level")
-        ok(not has(listed(taken.lists.later), 30), "and not listed under Later")
+        eq(indexOf(taken, "T:30"), nil, "taken but red: level 10 is out of reach")
+        ok(has(listed(taken.lists.later), 30), "listed under Later")
+        -- level 10 is 100 XP away: worked and turned in after the level-up, and the step says why it waits
+        local soon = red(nil, { level = 9, xp = 5300, xpMax = 5400 })
+        local up
+        for i, step in ipairs(soon.steps) do if step.levelUp then up = i; break end end
+        local w, t = indexOf(soon, "W:m206"), indexOf(soon, "T:30")
+        ok(up and w and t and up < w and w < t, "worked and turned in after level 10")
+        eq(soon.steps[w].needLevel, 10, "its work says why it waits")
         local failed = red({ isFailed = true })
         eq(indexOf(failed, "T:30"), nil, "failed: it has to be taken again, so it waits")
         ok(has(listed(failed.lists.later), 30), "failed: listed under Later")
@@ -550,54 +560,45 @@ H.suite("Planner", function()
         ok(indexOf(plan({ level = 10 }), "P:30"), "four levels above is orange: planned")
     end)
 
-    test("a red quest comes along when its work is in a camp another quest visits anyway", function()
-        local function world(objectives, extra)
-            return load(function(data)
-                data.quests[31] = quest({ name = "Red But Same Mobs", level = 14, min = 6, xp = 4000, starts = "n100", ends = "n100",
-                    objectives = objectives })
-                if extra then extra(data) end
-            end)
-        end
+    test("a red quest is not done at today's level because another quest kills its mobs: it waits until it is orange", function()
+        -- (without Slow Crawl, whose kills would make level 10 reachable from level 8)
+        local ns = load(function(data)
+            data.quests[10] = nil
+            data.quests[31] = quest({ name = "Red But Same Mobs", level = 14, min = 6, xp = 4000, starts = "n100", ends = "n100",
+                objectives = "c200:6:C" })
+        end)
         -- level 8; quest level 14 is red. Its boars are the ones the orange-or-lower Boars quest kills
-        local ns = world("c200:6:C")
-        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
-        ok(indexOf(plan, "P:31") and indexOf(plan, "T:31"), "same mobs: taken along")
-        local later = {}
-        for _, e in ipairs(plan.lists.later) do later[e.id] = true end
-        ok(not later[31])
-        local stop = plan.steps[indexOf(plan, "W:m200")]
-        local ids = {}
-        for _, q in ipairs(stop.quests) do ids[q.id] = true end
-        ok(ids[1] and ids[31], "one boar stop for both")
-        -- different mobs, but standing in the same camp
-        local same = world("c207:4:C", function(data) data.npcs[207] = "Boar Matriarch|9|9|0|0||" .. S(1, 60.2, 50.4) end)
-        ok(indexOf(same.Zones.PlanZone(1, same.Zones.Context(state())), "P:31"), "same spot: taken along")
-        -- half of it is with our mobs, the other half elsewhere: it still comes along
-        local half = world("c200:6:C;c208:4:C", function(data) data.npcs[208] = "Hermit Boar|9|9|0|0||" .. camp(1, 10, 90) end)
-        ok(indexOf(half.Zones.PlanZone(1, half.Zones.Context(state())), "P:31"))
-        -- most of it is elsewhere: it waits
-        local far = world("c200:6:C;c208:4:C;c209:4:C", function(data)
-            data.npcs[208] = "Hermit Boar|9|9|0|0||" .. camp(1, 10, 90)
-            data.npcs[209] = "Lost Boar|9|9|0|0||" .. camp(1, 90, 10)
-        end)
-        eq(indexOf(far.Zones.PlanZone(1, far.Zones.Context(state())), "P:31"), nil)
-        -- an item that drops from several kinds of mob is taken from the kind we already kill
-        local drops = world("i310:3:C", function(data)
-            data.npcs[211] = "Tusker|8|8|0|0||" .. camp(1, 20, 20, 12)      -- a bigger camp, but nobody sends us there
-            data.items[310] = "Old Tome|211:50:f 200:50:f||"
-        end)
-        local tomes = drops.Zones.PlanZone(1, drops.Zones.Context(state()))
-        ok(indexOf(tomes, "P:31"), "its tomes drop from our boars: taken along")
-        eq(indexOf(tomes, "W:m211"), nil, "not from the other mob that also drops them")
-        -- its own mobs are too strong: it waits whatever else is there
-        local strong = world("c200:6:C;c203:2:C")
-        eq(indexOf(strong.Zones.PlanZone(1, strong.Zones.Context(state())), "P:31"), nil)
+        local p = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        eq(indexOf(p, "P:31"), nil)
+        eq(indexOf(p, "T:31"), nil)
+        local entry
+        for _, e in ipairs(p.lists.later) do if e.id == 31 then entry = e end end
+        ok(entry, "listed under Later")
+        eq(entry.needLevel, 10)
+        -- level 10 is 100 XP away: accepted after the level-up, and every stop of its work comes after it too
+        local q = ns.Zones.PlanZone(1, ns.Zones.Context(state({ level = 9, xp = 5300, xpMax = 5400 })))
+        local up
+        for i, step in ipairs(q.steps) do if step.levelUp then up = i; break end end
+        local at = indexOf(q, "P:31")
+        ok(up and at and up < at, "accepted after the level-up")
+        eq(q.steps[at].needLevel, 10)
+        local worked = 0
+        for i, step in ipairs(q.steps) do
+            for _, qq in ipairs(step.quests) do
+                if qq.id == 31 and step.kind == "work" then
+                    worked = worked + 1
+                    ok(i > up, "its work (a shared boar stop or its own) comes after the level-up")
+                end
+            end
+        end
+        ok(worked > 0, "its boars are worked")
     end)
 
-    test("a red quest with no required level in the data is not taken along: the game won't give it yet", function()
+    test("a red quest with no required level in the data cannot be taken until 4 below its level", function()
         -- Forever's WANTED: Ghostmaw: quest level 42, no required level known, a player finished it at 38
         local function world(q)
             return load(function(data)
+                data.quests[10] = nil
                 q.name, q.xp, q.starts, q.ends, q.objectives = "Red Unknown Min", 4000, "n100", "n100", "c200:6:C"
                 data.quests[31] = quest(q)
             end)
@@ -609,12 +610,13 @@ H.suite("Planner", function()
         eq(ns.Model.MinLevel(ns.Data.GetQuest(31)), 10, "4 below its level")
         local m = build(ns)
         eq({ m.status, m.blocked, m.needLevel }, { "later", true, 10 })
-        eq(indexOf(ns.Zones.PlanZone(1, ns.Zones.Context(state())), "P:31"), nil, "same mobs, but not taken along")
+        eq(indexOf(ns.Zones.PlanZone(1, ns.Zones.Context(state())), "P:31"), nil, "same mobs, but the game won't give it yet")
         ok(build(ns, 10).status ~= "later", "orange at 10: planned")
         -- a player finished it lower: it can be taken that low
         local seen = world({ level = 14, min = 0, lowest = 8 })
         eq(seen.Model.MinLevel(seen.Data.GetQuest(31)), 8)
-        ok(indexOf(seen.Zones.PlanZone(1, seen.Zones.Context(state())), "P:31"), "taken along as before")
+        eq(seen.Model.Build(31, seen.Zones.Context(state())).blocked, nil, "a player finished it at 8: it can be taken")
+        eq(indexOf(seen.Zones.PlanZone(1, seen.Zones.Context(state())), "P:31"), nil, "red all the same: it waits")
         -- a known required level is the data's
         local known = world({ level = 14, min = 6 })
         eq(known.Model.MinLevel(known.Data.GetQuest(31)), 6)
@@ -832,20 +834,133 @@ H.suite("Planner", function()
         eq(indexOf(failed, "T:10"), nil)
         ok(has(listed(failed.lists.skipped), 10), "failed: weighed as before, left out")
         -- the held route takes them all: a red quest, an escort and an elite quest, with the options off
-        local function ctx(log) return ns.Zones.Context(state({ routeElite = false, log = log })) end
+        -- (level 9, 100 XP from level 10: quest 30, level 14, is red now and orange after the level-up)
+        local function ctx(log)
+            return ns.Zones.Context(state({ routeElite = false, log = log, level = 9, xp = 5300, xpMax = 5400 }))
+        end
         local base = ns.Zones.PlanZone(1, ctx({}))
         local log = { entry(30, { level = 14, objectives = { { have = 0, need = 5, finished = false } } }), entry(40), entry(6) }
         local held = ns.Zones.PlanZone(1, ctx(log), base.order, nil, { hold = true })
         for _, k in ipairs({ "T:30", "T:40", "T:6" }) do ok(indexOf(held, k), k .. " is held") end
-        local seeded, kept = {}, {}
-        for _, k in ipairs(base.order) do seeded[k] = true end
+        local up
+        for i, step in ipairs(held.steps) do if step.levelUp then up = i; break end end
+        ok(up and indexOf(held, "T:30") > up, "the red one is turned in after the level-up")
+        -- (quest 30's own stops are left out: untaken, the base plan may plan it after the level-up, and once taken it has no accept)
+        local own = { ["P:30"] = true, ["W:m206"] = true, ["W:m206#30"] = true, ["T:30"] = true }
+        local seeded, expected, kept = {}, {}, {}
+        for _, k in ipairs(base.order) do
+            if not own[k] then seeded[k] = true; expected[#expected + 1] = k end
+        end
         for _, k in ipairs(held.order) do if seeded[k] then kept[#kept + 1] = k end end
-        eq(kept, base.order, "the route held stays in its order")
+        eq(kept, expected, "the route held stays in its order")
         -- a quest of another zone is the business of that zone's plan
         local other = { entry(20, { objectives = { { have = 0, need = 6, finished = false } } }) }
         local one = ns.Zones.PlanZone(1, ns.Zones.Context(state({ log = other })))
         eq({ indexOf(one, "T:20"), indexOf(one, "W:m210") }, {})
         ok(indexOf(ns.Zones.PlanZone(2, ns.Zones.Context(state({ log = other, map = 2 }))), "T:20"))
+    end)
+
+    test("the held route moves a taken red quest's work after the level-up it waits for", function()
+        local ns = load(function(data)
+            data.quests[30] = quest({ name = "Preserving Knowledge", level = 14, min = 6, xp = 9000, starts = "n100", ends = "n100",
+                objectives = "c206:5:C" })
+            data.npcs[206] = "Librarian|9|9|0|0||" .. camp(1, 15, 85)
+        end)
+        -- level 9, 100 XP from level 10: quest 30 (level 14) is red until then. Boars is done (800 XP): its
+        -- turn-in levels us up, so the work for quest 30 goes after it, and the rest of the route stays as it was
+        local log = {
+            { id = 30, level = 14, isComplete = false, objectives = { { have = 0, need = 5, finished = false } } },
+            { id = 1, isComplete = true, objectives = {} },
+        }
+        local ctx = ns.Zones.Context(state({ level = 9, xp = 5300, xpMax = 5400, log = log }))
+        local seed = { "W:m206", "T:30", "T:1", "P:4", "W:o400", "T:4" }
+        local p = ns.Zones.PlanZone(1, ctx, seed, nil, { hold = true })
+        local up
+        for i, step in ipairs(p.steps) do if step.levelUp then up = i; break end end
+        local w, t, one = indexOf(p, "W:m206"), indexOf(p, "T:30"), indexOf(p, "T:1")
+        ok(up and w and t and one, "all of it is in the route")
+        ok(one < w, "Boars is turned in first")
+        ok(up < w, "the work comes after the level-up")
+        ok(w < t, "and the turn-in after the work")
+        local rest = {}
+        for _, k in ipairs(p.order) do
+            if k == "T:1" or k == "P:4" or k == "W:o400" or k == "T:4" then rest[#rest + 1] = k end
+        end
+        eq(rest, { "T:1", "P:4", "W:o400", "T:4" }, "the rest of the route keeps its order")
+        eq(ns.Zones.RouteBroken(seed, p, {}), nil, "the route still holds")
+    end)
+
+    test("a held route adds quests to reach the level a taken red quest waits for, and nothing when it cannot", function()
+        local ns = load(function(data)
+            data.quests[10] = nil -- (Slow Crawl's kills would make level 10 reachable from level 8)
+            data.quests[30] = quest({ name = "Preserving Knowledge", level = 14, min = 6, xp = 9000, starts = "n100", ends = "n100",
+                objectives = "c206:5:C" })
+            data.npcs[206] = "Librarian|9|9|0|0||" .. camp(1, 15, 85)
+        end)
+        local log = { { id = 30, level = 14, isComplete = false, objectives = { { have = 0, need = 5, finished = false } } } }
+        local seed = { "W:m206", "T:30" }
+        local function plan(extra)
+            extra.log = log
+            return ns.Zones.PlanZone(1, ns.Zones.Context(state(extra)), seed, nil, { hold = true })
+        end
+        -- (a) level 10 is 400 XP away: quests are added until the route gets there, and the red one goes after them
+        local a = plan({ level = 9, xp = 5000, xpMax = 5400 })
+        local up
+        for i, step in ipairs(a.steps) do if step.levelUp then up = i; break end end
+        local w = indexOf(a, "W:m206")
+        ok(indexOf(a, "T:30"), "the taken quest is in the route")
+        ok(up and w and up < w, "its work comes after the level-up")
+        ok(#a.order > 2, "quests were added")
+        local before
+        for i = 1, (w or 1) - 1 do
+            if a.order[i]:find("^T:") and a.order[i] ~= "T:30" then before = true end
+        end
+        ok(before, "some other quest is turned in before it")
+        eq(ns.Zones.RouteBroken(seed, a, {}), nil, "the route still holds")
+        -- (b) level 10 is 9,900 XP away and everything the world has is about 7,200: nothing is added for nothing
+        local b = plan({ level = 8 })
+        eq(#b.order, 0, "nothing added for nothing")
+        ok(has(listed(b.lists.later), 30), "it waits under Later")
+        eq(ns.Zones.RouteBroken(seed, b, {}), 30, "the held route is broken: planned again")
+    end)
+
+    test("a quest whose work is near a red regular mob waits for the level at which it is not red", function()
+        local STALKER = "Ridge Stalker|14|14|0|0||"
+        local function world(npc)
+            return load(function(data) if npc then data.npcs[207] = npc end end)
+        end
+        local function build(ns, level) return ns.Model.Build(4, ns.Zones.Context(state({ level = level }))) end
+        -- the Statues stop is at about (40.5, 60); the stalkers are 11 to 18 yards from it
+        local ns = world(STALKER .. camp(1, 41, 61, 3))
+        local m = build(ns, 8)
+        eq({ m.status, m.needLevel, m.detail }, { "later", 10, "red mobs where it is done" })
+        eq(m.blocked, nil, "it can be accepted; the mobs are the trouble")
+        eq(build(ns, 10).status, "ok", "orange mobs at level 10")
+        -- not regular, or not a camp, or not near, or not known to be one level band
+        local variants = {
+            ["an elite"] = "Ridge Stalker|14|14|1|0||" .. camp(1, 41, 61, 3),
+            ["a friendly one"] = "Ridge Stalker|14|14|0|0|A|" .. camp(1, 41, 61, 3),
+            ["a vendor"] = "Ridge Stalker|14|14|0|128||" .. camp(1, 41, 61, 3),
+            ["too far"] = STALKER .. camp(1, 56, 60, 3),
+            ["two spots only"] = STALKER .. camp(1, 41, 61, 2),
+            ["levels 1 to 20"] = "Ridge Stalker|1|20|0|0||" .. camp(1, 41, 61, 3),
+        }
+        for what, npc in pairs(variants) do
+            eq(build(world(npc), 8).status, "ok", what .. " does not count")
+        end
+        -- where a quest is accepted or turned in is not where it is done: the Marshal gives and ends Statues
+        eq(build(world(STALKER .. camp(1, 49.5, 49.5, 3)), 8).status, "ok", "mobs at the pickup do not count")
+        -- in a plan: 100 XP from level 10, accepted and worked after the level-up
+        local p = ns.Zones.PlanZone(1, ns.Zones.Context(state({ level = 9, xp = 5300, xpMax = 5400 })))
+        local up
+        for i, step in ipairs(p.steps) do if step.levelUp then up = i; break end end
+        local pick, work = indexOf(p, "P:4"), indexOf(p, "W:o400")
+        ok(up and pick and work and up < pick and up < work, "after the level-up")
+        eq(p.steps[pick].needLevel, 10)
+        eq(p.steps[work].needLevel, 10)
+        -- the data: regular mobs of the plain world
+        local base = world(nil)
+        eq(base.Data.MobSpawns(1).n, 13, "7 boars and 6 high wolves: no snails (2 spots), ogre (elite), givers or ghost")
     end)
 
     test("a held route turns in a quest complete in the log inside the planning window, soon", function()
