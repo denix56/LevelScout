@@ -680,7 +680,8 @@ H.suite("Itinerary (real data)", function()
     test("the trip from one zone to the next is corrected by the learned travel factor", function()
         -- the same zone plans, and a step-time model that says all travel takes `factor` times as long.
         -- The two-hour plan can fill the horizon to the second, so a big factor may leave no room for
-        -- the second zone on some data builds: take the largest factor that keeps it.
+        -- the second zone on some data builds, or tip the choice of it: take the largest factor that
+        -- keeps the same way through the zones.
         -- (without the credit for quests under way at the horizon: with it, a slower trip can
         -- tip a close call between two second zones, and this test is about the trip alone)
         ns.Zones.END_CREDIT = false
@@ -693,11 +694,15 @@ H.suite("Itinerary (real data)", function()
             it = ns.Zones.Itinerary(state, ctx, ranked)
         end
         local slow, factor
-        for _, f in ipairs({ 1.5, 1.2, 1.05 }) do
+        local function same(x)
+            return x and #x.segments >= 2 and it and #it.segments >= 2 and x.segments[1].map == it.segments[1].map
+                and x.segments[2].map == it.segments[2].map and x.segments[1].leaveKey == it.segments[1].leaveKey
+        end
+        for _, f in ipairs({ 1.5, 1.2, 1.05, 1.02 }) do
             ctx.stepModel = { v = ns.Learn.STEP_VERSION, n = 5, w = { 0, 0, 0, 0, math.log(f), 0, 0, 0, 0 } }
             slow, factor = ns.Zones.Itinerary(state, ctx, ranked), f
             ctx.stepModel = nil
-            if slow and #slow.segments >= 2 then break end
+            if same(slow) then break end
         end
         ns.Zones.END_CREDIT, ns.Zones.HORIZON = true, horizon
         ok(it and #it.segments >= 2, "an itinerary with a trip")

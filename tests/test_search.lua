@@ -17,8 +17,9 @@ local function data()
     return loaded
 end
 
--- Who the tests plan for: by default a level 22 paladin in Redridge (no quest there waits for a
--- later level); opts.who another character, opts.zone the zone to plan (default: where they stand).
+-- Who the tests plan for: by default a level 22 paladin in Redridge (one red quest there waits for 23;
+-- the test of a zone without such quests plans the paladin at 23); opts.who another character,
+-- opts.zone the zone to plan (default: where they stand).
 -- opts.after(sc, result, seen) runs right after the search, before the route is tidied; opts.trace
 -- records the search's frames; opts.warm marks the search as warm. Returns the plan and what the
 -- wrapper saw.
@@ -688,18 +689,20 @@ H.suite("Search", function()
         local zone
         for _, z in ipairs(GATE_ZONES) do
             local off = plan({ ["Planner.IMPROVE_GATES"] = false }, 1, { who = MAGE, zone = z, trace = true })
-            if off.trace[1].score == 0 then zone = z; break end
+            -- (a zone with nothing to do also scores 0: the mage has no route in Dun Morogh)
+            if off.trace[1].score == 0 and #off.steps > 0 then zone = z; break end
         end
         ok(zone, "off: the greedy route's improve left a quest before its level in one of the zones (the data tests the case)")
         local on = plan({}, 1, { who = MAGE, zone = zone, trace = true })
         eq(on.trace[1].kind, "start")
         ok(on.trace[1].score > 0, "on: the start route scores")
         -- Unsearched: a quest that waits without the fix is in the route with it. (Dropping slow
-        -- quests can push the level-up back too, so this zone need not be the one above.)
+        -- quests can push the level-up back too, so this zone need not be the one above. Without the
+        -- red-mob rule, Cost.RED_MOB_YARDS: with it, none of these zones shows the case.)
         local kept
         for _, z in ipairs(GATE_ZONES) do
-            local plainOn = plan({}, 0, { who = MAGE, zone = z })
-            local plainOff = plan({ ["Planner.IMPROVE_GATES"] = false }, 0, { who = MAGE, zone = z })
+            local plainOn = plan({ ["Cost.RED_MOB_YARDS"] = 0 }, 0, { who = MAGE, zone = z })
+            local plainOff = plan({ ["Planner.IMPROVE_GATES"] = false, ["Cost.RED_MOB_YARDS"] = 0 }, 0, { who = MAGE, zone = z })
             local waits, routed = {}, {}
             for _, e in ipairs(plainOn.lists.later) do waits[e.id] = true end
             for _, step in ipairs(plainOn.steps) do
@@ -725,14 +728,15 @@ H.suite("Search", function()
             return improve(self, passes, checkpoint, maxLen, guard)
         end
         local zone
+        -- (without the red-mob rule, Cost.RED_MOB_YARDS: with it, none of these zones shows the case)
         local fine, err = pcall(function()
             for _, z in ipairs(GATE_ZONES) do
                 broken = nil
-                plan({ ["Planner.TIDY_GATES"] = false }, 0, { who = MAGE, zone = z })
+                plan({ ["Planner.TIDY_GATES"] = false, ["Cost.RED_MOB_YARDS"] = 0 }, 0, { who = MAGE, zone = z })
                 if broken then zone = z; break end
             end
             broken = nil
-            if zone then plan({}, 0, { who = MAGE, zone = zone }) end
+            if zone then plan({ ["Cost.RED_MOB_YARDS"] = 0 }, 0, { who = MAGE, zone = zone }) end
         end)
         R.improve = improve
         ok(fine, tostring(err))
@@ -741,8 +745,10 @@ H.suite("Search", function()
     end)
 
     test("gates: a zone without quests for a later level is planned exactly as without the fixes", function()
-        local a = plan({}, 30)
-        local b = plan({ ["Search.MEND_GATES"] = false, ["Planner.IMPROVE_GATES"] = false }, 30)
+        -- (at 23: at 22 a red quest of Redridge waits for 23, since red quests are no longer taken along)
+        local who = { level = 23, faction = "Alliance", class = "PALADIN", race = 1, map = 1433, x = 0.30, y = 0.44 }
+        local a = plan({}, 30, { who = who })
+        local b = plan({ ["Search.MEND_GATES"] = false, ["Planner.IMPROVE_GATES"] = false }, 30, { who = who })
         eq(table.concat(a.order, " "), table.concat(b.order, " "))
         eq(stepsText(a), stepsText(b))
         eq(a.work, b.work, "not even a level profile more")
