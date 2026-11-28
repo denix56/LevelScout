@@ -999,9 +999,15 @@ H.suite("Planner", function()
         for i, k in ipairs(seedA) do last[i] = k end
         last[#last + 1] = "T:50"
         eq(indexOf(plan(last), "T:50"), 1, "in the seed after the window: brought forward")
-        -- inside the window already: where it is
+        -- inside the window already, a few steps on, with the Scout next to us: brought to the sooner place
+        -- (Planner.HOLD_SOONER); off, where it is
         local third = { "P:1", "P:4", "T:50", "P:6", "P:51", "W:m200", "W:o400", "T:1", "T:4", "W:m202", "T:6", "W:m205", "T:51" }
-        eq(indexOf(plan(third), "T:50"), 3, "in the seed inside the window: stays")
+        local sooner = plan(third)
+        eq(indexOf(sooner, "T:50"), 1, "in the seed inside the window, the Scout here: first")
+        eq(order(sooner, inSeed), seedA, "the seed's other steps keep their order")
+        P.HOLD_SOONER = false
+        eq(indexOf(plan(third), "T:50"), 3, "HOLD_SOONER off: in the seed inside the window, stays")
+        P.HOLD_SOONER = true
         -- the route passes the Scout early: a place a little dearer but sooner wins with HOLD_EARLY, not without
         local seedE = { "P:1", "P:4", "P:6", "P:51", "W:m205", "T:51", "W:m200", "W:o400", "T:1", "T:4", "W:m202", "T:6" }
         P.HOLD_WINDOW = 0
@@ -1011,6 +1017,10 @@ H.suite("Planner", function()
         P.HOLD_EARLY = 0
         local cheapest = plan(seedE)
         eq(indexOf(cheapest, "T:50"), indexOf(cheapest, "P:51") + 1, "HOLD_EARLY 0: the cheapest place inside the window")
+        -- inside the window already, first: a cheaper place later does not move it back
+        local firstE = { "T:50" }
+        for _, k in ipairs(seedE) do firstE[#firstE + 1] = k end
+        eq(indexOf(plan(firstE), "T:50"), 1, "HOLD_EARLY 0, first in the seed: never moved later")
     end)
 
     test("a taken quest whose turn-in no database knows is turned in at its giver", function()
