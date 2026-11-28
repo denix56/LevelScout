@@ -50,8 +50,10 @@ loaded, which reads those quests all session). Reading `world.xpEstimate` or `wo
 before the index exists builds the index on the spot.
 
 **Startup.** `Data.Init` checks that `LibQuestieDB` exists, that `RequireContract(4)` passes
-and that the entity and support API is there (`Merge.Check`). If not, `Data.status` says what is
-missing (states `questiedb-missing`, `questiedb-version`, `questiedb-broken`), one chat message
+(QuestieDB accepts any contract from its `minSupportedContract` up to its own `contractVersion`,
+so a newer QuestieDB with additive changes, such as 1.1.7's contract 5 pet food tables, still
+passes) and that the entity and support API is there (`Merge.Check`). If not, `Data.status`
+says what is missing (states `questiedb-missing`, `questiedb-version`, `questiedb-broken`), one chat message
 is printed at login, and the addon stays inert.
 
 **Tests.** Unit tests give Data ready-made records in `ns.data.quests`, `npcs`, `objects`,
