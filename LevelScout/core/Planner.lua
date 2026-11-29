@@ -67,6 +67,11 @@ Planner.HOLD_EARLY = 1         -- held route: the share of such a turn-in's XP c
                                -- place inside the window
 Planner.HOLD_SOONER = true     -- held route: such a turn-in inside the window already moves to an earlier place worth more
                                -- (the same cost as above); false = it stays where it is, as before
+Planner.HOLD_HERE = true       -- held route: work we stand at (Planner.Where) that the route does after a stop elsewhere
+                               -- comes to its front when that costs little (HOLD_HERE_GIVE); false = as before
+Planner.HOLD_HERE_YARDS = 200  -- yards from a stop of work's point within which we are at it (a camp: its densest
+                               -- 150-yard cell and the eight around it, see Geo.Cluster); twice as far is elsewhere
+Planner.HOLD_HERE_GIVE = 0.1   -- held route: the most the route may grow for it, as a share of that work's own seconds
 -- The hearthstone (describe; docs/planner.md, "The hearthstone"): off until benched.
 Planner.HEARTH = true          -- use the hearthstone on the route (ctx.stone, from state.hearth); benched "better"
 Planner.HEARTH_MIN_SAVE = 120  -- seconds: a leg goes by hearthstone only when that is at least this much quicker
@@ -364,6 +369,23 @@ local function gateOf(node)
     return node.quest and node.quest.gate or 0
 end
 Planner.GateOf = gateOf
+
+--- Where a stop is from us, for the held route's work we stand at (Planner.HOLD_HERE): "here" (a stop of
+--- work within HOLD_HERE_YARDS, an accept or turn-in within SAME_PLACE_YARDS), "away" (elsewhere: a stop of
+--- work more than twice HOLD_HERE_YARDS off, an accept or turn-in more than HOLD_HERE_YARDS, or on another
+--- continent) or nil (near, but neither: the band keeps a camp's stops from being shuffled while we move
+--- about in it). `work`: a stop of work; `yards`: its distance (nil: another continent). The plan asks with
+--- the route's stops (see `here` in Planner.Plan), the Engine with the steps on screen (nearbyLater).
+function Planner.Where(work, yards)
+    local R = Planner.HOLD_HERE_YARDS or 0
+    if not yards then return "away" end
+    if work then
+        if yards <= R then return "here" end
+        return yards > 2 * R and "away" or nil
+    end
+    if yards <= Planner.SAME_PLACE_YARDS then return "here" end
+    return yards > R and "away" or nil
+end
 
 -- Seconds at a stop and the XP it pays, `d` level-ups into the route.
 function R:value(node, skip, d)
@@ -1979,7 +2001,9 @@ end
 ---                 the bags; each goes to its cheapest place. A stop the player stands at is still
 ---                 brought forward (`front`). The turn-in of a quest complete in the log that is new
 ---                 to the route or after the first Planner.HOLD_WINDOW seconds goes inside that
----                 window (see `soon`). A quest of the seed that cannot be rebuilt is left out,
+---                 window (see `soon`). Work we stand at that the route does after a stop
+---                 elsewhere comes to its front when that costs little (Planner.HOLD_HERE, see
+---                 `here`). A quest of the seed that cannot be rebuilt is left out,
 ---                 as always (the Engine then plans again). A quest of the seed left before its level
 ---                 moves after it, and a quest you have taken for a later level gets quests added to
 ---                 reach it (Planner.REACH_GATES, see reachGates),
@@ -2498,6 +2522,51 @@ function Planner.Plan(zoneMap, ctx, opts)
         end
     end
 
+    -- The held route's work we stand at (opts.hold, Planner.HOLD_HERE): stops of work within HOLD_HERE_YARDS
+    -- that the route does after a stop elsewhere (Planner.Where) come to its front, after the stops we are at
+    -- already (they stay first), each at its cheapest place among them, when their quests allow it there
+    -- (accepted, their level reached: R:bounds) and the route then takes at most HOLD_HERE_GIVE of that work's
+    -- own seconds longer, with no quest left before its level. When the whole set costs more, the one furthest
+    -- down the route stays where it is and the rest is weighed again. Runs after `soon`: a complete turn-in it
+    -- put first goes back behind the work.
+    local function here()
+        local at = r.start.loc
+        if not at then return end
+        local route = r.route
+        local function where(n) return Planner.Where(n.kind == "W", Geo.Dist(at, n.loc)) end
+        -- (the stops we are at, at the front of the route: k is the last of them)
+        local k = 1
+        while k < #route and where(route[k + 1]) == "here" do k = k + 1 end
+        local list, away = {}, false
+        for i = k + 1, #route do
+            local n = route[i]
+            local w = where(n)
+            if w == "away" then
+                away = true
+            elseif w == "here" and away and n.kind == "W" and not n.dungeon and (r:bounds(n)) <= k then
+                list[#list + 1] = n
+            end
+        end
+        if #list == 0 then return end
+        local was = {}
+        for i, n in ipairs(route) do was[i] = n end
+        local T0, broken = r:prefix(opts.overhead).T[#route], r:brokenGate() ~= nil
+        while #list > 0 do
+            for j, n in ipairs(list) do
+                r:unplace(n)
+                r:place(n, (r:best(n, k, k + j - 1)))
+            end
+            local c = r:prefix(opts.overhead)
+            local own = 0 -- (the work's own seconds at its new places)
+            for i = k + 1, k + #list do own = own + c.T[i] - c.T[i - 1] - r:tt(route[i - 1], route[i]) end
+            if c.T[#route] - T0 <= (Planner.HOLD_HERE_GIVE or 0) * own and (broken or not r:brokenGate()) then return end
+            -- (back as it was, without the stop furthest down the route)
+            for i, n in ipairs(was) do route[i] = n end
+            r:reindex(1)
+            list[#list] = nil
+        end
+    end
+
     if opts.seed then rebuild(opts.seed) end
 
     if exact then
@@ -2511,6 +2580,8 @@ function Planner.Plan(zoneMap, ctx, opts)
         if next(new) then fill(0, nil, false, nil, new) end
         -- (a quest complete in the log: its turn-in inside the window, soon; see `soon`)
         if (Planner.HOLD_WINDOW or 0) > 0 then soon(new) end
+        -- (work we stand at: to the front, see `here`)
+        if Planner.HOLD_HERE then here() end
     elseif ctx.chain then
         fillChain()
     elseif border then

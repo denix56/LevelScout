@@ -843,6 +843,62 @@ H.suite("Engine and window (real data)", function()
         ok(M.settle())
         eq(ns.Engine.chardb.seam, nil, "choosing a zone forgets the way across")
     end)
+
+    test("standing at work further down the held route asks for a plan once; done there, the route moves on at once", function()
+        local ns, _, shown, _, stand = E.wayfinding()
+        local view, Geo = ns.Engine.view, ns.Geo
+        local real = view.plan
+        -- a route as the window has it: a turn-in in Goldshire, then the kobolds of Kobold Camp Cleanup
+        -- (in the log, 3/10) in Northshire, then its turn-in; we stand among the kobolds
+        local function route(order, steps) return { order = order, steps = steps } end
+        local GOLDSHIRE, KOBOLDS, MCBRIDE = Geo.Loc(1429, 42.2, 65.9), Geo.Loc(1429, 48.4, 39.0), Geo.Loc(1429, 48.9, 41.6)
+        local function kobolds(work)
+            local s = { kind = "work", loc = KOBOLDS, quests = { { id = 7 } }, parts = { { quest = 7, index = 1 } } }
+            for k, v in pairs(work or {}) do s[k] = v end
+            return s
+        end
+        local away = { kind = "turnin", loc = GOLDSHIRE, quests = { { id = 33 } } }
+        local turnin = { kind = "turnin", loc = MCBRIDE, quests = { { id = 7 } } }
+        stand(1429, 0.485, 0.392)
+        eq(#M.timers, 0)
+        view.plan = route({ "T:33", "W:m6", "T:7" }, { away, kobolds(), turnin })
+        ns.Planner.HOLD_HERE = false
+        ns.Engine.TrackMove()
+        eq(#M.timers, 0, "HOLD_HERE off: nothing asked (no accept or turn-in within 40 yards)")
+        ns.Planner.HOLD_HERE = true
+        ns.Engine.TrackMove()
+        eq(#M.timers, 1, "a plan is asked for")
+        ok(M.settle())
+        view.plan = route({ "T:33", "W:m6", "T:7" }, { away, kobolds(), turnin })
+        ns.Engine.TrackMove()
+        eq(#M.timers, 0, "asked once while the log and the level stay the same")
+        -- work of a quest accepted after the stop elsewhere, or for a later level: nothing to ask for
+        view.plan = route({ "T:33", "P:99", "W:m99" },
+            { away, { kind = "accept", loc = MCBRIDE, quests = { { id = 99 } } }, kobolds({ quests = { { id = 99 } } }) })
+        ns.Engine.TrackMove()
+        eq(#M.timers, 0, "accepted later")
+        view.plan = route({ "T:33", "W:m98" }, { away, kobolds({ quests = { { id = 98 } }, needLevel = 40 }) })
+        ns.Engine.TrackMove()
+        eq(#M.timers, 0, "needs level 40")
+        -- the work first, as the plan brought it forward: its objectives finished, the next stop at once
+        view.plan = route({ "W:m6", "T:7" }, { kobolds(), turnin })
+        local objectives = C_QuestLog.GetQuestObjectives
+        C_QuestLog.GetQuestObjectives = function(id)
+            if id == 7 then
+                return { { text = "Kobold Vermin slain: 10/10", type = "monster", finished = true, numFulfilled = 10, numRequired = 10 } }
+            end
+            return objectives(id)
+        end
+        local n = #shown
+        M.fire("QUEST_LOG_UPDATE")
+        eq(view.plan.order, { "T:7" }, "the route moves on before the plan comes")
+        ok(#shown > n, "the waypoint moves")
+        near(shown[#shown].x, 0.489, 1e-6)
+        near(shown[#shown].y, 0.416, 1e-6)
+        C_QuestLog.GetQuestObjectives = objectives
+        view.plan = real
+        ok(M.settle())
+    end)
 end)
 
 H.suite("Hearthstone in the game", function()
