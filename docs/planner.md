@@ -1074,6 +1074,15 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     flight between them, and are used inside a continent too when the way without them takes
     `Travel.MIN_FOR_LINK` seconds or more (`Travel.CHAIN`; off: one crossing between continents).
     The times between the links are worked out once per set of flight points (`hops` in Travel.lua).
+  - Flights before ships (2026-11-29, the player: "always prefer flights to ships if it is possible to get
+    somewhere by flights rather ships"; `Travel.PREFER_FLIGHTS`): a ship (a link whose name starts with a word of
+    `Travel.SHIPS`, "Boat", "Zeppelin", "Airship", or has "ferry" in it; lifts, the tram and portals are not
+    ships) costs `Travel.SHIP_PENALTY` (300) seconds more when the way is chosen, so a flight is taken over a
+    ship when it is at most that much slower for each ship it does without. Two gates: with no flight point
+    known the penalty is 0 (the fastest way, as before), and when the way on land is a walk the links compete on
+    real seconds, so a ship is given up for a flight, never for a walk. Only the choice is penalised: `Seconds`
+    and `Route` report the real seconds of the way chosen. In `hops`, `between` holds the cost and `secs` the real
+    seconds; the penalty and which links are ships are part of `chainKey`. Off: the fastest way, as before.
   - Land masses (`world.travel.comps`, a grid of land-mass ids per continent): there is no walk
     between two land masses that links of our side join, directly or through a third (the
     mainland, Rut'theran Village and Teldrassil; for the Alliance the mainland and Feathermoon's
