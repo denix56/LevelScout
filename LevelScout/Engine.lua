@@ -1722,12 +1722,20 @@ function handlers.PARTY_KILL(_, targetGUID)
 end
 -- The player stands at an NPC whose accept or turn-in comes later in the route, after a stop
 -- somewhere else: plan again with those stops brought to the front (when their quest allows it
--- now: see Planner.Plan, opts.front). Each is asked for once until the log or the level changes.
+-- now: see Planner.Plan, opts.front). The player is at work the held route does later, after a stop
+-- elsewhere (Planner.HOLD_HERE, Planner.Where): plan again, and the held route's plan brings it forward
+-- itself when that costs little (see `here` in Planner.Plan). Each is asked for once until the log or
+-- the level changes.
 local function nearbyLater(loc, level)
     local view, plan = Engine.view, Engine.view.plan
     if view.status ~= "ready" or not (plan and plan.order) or pending or Async.IsRunning("plan") then return end
     local stamp = tostring(lastSignature) .. "@" .. tostring(level)
     local away, keys = false, nil -- away: a stop elsewhere comes first (the ones here are not next)
+    -- (work: `gone`, a stop elsewhere by Planner.Where comes first; `later`, quests accepted after it,
+    -- whose work cannot come before that)
+    local Planner = ns.Planner
+    local work = Engine.HOLD_ROUTE and Planner.HOLD_HERE and not plan.chain
+    local gone, later, asked = false, {}, nil
     for i, s in ipairs(plan.steps) do
         if not s.fromBag then
             local d = s.loc and Geo.Dist(loc, s.loc)
@@ -1738,10 +1746,28 @@ local function nearbyLater(loc, level)
                 keys = keys or {}
                 keys[#keys + 1] = plan.order[i]
             end
+            if work then
+                local key, where = plan.order[i], Planner.Where(s.kind == "work", d)
+                if where == "away" then
+                    gone = true
+                elseif where == "here" and gone and s.kind == "work" and key and frontAsked[key] ~= stamp
+                    and not (s.needLevel and level and s.needLevel > level) then
+                    local free = true
+                    for _, q in ipairs(s.quests or {}) do if later[q.id] then free = false end end
+                    if free then
+                        asked = asked or {}
+                        asked[#asked + 1] = key
+                    end
+                end
+                if gone and s.kind == "accept" then
+                    for _, q in ipairs(s.quests or {}) do later[q.id] = true end
+                end
+            end
         end
     end
-    if not keys then return end
-    for _, key in ipairs(keys) do frontAsked[key] = stamp end
+    if not (keys or asked) then return end
+    for _, key in ipairs(keys or {}) do frontAsked[key] = stamp end
+    for _, key in ipairs(asked or {}) do frontAsked[key] = stamp end
     front = keys
     Engine.Replan()
 end
