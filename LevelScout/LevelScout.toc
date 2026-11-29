@@ -32,6 +32,7 @@ data\Items.lua
 data\World.lua
 
 # Adapters: the only files that touch the game API, other addons or the raw data.
+adapters\Wings.lua
 adapters\Merge.lua
 adapters\Data.lua
 adapters\Game.lua

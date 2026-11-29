@@ -24,6 +24,7 @@ Source: https://github.com/denix56/LevelScout
 | `LevelScout/` | The addon folder. Link or copy it into `Interface/AddOns`. |
 | `LevelScout/data/` | The baked ForeverDB layer (ForeverDB.net data only). Do not edit; re-run the import |
 | `LevelScout/adapters/Merge.lua` | Builds the quest, NPC, object and item records at runtime from QuestieDB (`LibQuestieDB`) and the ForeverDB layer; checks the QuestieDB dependency |
+| `LevelScout/adapters/Wings.lua` | Hand-made: the wings of Scarlet Monastery, Dire Maul, Blackrock Spire and Stratholme, split from their dungeons at runtime |
 | `LevelScout/adapters/Data.lua` | The only reader of the records: quests, NPCs, items, eligibility, zone index, world tables |
 | `LevelScout/adapters/Game.lua` | The only code that touches the game API |
 | `LevelScout/adapters/TomTom.lua` | The only code that touches TomTom (optional) |

@@ -330,6 +330,23 @@ H.suite("Engine and window (real data)", function()
         eq(LevelScoutDB.window.minimapHidden, true)
     end)
 
+    test("a dungeon that is planned in wings now: what was saved under its id is dropped at login", function()
+        local ns = installGame()
+        M.set("LevelScoutDB", nil)
+        M.set("LevelScoutCharDB", { zone = -189, route = { zone = -189, order = { "W:D189" } },
+            commit = { zone = 1429, played = 0, zones = { 1420, -189 } } })
+        E.noSearch(ns)
+        ns.Engine.AUTO_SNAPSHOT = false
+        M.login()
+        ok(M.settle(), "planning finishes")
+        local saved = LevelScoutCharDB
+        ok(saved.zone ~= -189, "the zone is not the old dungeon")
+        ok(not saved.route or saved.route.zone ~= -189, "its route is gone")
+        ok(not saved.commit or saved.commit.zone ~= -189, "and the commitment to it")
+        for _, z in ipairs(saved.commit and saved.commit.zones or {}) do ok(z ~= -189, "nor is it on the list of zones the commitment names") end
+        ok(LevelScoutFrame.title.text ~= "Map -189", "the window does not show it")
+    end)
+
     test("a stop shared by two quests' items names the mob and lists every item on its own line", function()
         local ns = start()
         local F = ns.Format

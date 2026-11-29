@@ -547,3 +547,108 @@ H.suite("Data index", function()
         eq(Data.GetFollowUps(1), {})
     end)
 end)
+
+-- Dungeons that come as wings (adapters/Wings.lua, applied by Merge.DungeonsFrom): ForeverDB's
+-- Scarlet Monastery (7 bosses) and Dire Maul (19) on a fake QuestieDB that knows where their doors are.
+H.suite("Data: dungeons in wings", function()
+    local SM_DOOR, DM_DOOR = S(1420, 82.9, 33.7), S(1444, 77.4, 36.6)
+
+    local function wingLayer(over)
+        local l = layer()
+        l.fdb.dungeons = {
+            [189] = { n = "Scarlet Monastery", lo = 30, hi = 38, min = 30, ent = SM_DOOR, bosses = 7, q = "7 33" },
+            [429] = { n = "Dire Maul", lo = 54, hi = 60, min = 54, ent = DM_DOOR, bosses = 19, q = "7" },
+        }
+        -- the strongest boss of each Scarlet Monastery wing (ForeverDB's observed levels, lo * 100 + hi),
+        -- except the Cathedral's Whitemane (3977), whose level only QuestieDB has
+        l.fdb.npcLv = { [197] = 1010, [3983] = 3234, [4543] = 3333, [3974] = 3335, [6487] = 3537, [3975] = 3840,
+            [4542] = 3939, [3976] = 4040 }
+        for k, v in pairs(over or {}) do l.fdb.dungeons[189][k] = v end
+        return l
+    end
+
+    local function wingLib()
+        return fakeQuestieDB("Alliance", {
+            zones = { [12] = 1429, [40] = 1436, [85] = 1420, [357] = 1444 },
+            dungeons = {
+                [796] = { "Scarlet Monastery", {}, 189, { { 85, 82.9, 33.7 } } },
+                [2557] = { "Dire Maul", {}, 429, { { 357, 77.4, 36.6 } } },
+                [10022] = { "Dire Maul (North)", {}, 429, { { 357, 62.5, 24.9 } } },
+                [10023] = { "Dire Maul (West)", {}, 429, { { 357, 60.3, 30.2 } } },
+                [10026] = { "Dire Maul (East)", {}, 429, { { 357, 64.8, 30.2 } } },
+            },
+            npcs = {
+                [197] = { name = "Marshal McBride", minLevel = 5, maxLevel = 5, rank = 0, npcFlags = 2,
+                    friendlyToFaction = "A", spawns = { [12] = { { 48.9, 41.6 } } } },
+                [6] = { name = "Kobold Vermin", minLevel = 1, maxLevel = 2, rank = 0, spawns = { [12] = { { 49.3, 36.7 } } } },
+                [69] = { name = "Timber Wolf", minLevel = 2, maxLevel = 2, spawns = { [12] = { { 44, 52 } } } },
+                [299] = { name = "Young Wolf", minLevel = 1, maxLevel = 1, spawns = { [12] = { { 45, 50 } } } },
+                [3977] = { name = "High Inquisitor Whitemane", minLevel = 42, maxLevel = 42, rank = 1 },
+                [5555] = { name = "Scarlet Defender", minLevel = 33, maxLevel = 34, rank = 0, spawns = { [796] = { { 10, 10 } } } },
+            },
+        })
+    end
+
+    local function dungeons(over)
+        local Data = loadMerge(wingLib(), nil, wingLayer(over))
+        return Data.World().dungeons, Data
+    end
+
+    test("Scarlet Monastery comes as four wings in the order a group meets them, the dungeon as such is gone", function()
+        local d = dungeons()
+        eq(d[189], nil)
+        for i, id in ipairs({ 101891, 101892, 101893, 101894 }) do
+            ok(d[id], "wing " .. id)
+            eq({ d[id].parent, d[id].order }, { 189, i })
+        end
+        eq({ d[101891].name, d[101891].short }, { "Scarlet Monastery: Graveyard", "SM Graveyard" })
+        eq({ d[101894].name, d[101894].short }, { "Scarlet Monastery: Cathedral", "SM Cathedral" })
+        eq({ d[101891].bosses, d[101892].bosses, d[101893].bosses, d[101894].bosses }, { 2, 2, 1, 2 })
+        eq(d[101892].quests, "7,33", "every wing has the dungeon's whole quest list: Zones.WingSplit shares it out")
+        eq(d[101892].confirmed, "7,33")
+    end)
+
+    test("a wing's levels: the dungeon's range slid to its strongest boss, from the data or QuestieDB", function()
+        local d = dungeons()
+        local function range(id) return { d[id].lo, d[id].hi, d[id].min } end
+        eq(range(101891), { 30, 34, 30 })
+        eq(range(101892), { 30, 37, 30 })
+        eq(range(101893), { 32, 40, 30 })
+        eq(range(101894), { 34, 42, 30 }, "Whitemane's level is QuestieDB's")
+        -- bosses of no known level: the dungeon's own range (Dire Maul here)
+        eq({ d[104291].lo, d[104291].hi }, { 54, 60 })
+    end)
+
+    test("a wing's entrance: the dungeon's door, or the door QuestieDB has for that wing", function()
+        local d = dungeons()
+        for _, id in ipairs({ 101891, 101892, 101893, 101894 }) do eq(d[id].ent, SM_DOOR, "wing " .. id) end
+        eq(d[104291].ent, S(1444, 64.8, 30.2), "Dire Maul East")
+        eq(d[104292].ent, S(1444, 60.3, 30.2), "Dire Maul West")
+        eq(d[104293].ent, S(1444, 62.5, 24.9), "Dire Maul North")
+        eq({ d[104291].bosses, d[104292].bosses, d[104293].bosses }, { 5, 7, 7 })
+    end)
+
+    test("a wing's NPCs and objects: the bosses and the others, as lists of ids", function()
+        local d = dungeons()
+        eq(d[101893].npcs, "3975")
+        eq(d[101891].npcs, "3983,4543,3981")
+        eq(d[101892].objects, "19283,19284,20726,650929")
+        eq(d[101893].objects, "")
+    end)
+
+    test("which wing an NPC is in: the one that lists it, else the first wing", function()
+        local _, Data = dungeons()
+        eq(Data.InstanceOf("npc", 3975), 101893, "Herod's wing")
+        eq(Data.InstanceOf("npc", 3977), 101894, "listed, so no spawn is needed")
+        eq(Data.InstanceOf("npc", 5555), 101891, "spawns in the dungeon, in no wing's list: the first wing")
+        eq(Data.InstanceOf("npc", 197), nil, "outside every dungeon")
+    end)
+
+    test("wings whose bosses do not add up to the dungeon's: the dungeon stays whole", function()
+        local d = dungeons({ bosses = 8 })
+        ok(d[189], "kept")
+        eq({ d[189].name, d[189].bosses }, { "Scarlet Monastery", 8 })
+        eq({ d[101891], d[101894] }, {})
+        eq(d[104291].parent, 429, "the others are not touched")
+    end)
+end)

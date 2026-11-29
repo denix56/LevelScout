@@ -338,27 +338,37 @@ function Model.Build(questId, ctx)
     end
     if entry and entry.isComplete then return m end
     if inDungeon then
-        -- A class quest done only partly inside (D.partial: the objectives done there): it is
-        -- accepted before the run and kept in the log after it, the rest being done elsewhere.
-        -- Its turn-in is not planned here (`keep`: placed at the door, not shown as a step) and
-        -- its reward is not counted. Once its part inside is done it has nothing to do here.
+        -- A quest done only partly inside (D.partial: `objectives` = those done there; a class quest,
+        -- or one that several wings of a dungeon share): it is accepted before the run and kept in
+        -- the log after it, the rest being done elsewhere. Its turn-in is not planned here (`keep`:
+        -- placed at the door, not shown as a step). Its reward is `share` of it (a wing's part of a
+        -- quest not taken yet), else not counted. Once its part inside is done it has nothing to do here.
         local inside = D.partial and D.partial[questId]
         if inside then
             local left = false
-            for _, i in ipairs(inside) do
+            for _, i in ipairs(inside.objectives) do
                 local live = entry and entry.objectives and entry.objectives[i]
                 if not (live and live.finished) then left = true end
             end
             if not left then m.status = "dungeon"; return m end
-            -- (`must`: it pays nothing here, but taking it in is why it is in this plan: the
-            -- planner never drops it as slow)
-            m.keep, m.must, m.xp, m.xpLow, m.xpHigh = true, true, 0, nil, nil
+            -- (`must`: a class quest pays nothing here, but taking it in is why it is in this plan:
+            -- the planner never drops it as slow. A wing's part is kept as a quest taken, `held`.)
+            m.keep, m.must = true, inside.must
+            local share = inside.share or 0
+            m.xp = math.floor(m.xp * share)
+            if share > 0 and m.xpLow then
+                m.xpLow, m.xpHigh = math.floor(m.xpLow * share), math.floor(m.xpHigh * share)
+            else
+                m.xpLow, m.xpHigh = nil, nil
+            end
             m.turnin, m.turninName, m.turninGuessed = D.loc, D.name, nil
         end
         -- Everything the quest asks for happens during one run. All of the dungeon's quests
-        -- share that run: it is one stop, done once.
+        -- share that run: it is one stop, done once. (`indexes`: which objectives it finishes;
+        -- `rest`: the quest has more to do elsewhere, so the run does not complete it.)
         m.tasks[1] = { kind = "dungeon", key = "D" .. D.id, loc = D.loc, label = D.name, elite = true,
-            kills = 1, cycle = D.seconds, xpPerKill = D.xp, wait = 0, index = 1, need = 1 }
+            kills = 1, cycle = D.seconds, xpPerKill = D.xp, wait = 0, need = 1,
+            index = inside and inside.objectives[1] or 1, indexes = inside and inside.objectives, rest = inside and true }
         return m
     end
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Scarlet Monastery, Dire Maul, Blackrock Spire and Stratholme are planned wing by wing**: each wing is now a
+  dungeon of its own in the plan, with its own level range, number of bosses, quests and entrance: Scarlet
+  Monastery as Graveyard, Library, Armory and Cathedral, Dire Maul as East, West and North (each at its own door),
+  Blackrock Spire as Lower and Upper, Stratholme as Live and Undead (at the service gate). Before, each was one long
+  run of all its bosses with all its quests. A quest that asks for something in several wings is accepted in the
+  first of them and kept in your log; that wing counts only its share of the reward, and the run that finishes it
+  turns it in. The window shows short names ("SM Library") on the title, the Zones tab and the banner. A zone or
+  route you had saved under one of the old whole dungeons is dropped when you log in. Not benchmarked. (For
+  developers: `ns.Wings`, `adapters/Wings.lua`; `Zones.WING_SHARE`, false: a part of a quest shared by several wings
+  pays nothing in the first one.)
 - **A finished quest nearby is turned in now**: the route on screen brings the turn-in of a quest complete in
   your log forward when an earlier stop costs little, also when it was already planned for later in the next
   2 h 30. Before, it stayed where it was: at Powderfuse Port, [43] Unfriendly Competition was ready 60 yards away,

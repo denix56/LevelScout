@@ -286,8 +286,10 @@ local function stepFinished(step, info)
         if not entry then
             if not completed[part.quest] then return false end
         elseif not entry.isComplete then
-            local o = entry.objectives and entry.objectives[part.index]
-            if not (o and o.finished) then return false end
+            for _, i in ipairs(part.indexes or { part.index }) do
+                local o = entry.objectives and entry.objectives[i]
+                if not (o and o.finished) then return false end
+            end
         end
     end
     return #step.parts > 0
@@ -330,7 +332,7 @@ function Tracker.OnPlan(plan, info)
     local step = key and plan.steps and plan.steps[1]
     if step and not current then
         local parts = {}
-        for _, part in ipairs(step.parts or {}) do parts[#parts + 1] = { quest = part.quest, index = part.index } end
+        for _, part in ipairs(step.parts or {}) do parts[#parts + 1] = { quest = part.quest, index = part.index, indexes = part.indexes } end
         -- the times as planned, before the step-time model's correction: it is fitted against those
         local travel, seconds = step.rawTravel or step.travel or 0, step.rawSeconds or step.seconds or 0
         -- a stop shared by several quests is learned as the kind of work the planner corrected it as

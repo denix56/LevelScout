@@ -1834,7 +1834,7 @@ local function describe(r, plan)
                 end
                 step.parts[#step.parts + 1] = { quest = req.quest.id, index = req.task.index, label = req.task.label,
                     need = req.task.need, have = req.task.have, total = req.task.total, action = ACTION[req.task.kind] or "do",
-                    guessed = req.task.countGuessed, rate = req.task.rate }
+                    guessed = req.task.countGuessed, rate = req.task.rate, indexes = req.task.indexes, rest = req.task.rest }
             end
             order[#order + 1] = "W:" .. node.key
         else

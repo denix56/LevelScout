@@ -663,6 +663,37 @@ Zones tab). This reverses the original design, which left dungeons out.
   quests confirmed in Forever yet).
 - **Which quests**: the ones ForeverDB players confirmed in Forever, plus the ones QuestieDB
   files under the dungeon's area. The two sources are matched by where the entrance is.
+- **Wings** (`adapters/Wings.lua`, applied by `Merge.DungeonsFrom`): ForeverDB has one dungeon for
+  Scarlet Monastery (Graveyard, Library, Armory, Cathedral), Dire Maul (East, West, North),
+  Blackrock Spire (Lower, Upper) and Stratholme (Live, Undead). Each wing is planned as a dungeon
+  of its own, under its own zone id (`-(100000 + 10 * instance map + n)`), with its own name, short
+  name, level range, boss count (what a run costs), quests and door. The dungeon as a whole is no
+  longer in `world.dungeons`, unless the wings' encounters do not add up to ForeverDB's boss count
+  for it: then it stays whole.
+  - *Levels*: T is the highest level among the wing's bosses (ForeverDB's observed level, else
+    QuestieDB's). The range ends at min(60, T) and starts at the dungeon's start level moved the same
+    way (T minus the dungeon's whole span), at least 2 under the end and never under the entrance
+    minimum, which the wings share with the dungeon. A wing can set its own `lo` and `hi`.
+  - *Doors*: a wing uses the dungeon's door, or the one QuestieDB has for it (Dire Maul's three, the
+    Stratholme service gate).
+  - *Quests*: every wing gets the dungeon's whole quest list and `Zones.WingSplit` shares it out, once
+    per session, by the NPCs and objects each objective happens at (the wing's bosses, NPCs and
+    objects in `adapters/Wings.lua`). A quest is in the earliest wing that can do all of it. One with
+    nothing at any wing is in its giver's wing, else its turn-in's, else the first; one with no
+    objectives and no giver in a wing is a lead-up, planned like any quest outside.
+  - *A quest done in several wings* (the Scarlet Monastery's, with a kill in each of three) goes by
+    objective: each objective in the earliest wing that can do it. Not taken yet, it is only in the
+    first of them, accepted before the run and kept in the log (no turn-in), and worth that wing's
+    share of its reward (`Zones.WING_SHARE`, false: nothing there). Taken, it is in every wing whose part
+    is still to do, for no reward and no turn-in there. Once the other parts are done, a run of this wing
+    completes it: a dungeon quest like any, with its turn-in. A wing's part never raises the level the
+    wing is offered from (`Zones.DungeonFrom`).
+  - *Class quests* inside a wing (see below) go by the same NPCs and objects; an NPC no wing lists
+    counts for the first wing.
+  - *Saved state*: a zone, route, quests taken along, way across or commitment saved under a dungeon
+    that is wings now is dropped at login.
+  - The window shows a wing's short name where there is one line (the title, a Zones tab row, the
+    banner) and its full name everywhere else.
 - **Prerequisites**: every quest that has to be done first to get a dungeon quest is planned too,
   wherever it is, up to 8 links back.
 - **The plan**: lead-up quests, then every dungeon quest accepted, then one "Run <dungeon>" step
@@ -900,6 +931,7 @@ and must not fire from a snapshot's own re-plan.
 | Path | Contents |
 |---|---|
 | `LevelScout/adapters/Merge.lua` | Builds the quest, NPC, object and item records at runtime from QuestieDB and the baked ForeverDB layer (docs/data-format.md) |
+| `LevelScout/adapters/Wings.lua` | Hand-made: the wings of Scarlet Monastery, Dire Maul, Blackrock Spire and Stratholme (which bosses, NPCs and objects belong to which), split from their dungeons by Merge |
 | `LevelScout/adapters/Data.lua` | The only reader of the records: getters, eligibility, the zone index, where regular mobs stand (`MobSpawns`), world tables |
 | `LevelScout/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
 | `LevelScout/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |

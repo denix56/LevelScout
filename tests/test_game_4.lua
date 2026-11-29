@@ -1174,6 +1174,32 @@ H.suite("Hearthstone in the game", function()
         eq(ns.Format.TripText({ rides = {}, legs = {} }), nil)
     end)
 
+    test("a dungeon wing is shown by its short name where there is one line, by its full name in the tip", function()
+        local ns = installGame()
+        M.set("UnitLevel", function() return 35 end)
+        M.set("LevelScoutDB", nil)
+        M.set("LevelScoutCharDB", nil)
+        E.noSearch(ns)
+        ns.Engine.AUTO_SNAPSHOT = false
+        M.login()
+        ok(M.settle(), "planning finishes")
+        ns.Engine.SetZone(-101892)
+        ok(M.settle())
+        eq(ns.Engine.view.zone, -101892, "the wing is shown")
+        eq(ns.Zones.Name(-101892), "Scarlet Monastery: Library")
+        ns.UI.Refresh()
+        eq(LevelScoutFrame.title.text, "SM Library")
+        LevelScoutFrame.tabButtons[2].scripts.OnClick(LevelScoutFrame.tabButtons[2], "LeftButton")
+        local row
+        for _, m in ipairs(ns.UI.state.models) do
+            if m.dungeon and m.current then row = m end
+        end
+        ok(row, "its row is on the Zones tab")
+        eq(row.title:find("|TInterface\\Minimap\\Dungeon", 1, true), 1, "the dungeon icon comes first")
+        contains(row.title, "SM Library")
+        eq(row.tip()[1][1], "Scarlet Monastery: Library", "the tooltip has the full name")
+    end)
+
     test("Zones.BindSpot: the client's bind name to a hub of the side", function()
         local ns = start()
         local Z = ns.Zones

@@ -13,6 +13,7 @@ Zones.EARLY = 1             -- a zone is offered this many levels before its sug
 Zones.EARLY_EXTRA = 1       -- such early zones never push a zone in its range off the shortlist: they take its free places, and this many more
 Zones.DUNGEON_SHORTLIST = 3
 Zones.DUNGEON_FROM = 0.25   -- a dungeon is offered from this far into its suggested level range
+Zones.WING_SHARE = true     -- a quest done in several wings, not yet taken, pays in its first wing the share of it that wing does (false: nothing there)
 Zones.MOVE_ON_ENTER = 1.20  -- suggest another zone when it beats this one by 20%...
 Zones.MOVE_ON_EXIT = 1.05   -- ...and keep suggesting until the lead falls under 5%
 Zones.KEEP_ORDER = 1.05     -- a new order replaces the shown one only when 5% better
@@ -188,8 +189,10 @@ function Zones.Info(map, side)
 end
 
 local classInside = {} -- [class] = Zones.ClassInside's answer
+local wingSplits = {}  -- [parent dungeon id] = Zones.WingSplit's answer
+local dungeonCache, wingLists -- the dungeon table, and the wings of each split dungeon in order (see dungeonTable)
 
-function Zones.Reset() zoneCache, dungeonCache, classInside, bindCache = {}, nil, {}, {} end
+function Zones.Reset() zoneCache, dungeonCache, wingLists, classInside, bindCache, wingSplits = {}, nil, nil, {}, {}, {} end
 
 --- Flight points in zones above the character's level: { [nodeId] = true }. A zone is above
 --- the level when it would not be offered yet (its suggested range starts more than
@@ -278,10 +281,9 @@ end
 -- Dungeons: planned like zones, under a negative id (-instanceId)
 ---------------------------------------------------------------------------------------------
 
-local dungeonCache
 local function dungeonTable()
     if dungeonCache then return dungeonCache end
-    dungeonCache = {}
+    dungeonCache, wingLists = {}, {}
     local world = ns.Data.World() or {}
     for id, d in pairs(world.dungeons or {}) do
         local map, x, y = ns.Data.DecodeSpot((d.ent or ""):match("%S+") or "")
@@ -289,20 +291,117 @@ local function dungeonTable()
             local quests, set, confirmed = {}, {}, {}
             for q in (d.quests or ""):gmatch("%d+") do quests[#quests + 1] = tonumber(q); set[tonumber(q)] = true end
             for q in (d.confirmed or ""):gmatch("%d+") do confirmed[tonumber(q)] = true end
-            dungeonCache[-id] = { id = id, zone = -id, name = d.name, lo = d.lo, hi = d.hi, min = d.min, bosses = d.bosses,
-                map = map, x = x, y = y, quests = quests, questSet = set, confirmed = confirmed }
+            local dungeon = { id = id, zone = -id, name = d.name, short = d.short, lo = d.lo, hi = d.hi, min = d.min,
+                bosses = d.bosses, map = map, x = x, y = y, quests = quests, questSet = set, confirmed = confirmed }
+            if d.parent then
+                -- a wing: the NPCs and objects that tie a quest to it
+                dungeon.parent, dungeon.order = d.parent, d.order or 0
+                dungeon.anchors = { npc = {}, object = {} }
+                for n in (d.npcs or ""):gmatch("%d+") do dungeon.anchors.npc[tonumber(n)] = true end
+                for o in (d.objects or ""):gmatch("%d+") do dungeon.anchors.object[tonumber(o)] = true end
+                wingLists[d.parent] = wingLists[d.parent] or {}
+                table.insert(wingLists[d.parent], dungeon)
+            end
+            dungeonCache[-id] = dungeon
         end
+    end
+    for _, wings in pairs(wingLists) do
+        table.sort(wings, function(a, b) return a.order < b.order end)
     end
     return dungeonCache
 end
 
---- The dungeon planned under this zone id, or nil. { id, name, lo, hi, min, bosses, quests, ... }
+--- The dungeon planned under this zone id, or nil. { id, name, short, lo, hi, min, bosses, quests, ... }
+--- A wing of a dungeon also has `parent` (the dungeon's id) and `order` (its place among the wings).
 function Zones.Dungeon(zone) return zone and zone < 0 and dungeonTable()[zone] or nil end
 
 --- A name for a zone id when we have one ourselves (dungeons).
 function Zones.Name(zone)
     local d = Zones.Dungeon(zone)
     return d and d.name or nil
+end
+
+--- The same for a line that has little room: a wing's short name ("SM Library"), else its name.
+function Zones.ShortName(zone)
+    local d = Zones.Dungeon(zone)
+    return d and (d.short or d.name) or nil
+end
+
+--- Which wing of a split dungeon (`parent`: its id, see adapters/Wings.lua) each of its quests is done
+--- in, from the NPCs and objects its objectives happen at (once per session):
+--- { wings = { dungeon, ... } in order, of = { [questId] = { zone, parts, tied } } }.
+--- A quest in no wing is not in `of`: a lead-up, planned like any quest outside. Otherwise `zone` is the wing it is
+--- done in, the earliest that can do all of it. When no wing can, it is done in several (a quest of the
+--- Scarlet Monastery asks for a kill in each of three wings): `parts` = { [wing zone] = { objective indexes } },
+--- each objective in the earliest wing that can do it, `zone` the first of them, `tied` how many objectives
+--- are tied to a wing (the others are not part of the split).
+--- A quest with none of its objectives at a wing is the wing's of its giver, else (when it asks for
+--- anything) of its turn-in, else of the first wing; one that asks for nothing is the wing's of its giver only.
+function Zones.WingSplit(parent)
+    local got = wingSplits[parent]
+    if got then return got end
+    dungeonTable()
+    local Data = ns.Data
+    local wings = wingLists[parent] or {}
+    got = { wings = wings, of = {} }
+    wingSplits[parent] = got
+    if #wings == 0 then return got end
+    local function wingAt(kind, id)
+        if kind ~= "npc" and kind ~= "object" then return nil end
+        for n, w in ipairs(wings) do
+            if w.anchors[kind][id] then return n end
+        end
+        return nil
+    end
+    local function earliest(people)
+        local best
+        for _, g in ipairs(people) do
+            local n = wingAt(g.kind, g.id)
+            if n and (not best or n < best) then best = n end
+        end
+        return best
+    end
+    for _, id in ipairs(wings[1].quests) do
+        local q = Data.GetQuest(id)
+        if q then
+            local tied = {} -- per objective tied to a wing: the wings that can do it
+            for i, o in ipairs(q.objectives) do
+                local at
+                for _, src in ipairs(Data.ObjectiveSources(o)) do
+                    local n = wingAt(src.kind, src.id)
+                    if n then at = at or {}; at[n] = true end
+                end
+                if at then tied[#tied + 1] = { index = i, at = at } end
+            end
+            if #tied == 0 then
+                local home = earliest(q.starters)
+                if not home and #q.objectives > 0 then home = earliest(q.finishers) or 1 end
+                if home then got.of[id] = { zone = wings[home].zone } end
+            else
+                local home
+                for n = 1, #wings do
+                    local all = true
+                    for _, t in ipairs(tied) do all = all and t.at[n] == true end
+                    if all then home = n; break end
+                end
+                if home then
+                    got.of[id] = { zone = wings[home].zone }
+                else
+                    local parts, first = {}, #wings
+                    for _, t in ipairs(tied) do
+                        local n = 1
+                        while not t.at[n] do n = n + 1 end
+                        local zone = wings[n].zone
+                        parts[zone] = parts[zone] or {}
+                        table.insert(parts[zone], t.index)
+                        first = math.min(first, n)
+                    end
+                    got.of[id] = { zone = wings[first].zone, parts = parts, tied = #tied }
+                end
+            end
+        end
+    end
+    return got
 end
 
 --- Class quests of this class that take it into a dungeon: an objective that can only be done
@@ -344,17 +443,67 @@ function Zones.ClassInside(class, checkpoint)
     return got
 end
 
--- The dungeon's quests for this character: its own, and the class quests done partly or wholly
--- inside (Zones.ClassInside). Returns the list, the set, and { [id] = objective indexes done
--- inside } of those done only partly there.
-local function questsFor(d, ctx)
-    local extra = ctx and ctx.avail and Zones.ClassInside(ctx.avail.class, ctx.checkpoint)[d.zone]
-    if not extra then return d.quests, d.questSet, {} end
+-- Are these objectives of the log entry all finished?
+local function finished(entry, indexes)
+    for _, i in ipairs(indexes) do
+        local o = entry.objectives and entry.objectives[i]
+        if not (o and o.finished) then return false end
+    end
+    return true
+end
+
+-- The quests of a wing for this character (Zones.WingSplit shares the dungeon's quests out), like
+-- questsFor. A quest done in several wings is in the wing as the log stands (ctx.log, the live one or
+-- the itinerary's):
+--   not taken        only in the first wing of its span, as a partial that pays that wing's share of it
+--   taken            in each wing whose part is still to do: a partial with no reward and no turn-in here,
+--                    unless the other parts are done, when a run of this wing completes it like any quest
+--   done in this wing, and not complete: not here
+local function wingQuests(d, ctx)
+    local split = Zones.WingSplit(d.parent)
+    local log = ctx and ctx.log or {}
     local quests, set, partial = {}, {}, {}
-    for _, id in ipairs(d.quests) do quests[#quests + 1] = id; set[id] = true end
+    local function add(id) quests[#quests + 1] = id; set[id] = true end
+    for _, id in ipairs(d.quests) do
+        local s = split.of[id]
+        if s and not s.parts then
+            if s.zone == d.zone then add(id) end
+        elseif s and s.parts[d.zone] then
+            local mine, entry = s.parts[d.zone], log[id]
+            if entry then
+                local others = true
+                for zone, indexes in pairs(s.parts) do
+                    if zone ~= d.zone and not finished(entry, indexes) then others = false end
+                end
+                if entry.isComplete then
+                    add(id)
+                elseif not finished(entry, mine) then
+                    add(id)
+                    if not others then partial[id] = { objectives = mine, wing = true } end
+                end
+            elseif s.zone == d.zone then
+                add(id)
+                partial[id] = { objectives = mine, wing = true, share = Zones.WING_SHARE and #mine / s.tied or nil }
+            end
+        end
+    end
+    return quests, set, partial
+end
+
+-- The dungeon's quests for this character: its own, and the class quests done partly or wholly
+-- inside (Zones.ClassInside). Returns the list, the set, and { [id] = { objectives = indexes done
+-- inside, must = true | nil, share = the share of its reward that is paid here | nil, wing = true | nil } }
+-- of those done only partly there.
+local function questsFor(d, ctx)
+    local own, ownSet, partial = d.quests, d.questSet, {}
+    if d.parent then own, ownSet, partial = wingQuests(d, ctx) end
+    local extra = ctx and ctx.avail and Zones.ClassInside(ctx.avail.class, ctx.checkpoint)[d.zone]
+    if not extra then return own, ownSet, partial end
+    local quests, set = {}, {}
+    for _, id in ipairs(own) do quests[#quests + 1] = id; set[id] = true end
     for id, how in pairs(extra) do
         if not set[id] then quests[#quests + 1] = id; set[id] = true end
-        if not how.full then partial[id] = how.objectives end
+        if not how.full then partial[id] = { objectives = how.objectives, must = true } end
     end
     table.sort(quests)
     return quests, set, partial
@@ -375,16 +524,19 @@ end
 --- just about enter, so it is a quarter of the way into the range (Zones.DUNGEON_FROM), never
 --- under the entrance's minimum. A quest of the dungeon this character has still to do and that
 --- asks for a higher level moves it up to that level (one run then takes every quest), unless
---- it asks for more than the top of the range.
+--- it asks for more than the top of the range. (Not one that a wing only shares with another wing: it
+--- is taken on the way, as much for its part there as for its reward.)
 function Zones.DungeonFrom(d, ctx)
     local from = d.lo + math.floor((d.hi - d.lo) * Zones.DUNGEON_FROM + 0.5)
     from = math.min(math.max(from, d.min or 0), math.max(d.hi, d.min or 0))
     local Data, avail = ns.Data, ctx and ctx.avail
     if not avail then return from end
     local completed = avail.completed or {}
-    for _, id in ipairs((questsFor(d, ctx))) do
+    local quests, _, partial = questsFor(d, ctx)
+    for _, id in ipairs(quests) do
         local q = Data.GetQuest(id)
-        if q and q.minLevel > from and q.minLevel <= d.hi and not completed[id] and not ctx.log[id]
+        if q and not (partial[id] and partial[id].wing) and q.minLevel > from and q.minLevel <= d.hi
+            and not completed[id] and not ctx.log[id]
             and not (q.flags.repeatable or q.flags.daily or q.flags.weekly or q.flags.event)
             and not (ns.Model.Unconfirmed(q) and not d.confirmed[id]) then
             -- Open to this side, race and class; a quest that only waits for its lead-up counts.
@@ -1315,7 +1467,8 @@ local function project(state, ctx, plan, leave, carried)
                 local h = quest(part.quest)
                 if before then
                     h.touched = true
-                    if part.index then h.finished[part.index] = true end
+                    for _, index in ipairs(part.indexes or { part.index }) do h.finished[index] = true end
+                    if part.rest then h.rest = true end
                 else
                     h.left = h.left + 1
                 end
@@ -1351,7 +1504,7 @@ local function project(state, ctx, plan, leave, carried)
         local e = {}
         for k, v in pairs(old or {}) do e[k] = v end
         e.id, e.title, e.level = h.id, e.title or h.name, e.level or h.level
-        e.isComplete = (old and old.isComplete) or h.left == 0
+        e.isComplete = (old and old.isComplete) or (h.left == 0 and not h.rest)
         e.isFailed = old and old.isFailed or false
         e.objectives = {}
         local n = #(old and old.objectives or {})

@@ -651,6 +651,7 @@ local function zoneRows(view)
     for _, z in ipairs(ranked) do
         local p = z.plan
         local name = ns.Zones.Name(z.map) or Game.MapName(z.map) or ("Map " .. z.map)
+        local rowName = ns.Zones.ShortName(z.map) or name -- (the row has one line: a wing by its short name)
         local shown = z.map == view.zone
         if not shown then place = place + 1 end
         local i = place
@@ -682,7 +683,7 @@ local function zoneRows(view)
             h = ROW_H, current = shown, pill = shown and "SHOWN" or tostring(i), icon = shown and ICON.shown or nil,
             rank = not shown and tostring(i) or nil,
             -- a dungeon carries the game's dungeon-entrance icon in front of its name
-            title = (z.dungeon and DUNGEON_ICON or "") .. name .. (z.lo and string.format("  %s%d-%d|r", hex(C.faint), z.lo, z.hi) or ""),
+            title = (z.dungeon and DUNGEON_ICON or "") .. rowName .. (z.lo and string.format("  %s%d-%d|r", hex(C.faint), z.lo, z.hi) or ""),
             dungeon = z.dungeon and true or nil,
             detail = detail, right = (rough and "~" or "") .. Format.Number(value), rightSub = "XP/h",
             bar = best > 0 and value / best or 0,
@@ -1575,7 +1576,8 @@ function UI.Refresh()
     local paused = view.status == "paused" and plan ~= nil
     local ready = view.status == "ready" or ((view.status == "planning" or paused) and plan ~= nil)
 
-    root.title:SetText(ready and view.zoneName or "LevelScout")
+    -- (the title has one line: a wing by its short name)
+    root.title:SetText(ready and ((view.zone and not view.chain and ns.Zones.ShortName(view.zone)) or view.zoneName) or "LevelScout")
     if ready and plan and #plan.steps > 0 then
         root.summaryText:SetText(paused and (hex(C.warn) .. (view.message or "Paused") .. "|r  |cff5f646e·|r  the route goes on outside")
             or (view.chain and chainSummary(view.chain, plan)) or Format.PlanSummary(plan))
@@ -1593,10 +1595,10 @@ function UI.Refresh()
     local m = view.moveOn or {}
     if m.suggest then
         -- with an itinerary the gain is in XP per hour, the Zones tab's figures (m.rate); else over the next hour
-        local who = m.name or "Another zone"
+        local who = m.short or m.name or "Another zone"
         root.banner.label:SetText(m.gain and (m.rate and string.format("%s: %d%% more XP per hour", who, m.gain * 100 + 0.5)
             or string.format("%s: %d%% more XP over the next hour", who, m.gain * 100 + 0.5))
-            or string.format(m.reached and "Done here as planned. Next: %s" or "Done here. Next: %s", m.name or "another zone"))
+            or string.format(m.reached and "Done here as planned. Next: %s" or "Done here. Next: %s", m.short or m.name or "another zone"))
     end
     local h = layout(view)
 
