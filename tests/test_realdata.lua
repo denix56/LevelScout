@@ -426,12 +426,24 @@ H.suite("Dungeon wings (real data)", function()
         local Data = init()
         local L = M.questieDB("Alliance", "WARRIOR")
         local claimed = {}
+        -- QuestieDB names some drop sources without a record of their own (the Library's book for
+        -- Past Due, object 650929): such an anchor counts when a quest of the dungeon needs it
+        local source = {}
+        for _, d in pairs(Data.World().dungeons) do
+            for q in (d.parent and d.quests or ""):gmatch("%d+") do
+                local quest = Data.GetQuest(tonumber(q))
+                for _, o in ipairs(quest and quest.objectives or {}) do
+                    for _, src in ipairs(Data.ObjectiveSources(o)) do source[src.kind .. src.id] = true end
+                end
+            end
+        end
         for id, d in pairs(Data.World().dungeons) do
             if d.parent then
                 for kind, list in pairs({ npc = d.npcs, object = d.objects }) do
                     for n in list:gmatch("%d+") do
                         n = tonumber(n)
-                        ok((kind == "npc" and L.Npc or L.Object).Exists(n), d.name .. ": " .. kind .. " " .. n .. " in QuestieDB")
+                        ok((kind == "npc" and L.Npc or L.Object).Exists(n) or source[kind .. n],
+                            d.name .. ": " .. kind .. " " .. n .. " in QuestieDB")
                         local key = kind .. n
                         eq(claimed[key], nil, d.name .. ": " .. key .. " is in a wing already")
                         claimed[key] = id
