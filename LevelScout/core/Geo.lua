@@ -50,6 +50,18 @@ function Geo.OnMap(loc)
     return best
 end
 
+--- The map of a whole continent (the largest map on it: 1415 Eastern Kingdoms), or nil.
+function Geo.ContinentMap(c)
+    local best, bestArea
+    for id, m in pairs(maps) do
+        if m.c == c and m.w and m.h then
+            local area = m.w * m.h
+            if not best or area > bestArea or (area == bestArea and id < best) then best, bestArea = id, area end
+        end
+    end
+    return best
+end
+
 --- Straight-line yards, or nil when the two points are on different continents.
 function Geo.Dist(a, b)
     if a.c ~= b.c then return nil end

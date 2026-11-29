@@ -1693,6 +1693,16 @@ function UI.Refresh()
     end
 
     local where = Guide.mode == "tomtom" and "TomTom arrow" or (Guide.mode == "map" and "Map pin" or "No waypoint")
+    -- the waypoint is set but cannot be drawn here: say why (and that the hearthstone comes first)
+    local hidden, continent = Guide.ArrowHidden()
+    if hidden == "instance" then
+        where = where .. ": hidden in instances"
+    elseif hidden == "continent" then
+        local p = Guide.Pointed()
+        local way = p and p.trip or (not p and Guide.Trip()) or nil
+        where = where .. ": shows in " .. (continent or "the other continent")
+            .. (way and way.first and way.first.kind == "hearth" and ", hearth first" or "")
+    end
     local missing = view.missingBuffs and view.missingBuffs[1]
     if view.buffNote then
         root.status:SetText(hex(C.warn) .. view.buffNote:gsub("%. Renew it.*$", "") .. "|r")
