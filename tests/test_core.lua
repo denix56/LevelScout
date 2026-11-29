@@ -112,6 +112,11 @@ local function has(ids, id)
     for _, v in ipairs(ids) do if v == id then return true end end
     return false
 end
+local function legKinds(route)
+    local out = {}
+    for _, leg in ipairs(route.legs) do out[#out + 1] = leg.kind end
+    return table.concat(out, " ")
+end
 
 H.suite("Core numbers", function()
     test("map points become world yards; distance is nil across continents", function()
@@ -322,6 +327,96 @@ H.suite("Core numbers", function()
         eq(ns.Geo.OnMap(ns.Geo.WorldLoc(7, 0, 0)), nil)
         local same = L(1, 10, 50)
         ok(ns.Geo.OnMap(same) == same)
+    end)
+
+    test("travel: a flight is taken over a boat, a zeppelin, an airship or a ferry at most SHIP_PENALTY faster", function()
+        local ns = load()
+        local W = ns.Geo.WorldLoc
+        -- one link and a flight over the same 3,000 yards: the ship takes 200 s, the flight 20 + `air` s
+        local function world(name, air)
+            return { links = { { a = { 0, 0, 0 }, b = { 0, 3000, 0 }, name = name, wait = 80, ride = 120 } },
+                travel = { speeds = { fly = 30 },
+                    nodes = { [1] = { 0, 0, 0, nil, nil, nil, "a", 0, "West" }, [2] = { 0, 3000, 0, nil, nil, nil, "a", 0, "East" } },
+                    flights = "1>2>3000>10 2>1>3000>10", measured = ("1>2>%d>5 2>1>%d>5"):format(air or 300, air or 300) } }
+        end
+        local opts = { speed = 7, knownNodes = { [1] = true, [2] = true } }
+        local a, b = W(0, 0, 0), W(0, 3000, 0)
+        local function go(name, air)
+            local t = ns.Travel.New(world(name, air), opts)
+            local secs, mode = t:Seconds(a, b)
+            return secs, mode, t:Route(a, b)
+        end
+        for _, name in ipairs({ "Boat between West and East", "Zeppelin between West and East",
+            "Airship between West and East", "Feathermoon Stronghold ferry" }) do
+            local secs, mode, route = go(name)
+            near(secs, 320, 1e-9, name)
+            eq(mode, "fly", name)
+            eq(legKinds(route), "walk fly walk", name)
+            eq(route.seconds, secs)
+        end
+        -- a lift is not a ship
+        local lift, how = go("Thunder Bluff lift (east)")
+        near(lift, 200, 1e-9)
+        eq(how, "boat")
+        -- a flight more than SHIP_PENALTY slower than the ship: the ship (the flight is no faster than the walk either)
+        local slow, slowHow = go("Boat between West and East", 600)
+        near(slow, 200, 1e-9)
+        eq(slowHow, "boat")
+        -- switched off: the fastest way
+        ns.Travel.PREFER_FLIGHTS = false
+        local t = ns.Travel.New(world("Boat between West and East"), opts)
+        local secs, mode = t:Seconds(a, b)
+        near(secs, 200, 1e-9)
+        eq(mode, "boat")
+        eq(legKinds(t:Route(a, b)), "walk boat walk")
+        ns.Travel.PREFER_FLIGHTS = true
+    end)
+
+    test("travel: a ship is not given up for a walk", function()
+        local ns = load()
+        local W = ns.Geo.WorldLoc
+        -- a boat of 100 s over 1,500 yards (268 s on foot); the flight points are far away, so no flight helps
+        local w = { links = { { a = { 0, 0, 0 }, b = { 0, 1500, 0 }, name = "Boat between Here and There", wait = 40, ride = 60 } },
+            travel = { speeds = { fly = 30 },
+                nodes = { [1] = { 0, 0, 10000, nil, nil, nil, "a", 0, "North" }, [2] = { 0, 1500, 10000, nil, nil, nil, "a", 0, "South" } },
+                flights = "1>2>1500>10" } }
+        local a, b = W(0, 0, 0), W(0, 1500, 0)
+        local flyer = ns.Travel.New(w, { speed = 7, knownNodes = { [1] = true, [2] = true } })
+        eq(flyer.hasFlights, true)
+        local secs, mode = flyer:Seconds(a, b)
+        near(secs, 100, 1e-9)
+        eq(mode, "boat")
+        secs, mode = ns.Travel.New(w, { speed = 7 }):Seconds(a, b)
+        near(secs, 100, 1e-9)
+        eq(mode, "boat")
+    end)
+
+    test("travel: between continents, one ship and a flight rather than two ships", function()
+        local ns = load()
+        local W = ns.Geo.WorldLoc
+        local w = { links = { { a = { 1, 0, 0 }, b = { 0, 0, 0 }, name = "Boat between Far and West", wait = 50, ride = 100 },
+                { a = { 0, 0, 0 }, b = { 0, 3000, 0 }, name = "Boat between West and East", wait = 80, ride = 120 } },
+            travel = { speeds = { fly = 30 },
+                nodes = { [1] = { 0, 0, 0, nil, nil, nil, "a", 0, "West" }, [2] = { 0, 3000, 0, nil, nil, nil, "a", 0, "East" } },
+                flights = "1>2>3000>10 2>1>3000>10", measured = "1>2>300>5 2>1>300>5" } }
+        local opts = { speed = 7, knownNodes = { [1] = true, [2] = true } }
+        local a, b = W(1, 0, 0), W(0, 3000, 0)
+        local on = ns.Travel.New(w, opts)
+        local secs, mode = on:Seconds(a, b)
+        eq(mode, "boat")
+        near(secs, 150 + 320, 1e-9)
+        local route = on:Route(a, b)
+        eq(legKinds(route), "walk boat walk fly walk")
+        near(route.seconds, secs, 1e-9)
+        local sum = 0
+        for _, leg in ipairs(route.legs) do sum = sum + leg.seconds end
+        near(sum, secs, 1e-6)
+        -- switched off, on the same world table: both ships
+        ns.Travel.PREFER_FLIGHTS = false
+        local off = ns.Travel.New(w, opts)
+        near(off:Seconds(a, b), 350, 1e-9)
+        eq(legKinds(off:Route(a, b)), "walk boat walk boat walk")
+        ns.Travel.PREFER_FLIGHTS = true
     end)
 
     test("the way to the current step in words: zone, flight or boat, legs", function()

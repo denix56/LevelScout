@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Flights before ships**: a boat, zeppelin, airship or ferry now gives way to a flight that is at most 5 minutes
+  slower for each ship it saves, and the planner counts the flight's time. Before, the ship won by any number of
+  seconds: a Horde character going from Undercity to Grom'gol took the zeppelin though a flight is about as fast.
+  Where no flight can do it, the ship is taken as before, and a ship is never given up for a walk. Lifts, the
+  tram and portals are not ships. Not benchmarked. (For developers: `Travel.PREFER_FLIGHTS`, false: the fastest
+  way, as before; `Travel.SHIP_PENALTY`, `Travel.SHIPS`.)
 - **Scarlet Monastery, Dire Maul, Blackrock Spire and Stratholme are planned wing by wing**: each wing is now a
   dungeon of its own in the plan, with its own level range, number of bosses, quests and entrance: Scarlet
   Monastery as Graveyard, Library, Armory and Cathedral, Dire Maul as East, West and North (each at its own door),
