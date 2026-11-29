@@ -3,8 +3,9 @@
 -- (core/Roads.lua: the real terrain, round mountains and water, swims counted slower); a shorter
 -- one, or one where the graph has no answer, is the straight-line distance times a detour factor,
 -- and a long such walk is also checked against the walk table between hubs, and takes the longer
--- of the two. Known flight paths and boats/zeppelins are used when they are faster; a flight
--- can also start at a flight master not known yet (Travel.UNLOCK), never end at one.
+-- of the two. Known flight paths and boats/zeppelins are used when they are faster (a flight is
+-- taken over a ship even when a little slower: Travel.PREFER_FLIGHTS); a flight can also start
+-- at a flight master not known yet (Travel.UNLOCK), never end at one.
 --   travel:Seconds(a, b)  the time and the mode; called very often by the planner.
 --   travel:Route(a, b)    the same choice with its legs (walk, fly, boat; boats and other links
 --                         can follow one another, see `chain`), for telling the
@@ -28,6 +29,11 @@ Travel.UNLOCK = true          -- a flight can start at a flight master of our si
 Travel.CHAIN = true            -- boats, ferries and lifts can follow one another, and are used inside a
                               -- continent too (off: one crossing between continents, none inside one)
 Travel.MIN_FOR_LINK = 240     -- seconds: a shorter trip inside a continent never takes a boat or a lift
+Travel.PREFER_FLIGHTS = true  -- a flight is taken over a ship when it is at most SHIP_PENALTY seconds slower for each
+                              -- ship it does without; a ship is never given up for a walk (off: the fastest way, as before)
+Travel.SHIP_PENALTY = 300     -- seconds: see PREFER_FLIGHTS
+Travel.SHIPS = { Boat = true, Zeppelin = true, Airship = true } -- the first word of a ship link's name (a name with
+                              -- "ferry" in it is one too); lifts, the tram and portals are not ships
 Travel.LAND_MASSES = true     -- no walking between two land masses that a boat, a ferry or a portal joins
                               -- (off: every walk on a continent is possible, over water too)
 Travel.LAND_PATH = true       -- a walk that would cross water goes round it on the land-mass grid, or swims
@@ -303,6 +309,12 @@ function T:Apart(a, b)
     return ga ~= nil and ga == groups[mb]
 end
 
+-- Is a link a ship: a boat, a zeppelin, an airship (the first word of its name, see Travel.SHIPS) or a ferry?
+local function isShip(name)
+    name = name or ""
+    return Travel.SHIPS[name:match("^%S*")] == true or name:find("ferry", 1, true) ~= nil
+end
+
 --- world = ns.data.world; opts = { speed = yards per second on foot, side = "a"|"h",
 --- ride = yards per second mounted (nil: the character does not ride),
 --- knownNodes = { [flightNodeId] = true } or nil (nil: no flight paths known),
@@ -325,7 +337,7 @@ function Travel.New(world, opts)
             local kind, aName, bName = (l.name or ""):match("^(%S+) between (.+) and (.+)$")
             self.links[#self.links + 1] = { a = Geo.WorldLoc(l.a[1], l.a[2], l.a[3]),
                 b = Geo.WorldLoc(l.b[1], l.b[2], l.b[3]), secs = (l.wait or 120) + (l.ride or 90), name = l.name,
-                kind = kind, aName = aName, bName = bName }
+                kind = kind, aName = aName, bName = bName, ship = isShip(l.name) }
         end
     end
     -- nodes: the flight points a flight can start at (known, or of our side and to be unlocked
@@ -362,6 +374,8 @@ function Travel.New(world, opts)
         end
     end
     self.hasFlights = next(self.edges) ~= nil
+    -- what a ship costs more when the way is chosen (see PREFER_FLIGHTS); with no flight path there is nothing to prefer
+    self.shipPenalty = Travel.PREFER_FLIGHTS and self.hasFlights and Travel.SHIP_PENALTY or 0
     -- the walk graph, per continent (world.roads; the fixtures of the tests have none)
     self.roads = Travel.ROADS and ns.Roads and type(world) == "table" and type(world.roads) == "table" and world.roads or nil
     self.roadOpts = { swim = Travel.SWIM, deep = Travel.ROADS_DEEP, offroad = Travel.OFFROAD, radius = Travel.ROADS_RADIUS,
@@ -416,12 +430,15 @@ function Travel.New(world, opts)
             if d and secs > 0 and d / secs > self.vmax then self.vmax = d / secs end
         end
     end
+    local ships = {}
+    for i, l in ipairs(self.links) do ships[i] = l.ship and "1" or "0" end
     -- what the times between the links depend on (see `hops`)
     self.chainKey = table.concat({ tostring(self.speed), tostring(self.ride), tostring(Travel.MOUNT_UP),
         tostring(Travel.LAND_PATH), tostring(Travel.SWIM), tostring(Travel.LAND_PATH_MAX), tostring(Travel.LAND_PATH_MARGIN), tostring(self.side), table.concat(known, ","), tostring(self.tramUsed),
         tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.LAND_MASSES), tostring(Travel.FLIGHT_OVERHEAD),
         tostring(Travel.MIN_WALK_FOR_FLIGHT), tostring(Travel.HUB_WALK_MIN), tostring(Travel.HUB_SECOND_MAX),
-        tostring(self.hasUnknown), tostring(self.roads ~= nil), tostring(Travel.OFFROAD), tostring(Travel.ROADS_DEEP),
+        tostring(self.hasUnknown), tostring(self.shipPenalty), table.concat(ships),
+        tostring(self.roads ~= nil), tostring(Travel.OFFROAD), tostring(Travel.ROADS_DEEP),
         tostring(Travel.ROADS_MIN), tostring(Travel.ROADS_SNAP), tostring(Travel.ROADS_INDOOR), tostring(Travel.ROADS_ENTRANCE),
         tostring(Travel.ROADS_RADIUS) }, "|")
     self.terrain = Travel.HUB_WALK and terrain(travel) or nil
@@ -718,67 +735,73 @@ end
 ---------------------------------------------------------------------------------------------
 -- Links (boats, zeppelins, ferries, lifts, the tram) and chains of them.
 -- A "hop" is a link taken one way: board at p, arrive at r, `secs` for the wait and the ride.
--- between[i][j] is the time from the arrival of hop i to the arrival of hop j (walking or
--- flying to the links in between and taking them; 0 for i == j), via[i][j] the next hop on
--- that way. Worked out once per world and set of flight points, speed and side.
+-- between[i][j] is the cost a way from the arrival of hop i to the arrival of hop j is chosen by
+-- (walking or flying to the links in between and taking them, and SHIP_PENALTY for each ship;
+-- 0 for i == j), secs[i][j] the real seconds of that way, via[i][j] the next hop on it.
+-- Worked out once per world and set of flight points, speed and side.
 ---------------------------------------------------------------------------------------------
 
-local chainCache = setmetatable({}, { __mode = "k" }) -- world -> { key, between, via }
+local chainCache = setmetatable({}, { __mode = "k" }) -- world -> { key, between, secs, via }
 
 local function hops(self)
     local h = self.hops
     if h then return h end
-    local list = {}
+    local list, penalty = {}, self.shipPenalty
     for _, l in ipairs(self.links) do
-        local n = #list
-        list[n + 1] = { p = l.a, r = l.b, secs = l.secs, link = l, back = false, rev = n + 2 }
-        list[n + 2] = { p = l.b, r = l.a, secs = l.secs, link = l, back = true, rev = n + 1 }
+        local n, pen = #list, l.ship and penalty or 0
+        list[n + 1] = { p = l.a, r = l.b, secs = l.secs, pen = pen, link = l, back = false, rev = n + 2 }
+        list[n + 2] = { p = l.b, r = l.a, secs = l.secs, pen = pen, link = l, back = true, rev = n + 1 }
     end
     h = { list = list, ins = {}, outs = {}, inLow = {}, outLow = {}, tin = {}, tout = {} }
     local cached = self.world and chainCache[self.world]
     if cached and cached.key == self.chainKey and #cached.between == #list then
-        h.between, h.via = cached.between, cached.via
+        h.between, h.secs, h.via = cached.between, cached.secs, cached.via
     else
-        local n, between, via = #list, {}, {}
+        local n, between, secs, via = #list, {}, {}, {}
         for i = 1, n do
-            local row, next_ = {}, {}
+            local row, real, next_ = {}, {}, {}
             for k = 1, n do
                 row[k] = i == k and 0 or huge
+                real[k] = row[k]
                 -- (never straight back on the link we came with)
                 if k ~= i and k ~= list[i].rev and list[i].r.c == list[k].p.c then
                     local t = self:Land(list[i].r, list[k].p)
-                    if t and t < huge then row[k], next_[k] = t + list[k].secs, k end
+                    if t and t < huge then
+                        row[k], real[k], next_[k] = t + list[k].secs + list[k].pen, t + list[k].secs, k
+                    end
                 end
             end
-            between[i], via[i] = row, next_
+            between[i], secs[i], via[i] = row, real, next_
         end
         for m = 1, n do
-            local viaM = between[m]
+            local viaM, secsM = between[m], secs[m]
             for i = 1, n do
                 local row, im = between[i], between[i][m]
                 if im < huge then
+                    local real, sim = secs[i], secs[i][m]
                     for j = 1, n do
                         local t = im + viaM[j]
-                        if t < row[j] then row[j], via[i][j] = t, via[i][m] end
+                        if t < row[j] then row[j], real[j], via[i][j] = t, sim + secsM[j], via[i][m] end
                     end
                 end
             end
         end
-        h.between, h.via = between, via
-        if self.world then chainCache[self.world] = { key = self.chainKey, between = between, via = via } end
+        h.between, h.secs, h.via = between, secs, via
+        if self.world then chainCache[self.world] = { key = self.chainKey, between = between, secs = secs, via = via } end
     end
     self.hops = h
     return h
 end
 
--- The fastest way from a to b that takes at least one link and beats `best` seconds.
--- Returns the seconds and the first and the last hop (indexes into hops(self).list), or `best`
--- alone when no such way is faster. With `single`, only ways of one link.
+-- The way from a to b that takes at least one link: the least cost (its seconds, and SHIP_PENALTY for each
+-- ship on it) under `best`, its real seconds under `limit` (the walk it would replace; math.huge: none).
+-- Returns the cost, the seconds, the first and the last hop (indexes into hops(self).list), or `best`
+-- alone when no such way is there. With `single`, only ways of one link.
 -- A link is looked at closely only when it could win at all: the straight lines to it and
 -- from it at the fastest speed there is (self.vmax) are a lower bound on those two ends.
-local function chain(self, a, b, best, single)
+local function chain(self, a, b, best, limit, single)
     local h = hops(self)
-    local list, between = h.list, h.between
+    local list, between, secs = h.list, h.between, h.secs
     local ins, outs, inLow, outLow, tin, tout = h.ins, h.outs, h.inLow, h.outLow, h.tin, h.tout
     local nIn, nOut, vmax = 0, 0, self.vmax
     for i = 1, #list do
@@ -787,39 +810,40 @@ local function chain(self, a, b, best, single)
         if hop.p.c == a.c then
             local d = Geo.Dist(a, hop.p)
             local low = d and d / vmax + hop.secs
-            if low and low < best then nIn = nIn + 1; ins[nIn], inLow[i] = i, low end
+            if low and low + hop.pen < best and low < limit then nIn = nIn + 1; ins[nIn], inLow[i] = i, low end
         end
         if hop.r.c == b.c then
             local d = Geo.Dist(hop.r, b)
             local low = d and d / vmax
-            if low and low < best then nOut = nOut + 1; outs[nOut], outLow[i] = i, low end
+            if low and low < best and low < limit then nOut = nOut + 1; outs[nOut], outLow[i] = i, low end
         end
     end
-    local first, last
+    local first, last, seconds
     for x = 1, nIn do
         local i = ins[x]
-        local row = between[i]
+        local row, real, pen, lowI = between[i], secs[i], list[i].pen, inLow[i]
         for y = 1, nOut do
             local j = outs[y]
-            local mid = row[j]
-            if (not single or i == j) and inLow[i] + mid + outLow[j] < best then
+            local mid, midReal = row[j], real[j]
+            if (not single or i == j) and lowI + pen + mid + outLow[j] < best and lowI + midReal + outLow[j] < limit then
                 local ti = tin[i]
                 if not ti then
                     ti = (self:Land(a, list[i].p) or huge) + list[i].secs
                     tin[i] = ti
                 end
-                if ti + mid + outLow[j] < best then
+                if ti + pen + mid + outLow[j] < best and ti + midReal + outLow[j] < limit then
                     local tj = tout[j]
                     if not tj then
                         tj = self:Land(list[j].r, b) or huge
                         tout[j] = tj
                     end
-                    if ti + mid + tj < best then best, first, last = ti + mid + tj, i, j end
+                    local cost, t = ti + pen + mid + tj, ti + midReal + tj
+                    if cost < best and t < limit then best, seconds, first, last = cost, t, i, j end
                 end
             end
         end
     end
-    return best, first, last
+    return best, seconds, first, last
 end
 
 -- The time and the mode of the way from a to b, and for a way over links its first and last hop.
@@ -831,8 +855,12 @@ local function way(self, a, b)
         -- (math.huge: no way on foot and no flight; only links can do it)
         if direct < huge and (not Travel.CHAIN or direct < Travel.MIN_FOR_LINK) then return direct, mode end
     end
-    local best, first, last = chain(self, a, b, direct or huge, not Travel.CHAIN)
-    if first then return best, "boat", first, last end
+    -- links beat a flight by their cost (a ship pays SHIP_PENALTY), a walk by their real seconds:
+    -- a ship is given up for a flight, never for a walk
+    local best, limit = direct or huge, huge
+    if mode == "walk" then best, limit = huge, direct end
+    local _, seconds, first, last = chain(self, a, b, best, limit, not Travel.CHAIN)
+    if first then return seconds, "boat", first, last end
     if direct and direct < huge then return direct, mode end
     return Travel.NO_ROUTE, "unknown" -- (another continent or land mass, and no link to it)
 end
