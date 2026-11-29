@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Work where you stand comes first**: when the route on screen sends you away while work it plans for later
+  is right where you are (within 200 yards of its camp), that work now comes first, with the other work there,
+  when it costs little: at most a tenth of that work's own time in extra walking. Before, only an accept or
+  turn-in within 40 yards came forward: on Eastwind Shore in Riverglades, with the Monstrous Threshadon and the
+  murlocs for Saltwater Savages and A Taste of the Sea around you, step 1 sent you 410 yards to Farholde Keep to
+  turn in, and the work came after, on your way back north. Work for a quest you have not accepted yet, or one
+  that waits for a level, stays where it is, and an NPC you stand at still comes first. Not benchmarked. (For
+  developers: `Planner.HOLD_HERE`, false: as before; `Planner.HOLD_HERE_YARDS`, `Planner.HOLD_HERE_GIVE`.)
 - **A finished quest nearby is turned in now**: the route on screen brings the turn-in of a quest complete in
   your log forward when an earlier stop costs little, also when it was already planned for later in the next
   2 h 30. Before, it stayed where it was: at Powderfuse Port, [43] Unfriendly Competition was ready 60 yards away,

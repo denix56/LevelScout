@@ -1023,6 +1023,94 @@ H.suite("Planner", function()
         eq(indexOf(plan(firstE), "T:50"), 1, "HOLD_EARLY 0, first in the seed: never moved later")
     end)
 
+    test("Planner.Where: here, elsewhere, or neither", function()
+        local ns = load()
+        local W = ns.Planner.Where
+        eq({ W(true, 0), W(true, 200), W(true, 201), W(true, 400), W(true, 401), W(true, nil) },
+            { "here", "here", nil, nil, "away", "away" }, "a stop of work")
+        eq({ W(false, 40), W(false, 41), W(false, 200), W(false, 201), W(false, nil) },
+            { "here", nil, nil, "away", "away" }, "an accept or turn-in")
+    end)
+
+    -- On the line y = 50: Captain Far at 20 (Far Report, complete in the log), the boar camp at about 60.5,
+    -- the Trapper at 90 (Boar Bounty, 0/6 boars). We stand at 58, 50: 25 yards from the camp.
+    local function hereWorld(more)
+        return load(function(data)
+            data.npcs[130] = "Captain Far|10|10|0|2|A|" .. S(1, 20, 50)
+            data.npcs[131] = "Trapper|10|10|0|2|A|" .. S(1, 90, 50)
+            data.quests[60] = quest({ name = "Far Report", xp = 300, starts = "n100", ends = "n130" })
+            data.quests[61] = quest({ name = "Boar Bounty", xp = 400, starts = "n100", ends = "n131", objectives = "c200:6:C" })
+            if more then more(data) end
+        end)
+    end
+    local REPORT = { id = 60, isComplete = true, objectives = {} }
+    local BOUNTY = { id = 61, isComplete = false, objectives = { { have = 0, need = 6, finished = false } } }
+    local function heldHere(ns, seed, extra)
+        local s = { x = 0.58, y = 0.5, log = { REPORT, BOUNTY } }
+        for k, v in pairs(extra or {}) do s[k] = v end
+        return ns.Zones.PlanZone(1, ns.Zones.Context(state(s)), seed, nil, { hold = true })
+    end
+
+    test("a held route brings the work we stand at to its front when that costs little (Planner.HOLD_HERE)", function()
+        local ns = hereWorld()
+        local P = ns.Planner
+        local seed = { "T:60", "W:m200", "T:61" }
+        -- the route on screen goes west to the Captain first and does the boars on the way back east to
+        -- the Trapper: about 7 s shorter than the boars first; a tenth of their 180 s is 18 s
+        local p = heldHere(ns, seed)
+        eq(p.order, { "W:m200", "T:60", "T:61" }, "the boars first")
+        eq(p.steps[1].kind, "work")
+        ok(ns.Geo.Dist(ns.Geo.Loc(1, 58, 50), p.steps[1].loc) <= P.HOLD_HERE_YARDS, "step 1 is the camp we stand at")
+        -- the next plan of it: the same (soon puts the complete turn-in first again, the work goes back before it)
+        eq(heldHere(ns, p.order).order, p.order, "the next plan keeps it")
+        P.HOLD_HERE_GIVE = 0
+        eq(heldHere(ns, seed).order, seed, "HOLD_HERE_GIVE 0: it costs time, so it stays")
+        P.HOLD_HERE_GIVE = 0.1
+        P.HOLD_HERE = false
+        eq(heldHere(ns, seed).order, seed, "HOLD_HERE off: as before")
+        P.HOLD_HERE = true
+        eq(heldHere(ns, seed, { x = 0.35 }).order, seed, "250 yards from the camp: not at it")
+        -- a route kept without being held, and a fresh plan: the same with it off
+        local function plain(order)
+            return ns.Zones.PlanZone(1, ns.Zones.Context(state({ x = 0.58, y = 0.5, log = { REPORT, BOUNTY } })), order).order
+        end
+        local keptOn, freshOn = plain(seed), plain(nil)
+        P.HOLD_HERE = false
+        eq({ plain(seed), plain(nil) }, { keptOn, freshOn }, "not held: untouched")
+        P.HOLD_HERE = true
+    end)
+
+    test("work we stand at stays where it is when its quest is accepted later or waits for a level", function()
+        local ns = hereWorld(function(data)
+            data.quests[30] = quest({ name = "Preserving Knowledge", level = 14, min = 6, xp = 9000, starts = "n100", ends = "n100",
+                objectives = "c206:5:C" })
+            data.npcs[206] = "Librarian|9|9|0|0||" .. camp(1, 15, 85)
+        end)
+        -- Boars accepted at the Marshal after the far stop: its camp waits for the accept
+        local seed = { "T:60", "P:1", "W:m200", "T:1" }
+        eq(heldHere(ns, seed, { log = { REPORT } }).order, seed, "accepted after the stop elsewhere")
+        -- taken already: it comes first (and here it saves time too)
+        local boars = { id = 1, isComplete = false, objectives = { { have = 4, need = 10, finished = false } } }
+        eq(heldHere(ns, { "T:60", "W:m200", "T:1" }, { log = { REPORT, boars } }).order, { "W:m200", "T:60", "T:1" }, "in the log")
+        -- red: level 9, 100 XP from level 10, and the turn-in of Boars levels us up; at the Librarian's camp
+        local red = { { id = 30, level = 14, isComplete = false, objectives = { { have = 0, need = 5, finished = false } } },
+            { id = 1, isComplete = true, objectives = {} } }
+        local p = heldHere(ns, { "T:1", "W:m206", "T:30" }, { x = 0.15, y = 0.85, level = 9, xp = 5300, xpMax = 5400, log = red })
+        eq(p.order, { "T:1", "W:m206", "T:30" }, "a red quest's camp waits for the level-up")
+    end)
+
+    test("work we stand at comes forward together; when all of it costs too much, the stop furthest down stays", function()
+        -- pigs 165 yards east of us, done on the way from the Trapper back to the Marshal: bringing them
+        -- forward too costs about 59 s, over the 27 s allowed for both; the boars alone cost 7 s of 18
+        local ns = hereWorld(function(data)
+            data.npcs[207] = "Pig|7|7|0|0||" .. camp(1, 74, 50, 3)
+            data.quests[62] = quest({ name = "Pig Problem", xp = 400, starts = "n100", ends = "n100", objectives = "c207:3:C" })
+        end)
+        local pigs = { id = 62, isComplete = false, objectives = { { have = 0, need = 3, finished = false } } }
+        local p = heldHere(ns, { "T:60", "W:m200", "T:61", "W:m207", "T:62" }, { log = { REPORT, BOUNTY, pigs } })
+        eq(p.order, { "W:m200", "T:60", "T:61", "W:m207", "T:62" }, "the boars first, the pigs where they were")
+    end)
+
     test("a taken quest whose turn-in no database knows is turned in at its giver", function()
         local ns = load(function(data)
             data.quests[70] = quest({ name = "Lost Letter", xp = 700, starts = "n100", ends = "", objectives = "c200:3:C" })
