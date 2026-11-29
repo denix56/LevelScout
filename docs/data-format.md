@@ -67,6 +67,18 @@ import tools' sandbox (`tools/import/questiedb.lua`, folder from `QUESTIEDB`).
 .tools/bin/lua5.1 tools/import/import.lua --foreverdb local/sources/ForeverDB --out LevelScout/data
 ```
 
+The walk graph alone (`Roads_<continent>.lua`, see "Walk graph" below) can be made from a folder that
+holds just ForeverDB's `Data/Routes_*.lua`, which is how a newer download of the routes is brought in
+without the rest of ForeverDB:
+
+```
+.tools/bin/lua5.1 tools/import/import.lua --only roads --foreverdb <folder> --out LevelScout/data
+```
+
+It writes only the Roads files (no `Meta.lua`, no report); the build in their credit line is the one the
+Routes files name in their first line. A full import makes them too, from the same ForeverDB folder, and adds
+their counts to the report.
+
 Only ForeverDB is needed. ForeverDB is not installed in the game folder; a copy is kept in
 `local/sources/ForeverDB` (git-ignored) and refreshed by `tools/update.sh`. The import stops with
 a specific message if ForeverDB has changed format.
@@ -104,9 +116,51 @@ ForeverDB data file), trimmed to what is used. A short report is written to
 | `fdb.qfItems`, `fdb.qdrop`, `fdb.qcItem` | Forever item names, drop rates measured in Forever, CMaNGOS drop rates |
 | `fdb.dungeons[instanceId]` | 5-player dungeons with an entrance: `{ n, lo, hi, min, ent, bosses, q }` (import-made from ForeverDB's dungeon table) |
 | `ns.data.world` | see below |
+| `ns.data.roads[continent]` | the walk graph of a continent (0 Eastern Kingdoms, 1 Kalimdor, 2991 the Forever starting island; `Roads_<continent>.lua`), see "Walk graph" below |
 
 Every data file starts with the line `-- Data: ForeverDB.net (https://foreverdb.net), build ...`
 (a test enforces it).
+
+## Walk graph (`LevelScout/data/Roads_<continent>.lua`)
+
+`ns.data.roads[c]` is ForeverDB's walk graph of one continent (its `Routes_<c>.lua`: the Forever client's
+terrain as nodes and edges, never into a mountain, round deep water), trimmed to what LevelScout uses and
+sorted so that a place's neighbours are found without a search. `core/Roads.lua` reads it; the file's format
+is made by `tools/import/roads.lua`. ForeverDB's numbers: Eastern Kingdoms 30,249 nodes and 45,147 edges,
+Kalimdor 31,293 and 47,400, the starting island 2,391 and 4,083.
+
+What is left out: one-way edges (so a walk costs the same both ways; about 9% of the edges, and they make a
+drop-off walk up to 18% longer at the 99th percentile), the danger of each edge, nodes with no edge, and every
+part (connected piece) of fewer than 50 nodes. At most 16 parts remain; the import stops otherwise.
+
+The record: `v = 1`, `c`, `src` (ForeverDB's routes build and date), `cell = 256` (yards, the grid the nodes
+are sorted into), `x0`, `y0`, `cols`, `rows` (the grid: `x0 = floor(minX / 256) * 256`), `factors` (`"1.5|1.5|1"`:
+swim, deep and off-road weights the overlay was made for, `Travel.SWIM`, `Travel.ROADS_DEEP`, `Travel.OFFROAD`),
+`portalCell = 400`, `overlayRadius = 2000`, `nearest = 4`, `spanner = 1.01`, and five strings. All numbers are
+written in the alphabet `0-9A-Za-z-_` (value 0 to 63), most significant digit first, zero-based:
+
+| String | Layout |
+|---|---|
+| `nodes` | 7 characters per node: X (3), Y (3), flags (1). X and Y are `(yards + 32768) * 2` (half-yards), so every node lies within +-32768 yards. Flags: 1 water, 2 cave or building entrance, `4 * part` (part 0 to 15, 0 the largest). Nodes are in the order of their 256-yard cell (`col * rows + row`, columns along X), then in ForeverDB's order. At most 32,767 nodes |
+| `edges` | 7 characters per edge: the two node numbers (3 each, `i < j`), flags (1): 1 water, 4 road, 8 steep, 32 deep. Sorted by `(i, j)`. The weight is worked out when the graph is decoded (see below) |
+| `cells` | 3 characters per cell and one more: the number of the first node of the cell, the last entry being the number of nodes |
+| `portals` | 3 characters per portal: its node number. Fewer than 4,096 |
+| `overlay` | 7 characters per arc between two portals: portal a (2), portal b (2), `a < b`, half-yards of walk (3). Sorted by `(a, b)` |
+
+**Weights** (`Roads.Weight`): an edge costs its length in yards times `Travel.SWIM` (1.5) when it is water,
+times a further `Travel.ROADS_DEEP` (1.5) when it is deep, times `Travel.OFFROAD` (1) when it is not a road;
+in half-yards, rounded up (so a walk is never shorter than the straight line), at least 1. Steep edges cost
+nothing extra.
+
+**Portals and the overlay.** Searching the graph for every pair is far too slow, so the import also makes a
+small second graph. A portal is one node per 400-yard square of the same origin (and per part): the dry node
+first, on a road second, nearest the square's centre third, then the lowest number. Arcs join portals: a
+search from each portal takes every portal within 2,000 yards of walk and, however far they are, the first 4;
+then a greedy spanner drops an arc when the arcs already kept join its two ends within 1.01 times its weight.
+The walk between two places is then found by two short searches and the overlay (see `docs/planner.md`, "How
+long a walk is"). The overlay is made by `Roads.BuildOverlay`, the code the addon runs; the addon makes it
+again at run time only when `Travel.SWIM`, `Travel.ROADS_DEEP` or `Travel.OFFROAD` is not what `factors` says
+(tests and benches that change one).
 
 ## Records (built at runtime by `adapters/Merge.lua`)
 

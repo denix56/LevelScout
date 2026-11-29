@@ -170,6 +170,8 @@ function Data.Init(player, lib)
     st.sources = {}
     for k, v in pairs(D.meta.sources or {}) do st.sources[k] = v end
     world = D.world
+    -- the walk graphs (data/Roads_<continent>.lua); a world without them (the fixtures of the tests) walks as before
+    if world and D.roads then world.roads = D.roads end
     if type(D.quests) == "table" then
         mode = "records"
     else
