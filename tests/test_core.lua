@@ -3555,8 +3555,18 @@ H.suite("Walk graph", function()
         local record = g:record({ radius = 400 })
         local opts = { swim = ns.Travel.SWIM, deep = ns.Travel.ROADS_DEEP, offroad = ns.Travel.OFFROAD, radius = 400,
             snap = 150, indoor = 40, entrance = 200 }
+        -- (the import drops lone nodes and small parts and numbers the rest in cell order: pairs are
+        -- picked, and their straight lines measured, on the graph's own numbers)
+        ns.Roads.Reset()
+        local G0 = ns.Roads.Graph(record, opts)
+        local function xy(i)
+            local q = G0.node[i]
+            q = (q - q % 64) / 64
+            local y2 = q % 131072
+            return (q - y2) / 131072 / 2 - 32768, y2 / 2 - 32768
+        end
         local pairsList = {}
-        for _ = 1, 60 do pairsList[#pairsList + 1] = { rnd(#g.nodes), rnd(#g.nodes) } end
+        for _ = 1, 60 do pairsList[#pairsList + 1] = { rnd(G0.n), rnd(G0.n) } end
         local function run(order, flip)
             ns.Roads.Reset()
             local G = ns.Roads.Graph(record, opts)
@@ -3578,8 +3588,9 @@ H.suite("Walk graph", function()
         for k, v in ipairs(a) do
             if v then reached = reached + 1 end
             if v and pairsList[k][1] ~= pairsList[k][2] then
-                local straight = math.sqrt((g.nodes[pairsList[k][1]].x - g.nodes[pairsList[k][2]].x) ^ 2
-                    + (g.nodes[pairsList[k][1]].y - g.nodes[pairsList[k][2]].y) ^ 2)
+                local x1, y1 = xy(pairsList[k][1])
+                local x2, y2 = xy(pairsList[k][2])
+                local straight = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2)
                 ok(v >= straight - 1e-9, "never shorter than the straight line")
             end
         end
