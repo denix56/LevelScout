@@ -666,6 +666,26 @@ H.suite("Engine and window (real data)", function()
         eq({ ns.Guide.Trip(), ns.Guide.mode }, { nil, "none" })
     end)
 
+    test("walks along the walk graph: the way to a step takes the seconds the planner counts", function()
+        local ns, travel = E.wayfinding({ roads = true })
+        ok(travel.roads, "the planner's travel object has the walk graph")
+        local here = ns.Geo.Loc(1429, 42, 65)
+        local steps = { { kind = "turnin", action = "turnin", loc = ns.Geo.Loc(1436, 56, 52) },
+            { kind = "turnin", action = "turnin", loc = ns.Geo.Loc(1429, 30, 70) } }
+        for _, step in ipairs(steps) do
+            step.quests, step.travel, step.seconds = { { id = 1, name = "Test" } }, 0, 8
+            ns.Guide.Follow(step, "Turn in: Test", travel, false, true)
+            local trip = ns.Guide.Trip()
+            near(trip.seconds, (travel:Seconds(here, step.loc)), 1e-6, "the same time the planner counts")
+            local sum = 0
+            for _, leg in ipairs(trip.legs) do sum = sum + leg.seconds end
+            near(sum, trip.seconds, 1e-6, "its legs add up")
+        end
+        -- the walk itself is longer than the straight line times the detour somewhere, never shorter than the line
+        local there = steps[1].loc
+        ok(travel:WalkYards(here, there) >= ns.Geo.Dist(here, there))
+    end)
+
     test("a current step in the zone we are in, on foot: no extra text; later steps name their zone where it changes", function()
         local ns, travel, shown, current = E.wayfinding()
         local view = ns.Engine.view

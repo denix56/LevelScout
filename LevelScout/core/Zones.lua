@@ -141,7 +141,7 @@ function Zones.Context(state)
         routeEscort = state.routeEscort == true,
         start = start, startMap = state.map,
         travel = Travel.New(world, { speed = state.speed or pace.r, ride = state.ride or pace.rm, side = side,
-            knownNodes = state.knownNodes, tram = state.tram, noUnlock = highNodes }),
+            knownNodes = state.knownNodes, tram = state.tram, noUnlock = highNodes, checkpoint = state.checkpoint }),
         highNodes = highNodes, -- flight points in zones above the level: never to be unlocked (Zones.HighNodes)
         tram = state.tram, -- "on" | "off" | "auto" (nil): the Deeprun Tram (see Travel.New)
         log = log, logCount = count, capacity = state.capacity,

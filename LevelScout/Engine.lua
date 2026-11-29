@@ -2073,6 +2073,7 @@ function Engine.Start()
     db.drops = type(db.drops) == "table" and db.drops or {}           -- drop counts: the same for every character
     chardb.steps = type(chardb.steps) == "table" and chardb.steps or {} -- planned against real time per step
     chardb.stepModel = type(chardb.stepModel) == "table" and chardb.stepModel or {} -- fitted on the step log
+    ns.Learn.MatchTravelBase(chardb.stepModel) -- fitted while walks counted another way: its travel weight starts again
     Tracker.Start(chardb.pace, db.drops, chardb.steps, chardb.stepModel)
     -- the play log: forecasts against what play brought, and where the player overruled the plan
     chardb.play = Play.Start(chardb.play)

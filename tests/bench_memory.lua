@@ -98,6 +98,14 @@ for i = 1, RANKS do
     report("Zones.Itinerary #" .. i, string.format("allocated %.0f kB", m))
 end
 
+-- The walk graphs (core/Roads.lua) are decoded by the first long walk a plan asks about, so the lines
+-- above hold them already. Dropped and decoded again here, to say what they cost on their own.
+ns.Roads.Reset()
+report("walk graphs dropped")
+t0 = os.clock()
+for _, c in ipairs({ 0, 1, 2991 }) do ns.Roads.Graph(ns.data.roads[c], nil) end
+report("walk graphs decoded (0, 1, 2991)", string.format("%.0f ms", (os.clock() - t0) * 1000))
+
 -- What holds it: the size of each long-lived root, by dropping it.
 local function drop(label, fn) fn(); report("  without " .. label) end
 io.write("\nBy owner (each line: the heap after dropping it)\n")

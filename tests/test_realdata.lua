@@ -96,24 +96,141 @@ H.suite("Generated data", function()
         ok(not head:find("DO NOT DISTRIBUTE", 1, true), "file header warning")
     end)
 
-    test("walk table: Stormwind to Gnomeregan is a flight to Ironforge, not a walk over the mountains", function()
+    -- (these tests share one loaded addon: a knob changed in one is put back before the next)
+    local function withRoads(on, fn)
+        local ns = data()
+        local was = ns.Travel.ROADS
+        ns.Travel.ROADS = on
+        local okRun, err = pcall(fn)
+        ns.Travel.ROADS = was
+        if not okRun then error(err, 0) end
+    end
+
+    local function eastern()
         local _, D = init()
         local ns = data()
         ns.Geo.Init(D.world)
-        ok(type(D.world.travel.hubs) == "string" and type(D.world.travel.walk) == "string", "the import carries the walk table")
         local known = {}
         for _, id in ipairs({ 2, 4, 5, 6, 7, 8, 12, 14, 16, 19 }) do known[id] = true end
-        local travel = ns.Travel.New(D.world, { speed = 7, side = "a", knownNodes = known })
-        local stormwind, ironforge = ns.Geo.Loc(1453, 60, 70), ns.Geo.Loc(1455, 35, 60)
-        local door = ns.Geo.Loc(1426, 17.7, 39.2)
-        local straight = ns.Geo.Dist(stormwind, door) * ns.Travel.DETOUR
-        ok(travel:WalkYards(stormwind, door) > 2 * straight, "on foot it is far more than the straight line")
-        local route = travel:Route(stormwind, door)
-        eq(route.mode, "fly")
-        eq({ route.legs[2].from.name, route.legs[2].to.name }, { "Stormwind", "Ironforge" })
-        -- inside one area nothing changes: Ironforge to the door is the straight line still
-        H.near(travel:WalkYards(ironforge, door), ns.Geo.Dist(ironforge, door) * ns.Travel.DETOUR, 0.01)
-        eq(travel:Route(ironforge, door).mode, "walk")
+        return ns, D, known
+    end
+
+    test("walk table: Stormwind to Gnomeregan is a flight to Ironforge, not a walk over the mountains (without the walk graph)", function()
+        local ns, D, known = eastern()
+        ok(type(D.world.travel.hubs) == "string" and type(D.world.travel.walk) == "string", "the import carries the walk table")
+        withRoads(false, function()
+            local travel = ns.Travel.New(D.world, { speed = 7, side = "a", knownNodes = known })
+            local stormwind, ironforge = ns.Geo.Loc(1453, 60, 70), ns.Geo.Loc(1455, 35, 60)
+            local door = ns.Geo.Loc(1426, 17.7, 39.2)
+            local straight = ns.Geo.Dist(stormwind, door) * ns.Travel.DETOUR
+            ok(travel:WalkYards(stormwind, door) > 2 * straight, "on foot it is far more than the straight line")
+            local route = travel:Route(stormwind, door)
+            eq(route.mode, "fly")
+            eq({ route.legs[2].from.name, route.legs[2].to.name }, { "Stormwind", "Ironforge" })
+            -- inside one area nothing changes: Ironforge to the door is the straight line still
+            H.near(travel:WalkYards(ironforge, door), ns.Geo.Dist(ironforge, door) * ns.Travel.DETOUR, 0.01)
+            eq(travel:Route(ironforge, door).mode, "walk")
+        end)
+    end)
+
+    test("walk graph: Stormwind to Gnomeregan is still a flight to Ironforge, and the walk is far longer than the straight line", function()
+        local ns, D, known = eastern()
+        withRoads(true, function()
+            local travel = ns.Travel.New(D.world, { speed = 7, side = "a", knownNodes = known })
+            ok(travel.roads, "the planner's travel object has the walk graph")
+            local stormwind, ironforge = ns.Geo.Loc(1453, 60, 70), ns.Geo.Loc(1455, 35, 60)
+            local door = ns.Geo.Loc(1426, 17.7, 39.2)
+            local straight = ns.Geo.Dist(stormwind, door) * ns.Travel.DETOUR
+            ok(travel:WalkYards(stormwind, door) > 2 * straight, "round the Burning Steppes, not over the mountains")
+            local route = travel:Route(stormwind, door)
+            eq(route.mode, "fly")
+            eq({ route.legs[2].from.name, route.legs[2].to.name }, { "Stormwind", "Ironforge" })
+            eq(travel:Route(ironforge, door).mode, "walk")
+        end)
+    end)
+
+    test("walk graph: Stormwind to the Razorfen Downs entrance goes by Booty Bay and Ratchet, not by Menethil and Theramore", function()
+        local ns, D, known = eastern()
+        local map, x, y = ns.Data.DecodeSpot(D.world.dungeons[129].ent:match("%S+"))
+        local rfd = ns.Geo.Loc(map, x, y)
+        local stormwind = ns.Geo.Loc(1453, 60, 70)
+        withRoads(true, function()
+            local travel = ns.Travel.New(D.world, { speed = 7, ride = 11.2, side = "a", knownNodes = known })
+            local route = travel:Route(stormwind, rfd)
+            eq(route.mode, "boat")
+            local boat
+            for _, leg in ipairs(route.legs) do if leg.kind == "boat" then boat = leg end end
+            ok(boat, "a boat leg")
+            eq({ boat.from.name, boat.to.name }, { "Booty Bay", "Ratchet" })
+            ok(route.seconds > 1000 and route.seconds < 1200, "about 1,100 seconds: " .. route.seconds)
+            H.near((travel:Seconds(stormwind, rfd)), route.seconds, 1e-6, "Seconds and Route say the same")
+        end)
+        -- as it was: Menethil Harbor to Theramore, 976 seconds
+        withRoads(false, function()
+            local travel = ns.Travel.New(D.world, { speed = 7, ride = 11.2, side = "a", knownNodes = known })
+            local route = travel:Route(stormwind, rfd)
+            local boat
+            for _, leg in ipairs(route.legs) do if leg.kind == "boat" then boat = leg end end
+            eq({ boat.from.name, boat.to.name }, { "Menethil Harbor", "Theramore Isle" })
+            H.near(route.seconds, 976, 1)
+        end)
+    end)
+
+    test("walk graph: the three continents decode, and the two walks to the Razorfen Downs entrance are 5,236 and 5,761 yards", function()
+        local ns, D = eastern()
+        eq({ type(D.roads), D.world.roads == D.roads }, { "table", true })
+        local opts = { swim = ns.Travel.SWIM, deep = ns.Travel.ROADS_DEEP, offroad = ns.Travel.OFFROAD, radius = ns.Travel.ROADS_RADIUS,
+            snap = ns.Travel.ROADS_SNAP, indoor = ns.Travel.ROADS_INDOOR, entrance = ns.Travel.ROADS_ENTRANCE }
+        for _, c in ipairs({ 0, 1, 2991 }) do
+            local d = D.roads[c]
+            ok(d and d.v == 1 and d.c == c, "a record for continent " .. c)
+            eq(d.factors, ns.Roads.DEFAULTS.swim .. "|" .. ns.Roads.DEFAULTS.deep .. "|" .. ns.Roads.DEFAULTS.offroad, "its overlay is made for the knobs")
+            local G = ns.Roads.Graph(d, opts)
+            ok(G and G.n > 1000 and G.np > 20, "continent " .. c .. " decodes")
+            ok(ns.Roads.Graph(d, opts) == G, "and is kept")
+        end
+        local map, x, y = ns.Data.DecodeSpot(D.world.dungeons[129].ent:match("%S+"))
+        local rfd = ns.Geo.Loc(map, x, y)
+        withRoads(true, function()
+            local travel = ns.Travel.New(D.world, { speed = 7, ride = 11.2, side = "a", knownNodes = {} })
+            local theramore = travel:WalkYards(ns.Geo.WorldLoc(1, -4015.5, -4740.5), rfd)
+            local ratchet = travel:WalkYards(ns.Geo.WorldLoc(1, -1005, -3840.5), rfd)
+            H.near(theramore, 5236, 5236 * 0.03)
+            H.near(ratchet, 5761, 5761 * 0.03)
+        end)
+    end)
+
+    test("walk graph: Between by the overlay is within 6% of the exact way on twenty pairs, and exact inside a ball", function()
+        local ns, D = eastern()
+        local opts = { swim = ns.Travel.SWIM, deep = ns.Travel.ROADS_DEEP, offroad = ns.Travel.OFFROAD, radius = ns.Travel.ROADS_RADIUS,
+            snap = ns.Travel.ROADS_SNAP, indoor = ns.Travel.ROADS_INDOOR, entrance = ns.Travel.ROADS_ENTRANCE }
+        local G = ns.Roads.Graph(D.roads[1], opts)
+        local seed = 12345
+        local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n + 1 end
+        local far, near_ = 0, 0
+        for _ = 1, 20 do
+            local u, v = rnd(G.n), rnd(G.n)
+            local between, exact = ns.Roads.Between(G, u, v), ns.Roads.Exact(G, u, v)
+            eq(between ~= nil, exact ~= nil, "joined or not")
+            if between then
+                ok(between >= exact - 1e-9 and between <= exact * 1.06, "pair " .. u .. ", " .. v .. ": " .. between .. " against " .. exact)
+                far = far + 1
+            end
+        end
+        ok(far >= 10, "most random pairs are on the same part: " .. far)
+        -- a node and others within its ball are exact, not approximate
+        for k = 1, 10 do
+            local u = rnd(G.n)
+            local v = u + k
+            if v <= G.n then
+                local between, exact = ns.Roads.Between(G, u, v), ns.Roads.Exact(G, u, v)
+                if exact and exact * 2 <= G.radius2 then
+                    eq(between, exact, "inside the radius")
+                    near_ = near_ + 1
+                end
+            end
+        end
+        ok(near_ > 0, "some pairs lay inside a ball")
     end)
 
     test("dungeons: entrance on a known map, levels, and quests that exist", function()
