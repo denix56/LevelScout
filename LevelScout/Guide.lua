@@ -9,6 +9,7 @@
 --   Guide.Tick()                       about once a second: the player has moved
 --   Guide.Trip()                       the way as it stands, for the window (see `evaluate`)
 --   Guide.Pointed()                    the step pointed at by hand, for the window to highlight
+--   Guide.ArrowHidden()                why the waypoint cannot be drawn here (instance, other continent)
 --   Guide.Show(step, title)            point at this step and stay there (a click in the window);
 --                                      the way to it is worked out the same way, so the waypoint
 --                                      goes to the flight master or harbour first when it starts there
@@ -22,7 +23,8 @@ ns.Guide = Guide
 Guide.mode = "none" -- "tomtom" | "map" | "none"
 Guide.SETTLE = 2    -- a different way must come out this many times in a row before the waypoint moves
 local shownKey
-local followed      -- { step, title, travel }: the plan's current step, as the Engine gave it
+local shownLoc      -- where the waypoint is
+local followed     -- { step, title, travel }: the plan's current step, as the Engine gave it
 local trip          -- the way to it as last worked out (see `evaluate`)
 local manual        -- { step, title, trip, pending }: the player pointed the arrow somewhere by hand; it
                     -- stays there until the next plan (trip and pending as for the followed step)
@@ -35,7 +37,7 @@ Guide.FLIGHT_SPEED = 20 -- yards per second no mount reaches: moving faster than
 local function clear()
     TomTom.Clear()
     Game.ClearMapWaypoint()
-    Guide.mode, shownKey = "none", nil
+    Guide.mode, shownKey, shownLoc = "none", nil, nil
 end
 
 -- Point at a step (nil clears). Does nothing when that step is already shown.
@@ -53,7 +55,7 @@ local function show(step, title)
     elseif Game.SetMapWaypoint(loc.map, loc.mx / 100, loc.my / 100) then
         Guide.mode = "map"
     end
-    shownKey = key
+    shownKey, shownLoc = key, loc
     return Guide.mode
 end
 
@@ -235,6 +237,22 @@ function Guide.Pointed() return manual end
 function Guide.Clear()
     followed, trip, pending, manual, riding = nil, nil, nil, nil, nil
     clear()
+end
+
+--- Why the waypoint cannot be drawn where the player is (TomTom hides its arrow, and the game
+--- its pin, when it is on another continent or the player is in an instance), or nil: it can,
+--- there is no waypoint, or the player's position is not known.
+---   "instance"           the player is in an instance
+---   "continent", name    the waypoint is on another continent (its name; nil when not known)
+function Guide.ArrowHidden()
+    if Guide.mode == "none" or not shownLoc then return nil end
+    if Game.InInstance() then return "instance" end
+    local map, x, y = Game.GetPosition(Geo.HasMap)
+    if not map then return nil end
+    local here, there = Geo.Loc(map, x * 100, y * 100), Geo.Loc(shownLoc.map, shownLoc.mx, shownLoc.my)
+    -- (a map without geometry is its own continent here, not in the game: nothing is said)
+    if here.c < 0 or there.c < 0 or here.c == there.c then return nil end
+    return "continent", mapName(Geo.ContinentMap(there.c))
 end
 
 --- Straight-line yards from the player to a step, or nil (instance, other continent).
