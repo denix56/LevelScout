@@ -9,6 +9,8 @@ local Merge = assert(loadfile(H.root .. "/LevelScout/adapters/Merge.lua"))("Leve
 local Layer = assert(loadfile(dir .. "/layer.lua"))(dir)
 local Sandbox = assert(loadfile(dir .. "/sandbox.lua"))(dir)
 local Client = assert(loadfile(dir .. "/client.lua"))(dir)
+local RoadsImport = assert(loadfile(dir .. "/roads.lua"))(dir)
+local RoadsCore = assert(loadfile(H.root .. "/LevelScout/core/Roads.lua"))("LevelScout", {})
 
 H.suite("Import helpers", function()
     test("map spots round-trip and match ForeverDB's packing", function()
@@ -115,12 +117,113 @@ H.suite("Import helpers", function()
     end)
 
     test("the import reads no QuestieDB", function()
-        for _, file in ipairs({ "import.lua", "layer.lua", "writer.lua" }) do
+        for _, file in ipairs({ "import.lua", "layer.lua", "writer.lua", "roads.lua" }) do
             local f = assert(io.open(dir .. "/" .. file, "rb"))
             local src = f:read("*a")
             f:close()
             ok(not src:find("questiedb.lua", 1, true) and not src:find("LibQuestieDB", 1, true), file)
         end
+    end)
+
+    -- ForeverDB's routeData[c] as the sandbox would hand it over: nodes X3 Y3 zone1 flags1, edges i3 j3 flags1 danger2.
+    local function foreverRoute(nodes, edges)
+        local n, e = {}, {}
+        for i, node in ipairs(nodes) do
+            n[i] = RoadsImport.Enc((node[1] + 32768) * 2, 3) .. RoadsImport.Enc((node[2] + 32768) * 2, 3) .. "0" .. RoadsImport.Enc(node[3] or 0, 1)
+        end
+        for i, edge in ipairs(edges) do
+            e[i] = RoadsImport.Enc(edge[1] - 1, 3) .. RoadsImport.Enc(edge[2] - 1, 3) .. RoadsImport.Enc(edge[3], 1) .. RoadsImport.Enc(edge[4] or 0, 2)
+        end
+        return { v = 1, build = "1.60.1.70000", built = "2026-01-01", nodes = table.concat(n), edges = table.concat(e) }
+    end
+    -- x, y in yards and the flags of node i of a decoded graph
+    local function nodeAt(G, i)
+        local q = G.node[i]
+        local f = q % 64
+        q = (q - f) / 64
+        local y2 = q % 131072
+        return (q - y2) / 131072 / 2 - 32768, y2 / 2 - 32768, f
+    end
+
+    test("the walk graph: one-way edges, danger, lone nodes and small parts are left out; nodes come in cell order", function()
+        local saved = RoadsImport.MIN_PART
+        RoadsImport.MIN_PART = 3
+        -- a chain of five (the first three in the second 256-yard column), a node only a one-way edge reaches,
+        -- and a pair of two: too small a part
+        local d = foreverRoute({ { 500, 0 }, { 400, 0, 1 }, { 300, 0, 4 }, { 200, 0 }, { 100, 0 }, { 0, 300 }, { 2000, 2000 }, { 2100, 2000 } },
+            { { 1, 2, 4, 10 }, { 2, 3, 5, 3 }, { 3, 4, 4 }, { 4, 5, 4, 77 }, { 5, 6, 2 + 4 }, { 7, 8, 4 }, { 2, 1, 8 }, { 3, 3, 4 } })
+        local records, counts = RoadsImport.Build({ [0] = d })
+        RoadsImport.MIN_PART = saved
+        local rec = records[0]
+        eq({ counts["walk graph nodes (continent 0)"], counts["walk graph edges (continent 0)"],
+            counts["walk graph one-way edges left out (continent 0)"] }, { 5, 4, 1 })
+        eq({ rec.v, rec.c, rec.cell, #rec.nodes, #rec.edges }, { 1, 0, 256, 5 * 7, 4 * 7 })
+        eq(rec.src, "1.60.1.70000 2026-01-01")
+        eq(rec.factors, "1.5|1.5|1")
+        local G = RoadsCore.Decode(rec, {})
+        eq(G.n, 5)
+        local xs = {}
+        for i = 1, 5 do xs[i] = nodeAt(G, i) end
+        eq(xs, { 200, 100, 500, 400, 300 }, "the first column's nodes first, each in the order they had")
+        -- the flags survive: water, entrance, and every node in the one part
+        local _, _, wet = nodeAt(G, 4)
+        local _, _, door = nodeAt(G, 5)
+        eq({ wet % 2, math.floor(door / 2) % 2, math.floor(wet / 4), math.floor(door / 4) }, { 1, 1, 0, 0 })
+        -- positions come back within half a yard, whatever the half-yard rounding of the input
+        for i, x in ipairs({ 200, 100, 500, 400, 300 }) do near(xs[i], x, 0.5) end
+        -- the cells say where each node is
+        eq({ G.cols, G.rows, G.x0, G.y0 }, { 2, 1, 0, 0 })
+        for k = 1, G.cols * G.rows do
+            local col, row = math.floor((k - 1) / G.rows), (k - 1) % G.rows
+            for i = G.cellStart[k], G.cellStart[k + 1] - 1 do
+                local x, y = nodeAt(G, i)
+                eq({ math.floor((x - G.x0) / 256), math.floor((y - G.y0) / 256) }, { col, row }, "node " .. i .. " is in cell " .. k)
+            end
+        end
+        eq(G.cellStart[G.cols * G.rows + 1], 6, "one past the last node ends the last cell")
+    end)
+
+    test("the walk graph: a portal is on a road when its square has one, and the overlay is symmetric", function()
+        -- A (150, 150) is nearest the square's centre but has no road edge; B (300, 300) is on a road to C
+        local nodes = { { x = 150, y = 150 }, { x = 300, y = 300 }, { x = 500, y = 300 }, { x = 800, y = 300 }, { x = 800, y = 600 } }
+        local edges = { { 1, 2, 0 }, { 2, 3, 4 }, { 3, 4, 4 }, { 4, 5, 1 } }
+        local rec, got = RoadsImport.Encode(0, nodes, edges)
+        local G = RoadsCore.Decode(rec, {})
+        local at = {}
+        for p = 1, #rec.portals / 3 do
+            local a, b, c = rec.portals:byte(p * 3 - 2, p * 3)
+            local A = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+            local function v(ch) return A:find(string.char(ch), 1, true) - 1 end
+            local x, y = nodeAt(G, (v(a) * 64 + v(b)) * 64 + v(c) + 1)
+            at[#at + 1] = x .. "," .. y
+        end
+        ok(table.concat(at, " "):find("300,300", 1, true), "the road node is the portal of the first square: " .. table.concat(at, " "))
+        ok(not table.concat(at, " "):find("150,150", 1, true), "not the node nearer the centre")
+        eq(got.portals, #at)
+        -- the overlay as the addon reads it: every arc in both directions with one weight
+        local R = RoadsCore.Graph(rec, nil)
+        ok(R and R.np == got.portals and got.arcs > 0)
+        for p = 1, R.np do
+            for t = R.oOff[p], R.oOff[p + 1] - 1 do
+                local q = R.oAdj[t] % 4096
+                local w = (R.oAdj[t] - q) / 4096
+                local found = false
+                for u = R.oOff[q], R.oOff[q + 1] - 1 do
+                    if R.oAdj[u] == p + w * 4096 then found = true end
+                end
+                ok(found, "arc " .. p .. " -> " .. q .. " has its way back")
+            end
+        end
+    end)
+
+    test("the walk graph: a format that changed fails loudly", function()
+        for _, bad in ipairs({ { v = 2, nodes = "", edges = "" }, { v = 1, nodes = "abc", edges = "" }, { v = 1, nodes = "", edges = "abcd" },
+            { v = 1, nodes = {}, edges = {} } }) do
+            local okBuild, err = pcall(RoadsImport.Build, { [0] = bad })
+            ok(not okBuild and tostring(err):find("routeData[0] has an unknown format", 1, true), tostring(err))
+        end
+        local okBuild, err = pcall(RoadsImport.Build, {})
+        ok(not okBuild and tostring(err):find("ns.routeData is missing", 1, true), tostring(err))
     end)
 
     test("the sandbox has no io, os or module loading", function()

@@ -30,6 +30,9 @@ data\Npcs.lua
 data\Objects.lua
 data\Items.lua
 data\World.lua
+data\Roads_0.lua
+data\Roads_1.lua
+data\Roads_2991.lua
 
 # Adapters: the only files that touch the game API, other addons or the raw data.
 adapters\Wings.lua
@@ -40,6 +43,7 @@ adapters\TomTom.lua
 
 # Core: pure Lua (no game API). Cost model, quest model, route planner, zone ranking.
 core\Geo.lua
+core\Roads.lua
 core\Cost.lua
 core\Learn.lua
 core\Travel.lua

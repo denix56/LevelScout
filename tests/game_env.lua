@@ -71,21 +71,26 @@ return function(H, M)
     -- it is off here unless a test asks for it (opts.search): the zones' own search and the
     -- itinerary's search of its later zones. The search has its own tests ("Planner search")
     -- and tests/bench.lua. A test that logs in without E.start calls this before M.login.
+    -- The walk graph (Travel.ROADS) is off here as well: a walk along it costs a search, which
+    -- these tests do not need; one test asks for it (opts.roads) and checks the way to a step.
     function E.noSearch(ns)
         ns.Planner.SEARCH_ITERATIONS = 0
         ns.Zones.ITINERARY_ROUNDS = 0
+        ns.Travel.ROADS = false
     end
 
     -- Log in with fresh saved variables and let the first plan finish.
     -- opts: noTomTom, search (the route search on, as in the game), rounds (with search: rounds
     -- per zone), goal (Planner.GOAL), autoSnapshot (snapshots taken by themselves, as in the game:
-    -- off here, since each one plans once more in full, which the tests that count plans do not expect).
+    -- off here, since each one plans once more in full, which the tests that count plans do not expect),
+    -- roads (walks along the walk graph, Travel.ROADS: off here unless asked for).
     function E.start(over, opts)
         local ns = E.installGame(over)
         if opts and opts.noTomTom then M.set("TomTom", nil) end
         M.set("LevelScoutDB", nil)
         M.set("LevelScoutCharDB", nil)
         if not (opts and opts.search) then E.noSearch(ns) end
+        if opts and opts.roads then ns.Travel.ROADS = true end
         if opts and opts.rounds then ns.Planner.SEARCH_ITERATIONS = opts.rounds end
         if opts and opts.goal then ns.Planner.GOAL = opts.goal end
         ns.Engine.AUTO_SNAPSHOT = (opts and opts.autoSnapshot) and true or false
@@ -104,8 +109,8 @@ return function(H, M)
 
     -- The way to the current step: a step in Westfall, the player in Goldshire, flight points
     -- known in Stormwind (2) and at Sentinel Hill (4).
-    function E.wayfinding()
-        local ns = E.start()
+    function E.wayfinding(opts)
+        local ns = E.start(nil, opts)
         local names = { [1429] = "Elwynn Forest", [1436] = "Westfall", [1453] = "Stormwind City" }
         C_Map.GetMapInfo = function(id) return { name = names[id], parentMapID = 0 } end
         local map, x, y = 1429, 0.42, 0.65

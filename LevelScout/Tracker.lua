@@ -300,7 +300,8 @@ end
 ---   { k = kind ("work"|"accept"|"turnin"), w = action ("kill"|"collect"|"use"|...),
 ---     p = planned seconds (travel + the step), pt = the travel part, a = seconds it took
 ---     (active time), at, aw = of those, the travel until its place was first reached and the
----     rest (nil when it was not seen reached), lv = level, g = group size, e = true for a group
+---     rest (nil when it was not seen reached), tb = how the planner counted walks (Learn.TravelBase),
+---     lv = level, g = group size, e = true for a group
 ---     (elite) step, n = planned kills, d = mob level minus own level when the step started
 ---     (both may be nil), h = 1 when a teleport was in the step (Planner.HEARTH: the hearthstone, or a jump of
 ---     position; its travel is not learned) }
@@ -315,7 +316,7 @@ function Tracker.OnPlan(plan, info)
         if took > 0 and took <= Tracker.STEP_MAX and not current.escort and stepFinished(current, info) then
             local line = { k = current.kind, w = current.action, p = current.p, pt = current.pt,
                 a = math.floor(took + 0.5), lv = info.level, g = info.group or 1, e = current.elite,
-                n = current.n, d = current.d }
+                n = current.n, d = current.d, tb = Learn.TravelBase() }
             -- the travel there and the work at it, when its place was reached on the way
             if current.arrived then
                 line.at = math.floor(math.min(current.arrived, took) + 0.5)
@@ -386,7 +387,10 @@ function Tracker.StepStats()
     for _, s in ipairs(stepStore or {}) do
         if type(s) == "table" and (tonumber(s.p) or 0) > 0 and tonumber(s.a) then
             local pt = tonumber(s.pt) or 0
-            if tonumber(s.at) and pt >= Tracker.SPLIT_MIN and not s.h then travel[#travel + 1] = s.at / pt end
+            -- (the travel of a step planned with walks counted another way is not comparable: Learn.TravelBase)
+            if tonumber(s.at) and pt >= Tracker.SPLIT_MIN and not s.h and (s.tb or 1) == Learn.TravelBase() then
+                travel[#travel + 1] = s.at / pt
+            end
             if tonumber(s.aw) and s.p - pt >= Tracker.SPLIT_MIN then stop[#stop + 1] = s.aw / (s.p - pt) end
             local ratio = s.a / s.p
             local name = s.k == "work" and tostring(s.w or "do") or "talk"

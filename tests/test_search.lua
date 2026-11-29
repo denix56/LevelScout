@@ -728,15 +728,16 @@ H.suite("Search", function()
             return improve(self, passes, checkpoint, maxLen, guard)
         end
         local zone
-        -- (without the red-mob rule, Cost.RED_MOB_YARDS: with it, none of these zones shows the case)
+        -- (without the red-mob rule, Cost.RED_MOB_YARDS, and with walks counted as the straight line
+        -- (Travel.ROADS off): with either, none of these zones shows the case)
         local fine, err = pcall(function()
             for _, z in ipairs(GATE_ZONES) do
                 broken = nil
-                plan({ ["Planner.TIDY_GATES"] = false, ["Cost.RED_MOB_YARDS"] = 0 }, 0, { who = MAGE, zone = z })
+                plan({ ["Planner.TIDY_GATES"] = false, ["Cost.RED_MOB_YARDS"] = 0, ["Travel.ROADS"] = false }, 0, { who = MAGE, zone = z })
                 if broken then zone = z; break end
             end
             broken = nil
-            if zone then plan({ ["Cost.RED_MOB_YARDS"] = 0 }, 0, { who = MAGE, zone = zone }) end
+            if zone then plan({ ["Cost.RED_MOB_YARDS"] = 0, ["Travel.ROADS"] = false }, 0, { who = MAGE, zone = zone }) end
         end)
         R.improve = improve
         ok(fine, tostring(err))

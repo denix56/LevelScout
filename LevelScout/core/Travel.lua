@@ -1,6 +1,8 @@
 -- core/Travel.lua: seconds to get from one location to another. Pure Lua: no game API.
--- Walking is straight-line distance times a detour factor; a long walk is also checked against
--- the walk table between hubs (the real way round mountains and water), and takes the longer
+-- A walk of 120 yards or more in a straight line is the way along ForeverDB's walk graph
+-- (core/Roads.lua: the real terrain, round mountains and water, swims counted slower); a shorter
+-- one, or one where the graph has no answer, is the straight-line distance times a detour factor,
+-- and a long such walk is also checked against the walk table between hubs, and takes the longer
 -- of the two. Known flight paths and boats/zeppelins are used when they are faster (a flight is
 -- taken over a ship even when a little slower: Travel.PREFER_FLIGHTS); a flight can also start
 -- at a flight master not known yet (Travel.UNLOCK), never end at one.
@@ -47,6 +49,16 @@ Travel.HUB_WALK_MIN = 1000    -- yards in a straight line: shorter walks are not
                               -- (walks to a flight master always are: see NearestNodes)
 Travel.HUB_SECOND_MAX = 1000  -- yards: a point's second-nearest hub counts only when it is this close
 Travel.HUB_WALK = true        -- use the walk table at all (off: every walk is the straight line times DETOUR)
+Travel.ROADS = true           -- a walk is its length along the walk graph (world.roads; off: as before this existed)
+Travel.OFFROAD = 1            -- a yard off the roads counts as this many on them (1: no road bonus or penalty;
+                              -- not below 1: the graph's walk must never be shorter than the straight line)
+Travel.ROADS_DEEP = 1.5       -- deep water counts this many times more than other water (which counts SWIM)
+Travel.ROADS_MIN = 120        -- yards in a straight line: a shorter walk is the straight line times DETOUR
+Travel.ROADS_SNAP = 150       -- yards: a place further from every node of the graph is not on it (old estimate)
+Travel.ROADS_INDOOR = 40      -- yards: a place further from a node than this is in a cave or a building, and is
+                              -- reached from the nearest entrance within ROADS_ENTRANCE yards when there is one
+Travel.ROADS_ENTRANCE = 200
+Travel.ROADS_RADIUS = 2000    -- yards of walk around a place that are searched at once (the rest goes by the overlay)
 
 ---------------------------------------------------------------------------------------------
 -- The walk table: world.travel.hubs (flight masters, quest hubs, transport ends) and
@@ -307,7 +319,8 @@ end
 --- ride = yards per second mounted (nil: the character does not ride),
 --- knownNodes = { [flightNodeId] = true } or nil (nil: no flight paths known),
 --- tram = "on" | "off" | "auto" (nil: auto): the Deeprun Tram; auto takes it only while the
----        flight between Stormwind and Ironforge is not known }.
+---        flight between Stormwind and Ironforge is not known,
+--- checkpoint = a function called between the searches of a long walk (nil: none) }.
 --- travel.tramUsed says what came of it (nil: this side has no tram).
 function Travel.New(world, opts)
     opts = opts or {}
@@ -363,6 +376,12 @@ function Travel.New(world, opts)
     self.hasFlights = next(self.edges) ~= nil
     -- what a ship costs more when the way is chosen (see PREFER_FLIGHTS); with no flight path there is nothing to prefer
     self.shipPenalty = Travel.PREFER_FLIGHTS and self.hasFlights and Travel.SHIP_PENALTY or 0
+    -- the walk graph, per continent (world.roads; the fixtures of the tests have none)
+    self.roads = Travel.ROADS and ns.Roads and type(world) == "table" and type(world.roads) == "table" and world.roads or nil
+    self.roadOpts = { swim = Travel.SWIM, deep = Travel.ROADS_DEEP, offroad = Travel.OFFROAD, radius = Travel.ROADS_RADIUS,
+        snap = Travel.ROADS_SNAP, indoor = Travel.ROADS_INDOOR, entrance = Travel.ROADS_ENTRANCE }
+    self.roadGraphs = {} -- continent -> its graph, or false
+    self.checkpoint = opts.checkpoint -- called between the searches a long walk takes (Async's, in a plan run)
     -- land masses joined by links of this side: no walking between them (see T:Apart)
     self.comps = Travel.LAND_MASSES and travel and type(travel.comps) == "table" and travel.comps or nil
     self.massCache = setmetatable({}, { __mode = "k" }) -- location -> its land mass
@@ -418,7 +437,10 @@ function Travel.New(world, opts)
         tostring(Travel.LAND_PATH), tostring(Travel.SWIM), tostring(Travel.LAND_PATH_MAX), tostring(Travel.LAND_PATH_MARGIN), tostring(self.side), table.concat(known, ","), tostring(self.tramUsed),
         tostring(Travel.DETOUR), tostring(Travel.HUB_WALK), tostring(Travel.LAND_MASSES), tostring(Travel.FLIGHT_OVERHEAD),
         tostring(Travel.MIN_WALK_FOR_FLIGHT), tostring(Travel.HUB_WALK_MIN), tostring(Travel.HUB_SECOND_MAX),
-        tostring(self.hasUnknown), tostring(self.shipPenalty), table.concat(ships) }, "|")
+        tostring(self.hasUnknown), tostring(self.shipPenalty), table.concat(ships),
+        tostring(self.roads ~= nil), tostring(Travel.OFFROAD), tostring(Travel.ROADS_DEEP),
+        tostring(Travel.ROADS_MIN), tostring(Travel.ROADS_SNAP), tostring(Travel.ROADS_INDOOR), tostring(Travel.ROADS_ENTRANCE),
+        tostring(Travel.ROADS_RADIUS) }, "|")
     self.terrain = Travel.HUB_WALK and terrain(travel) or nil
     self.hubCache = setmetatable({}, { __mode = "k" }) -- location -> its two nearest hubs
     return self
@@ -447,8 +469,34 @@ function T:NearHubs(loc)
     return out
 end
 
+--- Yards on foot from a to b along the walk graph of their continent: from a to the nearest node
+--- of the graph, along it, and from the last node to b. nil when there is no graph for the
+--- continent (an instance, a map the data does not know), a place is not near the graph (further
+--- than ROADS_SNAP yards from every node), or the graph has no way: the two are in different
+--- parts of it (the mesa of Thunder Bluff, an island) or not joined by the overlay. The caller
+--- then takes the old estimate.
+function T:RoadYards(a, b)
+    local c = a.c
+    local G = self.roadGraphs[c]
+    if G == nil then
+        local d = self.roads[c]
+        G = d and ns.Roads.Graph(d, self.roadOpts, self.checkpoint) or false
+        self.roadGraphs[c] = G
+    end
+    if not G then return nil end
+    local u, su = ns.Roads.Snap(G, a)
+    if not u then return nil end
+    local v, sv = ns.Roads.Snap(G, b)
+    if not v then return nil end
+    local g = ns.Roads.Between(G, u, v, self.checkpoint)
+    if not g then return nil end
+    return su + g + sv
+end
+
 --- Yards on foot from a to b, nil (another continent) or math.huge (no way on foot: two land
---- masses that a link joins, see T:Apart). The straight line times DETOUR; for
+--- masses that a link joins, see T:Apart). A walk of ROADS_MIN yards or more in a straight line
+--- is its length along the walk graph (T:RoadYards), when the graph has an answer. Otherwise the
+--- straight line times DETOUR; for
 --- a long walk (or with `always`, any walk) also what the walk table says, when that is more. The table gives the walk
 --- between the hubs near both ends; our ends are at most their distance to those hubs closer
 --- to each other than that. Where an end has two hubs close by, the pair that says least is
@@ -457,6 +505,10 @@ function T:WalkYards(a, b, always)
     local d = Geo.Dist(a, b)
     if not d then return nil end
     if self.massGroup and self:Apart(a, b) then return huge end -- no way on foot
+    if self.roads and d >= Travel.ROADS_MIN then
+        local y = self:RoadYards(a, b)
+        if y then return y end
+    end
     local yards = d * Travel.DETOUR
     -- round the water, or through it at swimming speed, when that is more
     if self.comps and Travel.LAND_PATH and d <= Travel.LAND_PATH_MAX then
@@ -482,12 +534,10 @@ function T:WalkYards(a, b, always)
     return yards
 end
 
---- Seconds on the ground from a to b (nil, math.huge: as WalkYards). On foot, or mounted when
---- the character rides (self.ride) and the walk is long enough to be worth getting on the
---- mount (MOUNT_UP). (Where mounts cannot be used, in caves and buildings, is not known.)
-function T:Walk(a, b, always)
-    local yards = self:WalkYards(a, b, always)
-    if not yards then return nil end
+-- Seconds to cover `yards` on foot, or mounted when the character rides (self.ride) and the walk
+-- is long enough to be worth getting on the mount. Never decreasing in yards, so the seconds
+-- of the straight line are a lower bound of every walk (a walk is never shorter).
+local function walkSeconds(self, yards)
     local t = yards / self.speed
     local ride = self.ride
     if ride and t > Travel.MOUNT_UP then
@@ -495,6 +545,15 @@ function T:Walk(a, b, always)
         if mounted < t then t = mounted end
     end
     return t
+end
+
+--- Seconds on the ground from a to b (nil, math.huge: as WalkYards). On foot, or mounted when
+--- the character rides (self.ride) and the walk is long enough to be worth getting on the
+--- mount (MOUNT_UP). (Where mounts cannot be used, in caves and buildings, is not known.)
+function T:Walk(a, b, always)
+    local yards = self:WalkYards(a, b, always)
+    if not yards then return nil end
+    return walkSeconds(self, yards)
 end
 
 -- Shortest flight times from one node (known or not) to every known node (few dozen nodes: plain Dijkstra).
@@ -518,6 +577,56 @@ function T:FlightsFrom(from)
     return dist
 end
 
+-- NearestNodes with the walk graph. A walk on the graph costs a search, and a place has some
+-- fifty flight masters to ask about, so they are looked at nearest first (by straight line) and
+-- a walk is worked out only when it could still be among the two best of its kind: no walk is
+-- shorter than the straight line (walkSeconds of it is a lower bound), so the rest cannot be.
+-- The answer is the same as walking to all of them. (The comparator reads only numbers: the sort
+-- may not give way at a checkpoint.)
+local sortDist
+local function nearer(i, j)
+    local di, dj = sortDist[i], sortDist[j]
+    if di ~= dj then return di < dj end
+    return i < j
+end
+
+local function roadNearest(self, loc)
+    local list = self.nodeList
+    if not list then
+        list = {}
+        for id, nloc in pairs(self.nodes) do list[#list + 1] = { id = id, loc = nloc } end
+        table.sort(list, function(x, y) return x.id < y.id end)
+        self.nodeList = list
+    end
+    local dist, order = {}, {}
+    for i = 1, #list do
+        local d = Geo.Dist(loc, list[i].loc)
+        if d then dist[i] = d; order[#order + 1] = i end -- (a flight master on another continent is no walk)
+    end
+    sortDist = dist
+    table.sort(order, nearer)
+    sortDist = nil
+    local known = self.known
+    local a, b, u1, u2
+    for _, i in ipairs(order) do
+        local low = walkSeconds(self, dist[i])
+        local secondKnown, secondUnlock = b and b[2] or huge, u2 and u2[2] or huge
+        if low >= secondKnown and low >= secondUnlock then break end
+        local id = list[i].id
+        if low < (known[id] and secondKnown or secondUnlock) then
+            local w = self:Walk(loc, list[i].loc, true)
+            if w and w < huge then
+                if known[id] then
+                    if not a or w < a[2] then a, b = { id, w }, a
+                    elseif not b or w < b[2] then b = { id, w } end
+                elseif not u1 or w < u1[2] then u1, u2 = { id, w }, u1
+                elseif not u2 or w < u2[2] then u2 = { id, w } end
+            end
+        end
+    end
+    return a, b, u1, u2
+end
+
 -- The two known flight nodes closest to a location, and the two closest that are still to be
 -- unlocked (a flight can start there): { id, walkSeconds } each, nil where there is none.
 function T:NearestNodes(loc)
@@ -527,21 +636,68 @@ function T:NearestNodes(loc)
     local hit = cache and cache[loc]
     if hit then return hit[1], hit[2], hit[3], hit[4] end
     local a, b, u1, u2
-    local known = self.known
-    for id, nloc in pairs(self.nodes) do
-        -- (always against the walk table: a flight master close by in a straight line can be
-        -- a long way on foot, as Menethil Harbor is from the north of Ironforge)
-        local w = self:Walk(loc, nloc, true)
-        if w and w < huge then
-            if known[id] then
-                if not a or w < a[2] then a, b = { id, w }, a
-                elseif not b or w < b[2] then b = { id, w } end
-            elseif not u1 or w < u1[2] then u1, u2 = { id, w }, u1
-            elseif not u2 or w < u2[2] then u2 = { id, w } end
+    if self.roads then
+        a, b, u1, u2 = roadNearest(self, loc)
+    else
+        local known = self.known
+        for id, nloc in pairs(self.nodes) do
+            -- (always against the walk table: a flight master close by in a straight line can be
+            -- a long way on foot, as Menethil Harbor is from the north of Ironforge)
+            local w = self:Walk(loc, nloc, true)
+            if w and w < huge then
+                if known[id] then
+                    if not a or w < a[2] then a, b = { id, w }, a
+                    elseif not b or w < b[2] then b = { id, w } end
+                elseif not u1 or w < u1[2] then u1, u2 = { id, w }, u1
+                elseif not u2 or w < u2[2] then u2 = { id, w } end
+            end
         end
     end
     if cache then cache[loc] = { a, b, u1, u2 } end
     return a, b, u1, u2
+end
+
+-- T:Land with the walk graph, giving the same answer as working the walk out first. A long walk
+-- costs a search, and most pairs are won by a flight or lost to it by far, so the flights are
+-- looked at first and the walk is worked out only when it could still win: no walk is shorter
+-- than the straight line (walkSeconds of it), so a flight that beats that beats every walk.
+local function roadLand(self, a, b)
+    if not self.hasFlights then
+        local walk = self:Walk(a, b)
+        if not walk then return nil end
+        return walk, "walk"
+    end
+    local d = Geo.Dist(a, b)
+    if not d then return nil end
+    local low = (self.massGroup and self:Apart(a, b)) and huge or walkSeconds(self, d)
+    local walk
+    if low < Travel.MIN_WALK_FOR_FLIGHT then
+        walk = self:Walk(a, b)
+        if walk < Travel.MIN_WALK_FOR_FLIGHT then return walk, "walk" end
+    end
+    local best, from, to, air = huge, nil, nil, nil
+    local a1, a2, a3, a4 = self:NearestNodes(a)
+    local b1, b2 = self:NearestNodes(b)
+    local overhead = Travel.FLIGHT_OVERHEAD
+    for i = 1, 4 do
+        local na = (i == 1 and a1) or (i == 2 and a2) or (i == 3 and a3) or (i == 4 and a4) or nil
+        if na and na[2] + overhead < best then
+            local flights = self:FlightsFrom(na[1])
+            local nb = b1
+            while nb do
+                local fly = flights[nb[1]]
+                if fly and nb[1] ~= na[1] then
+                    local t = na[2] + overhead + fly + nb[2]
+                    if t < best then best, from, to, air = t, na, nb, fly end
+                end
+                nb = nb == b1 and b2 or nil
+            end
+        end
+    end
+    if not walk and low <= best then walk = self:Walk(a, b) end
+    -- (a tie goes to the walk, as without the graph)
+    if walk and walk <= best then return walk, "walk" end
+    return best, "fly", from, to, air
 end
 
 -- Same continent: walk, or walk-fly-walk when flight paths make it faster. The flight starts
@@ -549,6 +705,7 @@ end
 -- Returns the seconds and the mode; for a flight also the two nodes as { id, walkSeconds }
 -- (where to take off, where to land) and the seconds in the air.
 function T:Land(a, b)
+    if self.roads then return roadLand(self, a, b) end
     local walk = self:Walk(a, b)
     if not walk then return nil end
     if not self.hasFlights or walk < Travel.MIN_WALK_FOR_FLIGHT then return walk, "walk" end

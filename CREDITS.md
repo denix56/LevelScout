@@ -44,6 +44,7 @@ LevelScout takes the following from ForeverDB:
 - pace (seconds per kill, item and object);
 - zone levels;
 - travel data (flight paths and times, hubs, walking distances);
+- the walk graph of the world built from the Forever client's terrain (ForeverDB's routes data), for walking distances;
 - the list of classic quests that exist in the Forever client.
 
 ### QuestieDB (https://github.com/Questie/QuestieDB), read at runtime

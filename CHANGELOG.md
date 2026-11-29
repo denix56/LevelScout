@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Walks follow the terrain**: the time to walk from one place to another is now the way on foot along
+  ForeverDB's walk graph of the world (the Forever client's terrain: no way into a mountain, round deep water, a
+  swim counted as slower than a walk), where it was the straight line times 1.25. Stormwind to the door of Razorfen
+  Downs used to be planned by the boat from Menethil Harbor to Theramore Isle (976 seconds), because the
+  straight line from Theramore's dock looked shorter; on foot it is 5,236 yards from there and 5,761 from
+  Ratchet's dock, and the route now flies to Booty Bay and takes the boat to Ratchet (about 1,120 seconds). Walks under
+  120 yards, places far from the graph (more than 150 yards), two places on separate pieces of it (the mesa of
+  Thunder Bluff, an island) and places on a map the data does not know (instances) are counted as before. Plans,
+  times, XP per hour and the order of zones change, most where the way round is long. The arrow still points
+  straight at the place: it does not follow the walk yet. The learned travel factor starts again (the old one
+  was fitted against the old walk times); the learned travel speed is kept. Not benchmarked: each setting scores
+  XP with its own walk times, so look at "getting there" in `/ls learn` before and after. (For developers:
+  `Travel.ROADS`, false: as before; `Travel.OFFROAD`, `Travel.ROADS_DEEP`, `Travel.ROADS_RADIUS`;
+  `core/Roads.lua`, `data/Roads_*.lua`.)
 - **Flights before ships**: a boat, zeppelin, airship or ferry now gives way to a flight that is at most 5 minutes
   slower for each ship it saves, and the planner counts the flight's time. Before, the ship won by any number of
   seconds: a Horde character going from Undercity to Grom'gol took the zeppelin though a flight is about as fast.

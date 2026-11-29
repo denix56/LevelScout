@@ -87,6 +87,22 @@ W.FILES = {
     { "Items.lua", { "qfItems", "qdrop", "qcItem" } },
 }
 
+--- The walk graph, one file per continent: Roads_<continent>.lua, `ns.data.roads[continent] = record`
+--- (tools/import/roads.lua; read by core/Roads.lua). meta = { build, generated }.
+function W.WriteRoads(dir, meta, records, out)
+    out = out or {}
+    os.execute(string.format("mkdir -p %q", dir))
+    local head = notice(meta.build, meta.generated)
+    local ids = {}
+    for c in pairs(records) do ids[#ids + 1] = c end
+    table.sort(ids)
+    for _, c in ipairs(ids) do
+        writeFile(dir, "Roads_" .. c .. ".lua", head .. "ns.data.roads = ns.data.roads or {}\n"
+            .. "ns.data.roads[" .. literal(c) .. "] = " .. literal(records[c]), out)
+    end
+    return out
+end
+
 function W.Write(dir, model)
     os.execute(string.format("mkdir -p %q", dir))
     local head = notice(model.meta.build, model.meta.generated)
@@ -105,6 +121,7 @@ function W.Write(dir, model)
     writeFile(dir, "World.lua", head .. "ns.data.fdb.dungeons = " .. literal(model.fdb.dungeons) .. "\n"
         .. "ns.data.world = " .. literal(model.world), out)
     written.dungeons = true
+    if model.roads then W.WriteRoads(dir, model.meta, model.roads, out) end
     for name in pairs(model.fdb) do
         if not written[name] then error("writer: table " .. name .. " has no file") end
     end

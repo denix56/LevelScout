@@ -2988,13 +2988,13 @@ H.suite("Learning", function()
         T.OnPlan(accept, { now = 130, level = 8, log = {} })
         eq(#steps, 0, "still the same step")
         T.OnPlan(work, { now = 175, level = 8, group = 2, log = log(0) })
-        eq(steps[1], { k = "accept", w = "accept", p = 60, pt = 52, a = 75, lv = 8, g = 2 })
+        eq(steps[1], { k = "accept", w = "accept", p = 60, pt = 52, a = 75, lv = 8, g = 2, tb = ns.Learn.TravelBase() })
         T.OnPlan(work, { now = 300, level = 8, log = log(6) })
         T.OnPlan(turnin, { now = 400, level = 8, log = log(10) })
         eq(#steps, 1, "one of the two quests it was for is not done: the route changed, the step did not finish")
         T.OnPlan(work, { now = 500, level = 8, log = log(6) })
         T.OnPlan(turnin, { now = 800, level = 9, log = log(10, true) })
-        eq(steps[2], { k = "work", w = "kill", p = 400, pt = 100, a = 300, lv = 9, g = 1, e = true, n = 12, d = 2 })
+        eq(steps[2], { k = "work", w = "kill", p = 400, pt = 100, a = 300, lv = 9, g = 1, e = true, n = 12, d = 2, tb = ns.Learn.TravelBase() })
         T.OnPlan(nil, { now = 900, level = 9, log = log(10, true), completed = { [1] = true } })
         eq(steps[3].k, "turnin")
         eq(steps[3].a, 100)
@@ -3384,5 +3384,378 @@ H.suite("Learning", function()
         near(kill.paceC, ctx.pace.c, 1e-9)
         near(kill.paceC, 30 * ns.Learn.PaceFactor(s.pace, "c"), 1e-9)
         near((ns.Model.KillAt(kill, kill.lv)), kill.cycle, 1e-9)
+    end)
+end)
+
+-- The walk graph (core/Roads.lua, Travel's ROADS). Fixture graphs are made with the importer's own
+-- encoder (tools/import/roads.lua): nodes and edges in world yards, packed as the data files are.
+local RoadsImport = assert(loadfile(H.root .. "/tools/import/roads.lua"))(H.root .. "/tools/import")
+
+-- A graph under construction: g:node(x, y), g:path({ {x, y}, ... }, step, flags) with a node at least
+-- every `step` yards (a node at the same place is the same node), g:record(opts).
+local function newGraph()
+    local g = { nodes = {}, edges = {}, at = {}, joined = {} }
+    function g:node(x, y, wet, door)
+        local key = x .. "," .. y
+        if not self.at[key] then
+            self.nodes[#self.nodes + 1] = { x = x, y = y, water = wet, entrance = door }
+            self.at[key] = #self.nodes
+        end
+        return self.at[key]
+    end
+    function g:edge(i, j, flags)
+        local key = math.min(i, j) * 100000 + math.max(i, j)
+        if i ~= j and not self.joined[key] then
+            self.joined[key] = true
+            self.edges[#self.edges + 1] = { i, j, flags or 4 }
+        end
+    end
+    function g:path(points, step, flags)
+        local prev
+        for k = 1, #points do
+            local x, y = points[k][1], points[k][2]
+            if k > 1 then
+                local px, py = points[k - 1][1], points[k - 1][2]
+                local n = math.max(1, math.ceil(math.sqrt((x - px) ^ 2 + (y - py) ^ 2) / step))
+                for s = 1, n do
+                    local cur = self:node(px + (x - px) * s / n, py + (y - py) * s / n)
+                    self:edge(prev, cur, flags)
+                    prev = cur
+                end
+            else
+                prev = self:node(x, y)
+            end
+        end
+        return prev
+    end
+    function g:record(opts) return (RoadsImport.Encode(0, self.nodes, self.edges, opts)) end
+    return g
+end
+
+-- The U: a at (0, 0) and b at (0, 500) are 500 yards apart in a straight line and 2,500 on the path
+-- (out 1,000 along x, across 500, back). A side road leads from a to (-700, 0).
+local function uGraph(opts)
+    local g = newGraph()
+    g:path({ { 0, 0 }, { 1000, 0 }, { 1000, 500 }, { 0, 500 } }, 100)
+    g:path({ { 0, 0 }, { -700, 0 } }, 100)
+    return g, g:record(opts)
+end
+
+local function walkWorld(ns, record, extra)
+    local world = { roads = { [0] = record }, links = {}, travel = { speeds = { fly = 30 }, nodes = {}, flights = "" } }
+    for k, v in pairs(extra or {}) do world[k] = v end
+    return world
+end
+
+H.suite("Walk graph", function()
+    -- (every load() makes its own Travel: a knob set in a test does not reach the next)
+    test("a walk costs its length along the graph: 2,500 yards where the straight line is 500", function()
+        local ns = load()
+        local _, record = uGraph()
+        local world = walkWorld(ns, record)
+        local a, b = ns.Geo.WorldLoc(0, 0, 0), ns.Geo.WorldLoc(0, 0, 500)
+        local t = ns.Travel.New(world, { speed = 7 })
+        near(t:WalkYards(a, b), 2500, 0.5)
+        near(t:WalkYards(b, a), 2500, 0.5, "the same both ways")
+        near(t:Walk(a, b), 2500 / 7, 0.1)
+        -- a place off the path is reached from the nearest node: the yards to it count too
+        near(t:WalkYards(ns.Geo.WorldLoc(0, 0, 50), b), 50 + 2500, 0.5, "50 yards to a, then the path")
+        -- off: the straight line times the detour
+        ns.Travel.ROADS = false
+        near(ns.Travel.New(world, { speed = 7 }):WalkYards(a, b), 500 * 1.25, 1e-6)
+    end)
+
+    test("a walk under ROADS_MIN yards, a place far from the graph, or two parts of it: the old estimate", function()
+        local ns = load()
+        local g = newGraph()
+        g:path({ { 0, 0 }, { 1000, 0 }, { 1000, 500 }, { 0, 500 } }, 100)
+        g:path({ { 3000, 0 }, { 3500, 0 } }, 100) -- a piece of its own
+        local world = walkWorld(ns, g:record())
+        local t = ns.Travel.New(world, { speed = 7 })
+        local L = ns.Geo.WorldLoc
+        near(t:WalkYards(L(0, 0, 0), L(0, 0, 100)), 100 * 1.25, 1e-6, "shorter than ROADS_MIN")
+        near(t:WalkYards(L(0, 0, 0), L(0, 0, 500)), 2500, 0.5)
+        ns.Travel.ROADS_MIN = 50
+        near(t:WalkYards(L(0, 0, 0), L(0, 0, 100)), 100, 0.5, "with a lower ROADS_MIN the graph is asked: 100 yards from a node, no detour")
+        ns.Travel.ROADS_MIN = 120
+        -- one end 400 yards from every node (SNAP is 150), the other 100 from one
+        near(t:WalkYards(L(0, 500, -400), L(0, 500, 100)), 500 * 1.25, 1e-6, "an end that is not on the graph")
+        -- the other piece
+        near(t:WalkYards(L(0, 0, 0), L(0, 3000, 0)), 3000 * 1.25, 1e-6, "no way between the two parts: the old estimate")
+        near(t:WalkYards(L(0, 3000, 0), L(0, 3500, 0)), 500, 0.5, "inside the other part: its own path")
+        eq(t:WalkYards(L(0, 0, 0), L(1, 0, 500)), nil, "another continent")
+        -- a continent without a graph
+        near(t:WalkYards(L(2, 0, 0), L(2, 0, 500)), 500 * 1.25, 1e-6, "no graph for it")
+    end)
+
+    test("swimming counts SWIM times, deep water a further ROADS_DEEP times", function()
+        local ns = load()
+        local g = newGraph()
+        g:path({ { 0, 0 }, { 1000, 0 } }, 100, 4)
+        g:path({ { 0, 2000 }, { 1000, 2000 } }, 100, 1)
+        g:path({ { 0, 4000 }, { 1000, 4000 } }, 100, 1 + 32)
+        local record = g:record()
+        local L = ns.Geo.WorldLoc
+        local function yards()
+            local t = ns.Travel.New(walkWorld(ns, record), { speed = 7 })
+            return t:WalkYards(L(0, 0, 0), L(0, 1000, 0)), t:WalkYards(L(0, 0, 2000), L(0, 1000, 2000)), t:WalkYards(L(0, 0, 4000), L(0, 1000, 4000))
+        end
+        local road, wet, deep = yards()
+        near(road, 1000, 0.5)
+        near(wet, 1000 * ns.Travel.SWIM, 0.5)
+        near(deep, 1000 * ns.Travel.SWIM * ns.Travel.ROADS_DEEP, 0.5)
+        -- the knobs reach the graph (it is decoded again, and its overlay is made for them)
+        ns.Travel.SWIM, ns.Travel.ROADS_DEEP = 2, 2
+        road, wet, deep = yards()
+        near(road, 1000, 0.5)
+        near(wet, 2000, 0.5)
+        near(deep, 4000, 0.5)
+        -- off the road: OFFROAD times (the path above is a road, so only the other two change)
+        ns.Travel.SWIM, ns.Travel.ROADS_DEEP, ns.Travel.OFFROAD = 1.5, 1.5, 1.2
+        road, wet, deep = yards()
+        near(road, 1000, 0.5)
+        near(wet, 1000 * 1.5 * 1.2, 0.5)
+    end)
+
+    test("a small ROADS_RADIUS: Between by the overlay is Exact on a chain", function()
+        local ns = load()
+        local g = newGraph()
+        g:path({ { 0, 0 }, { 3000, 0 }, { 3000, 2000 } }, 100)
+        local radius = 500
+        local record = g:record({ radius = radius })
+        local opts = { swim = ns.Travel.SWIM, deep = ns.Travel.ROADS_DEEP, offroad = ns.Travel.OFFROAD, radius = radius,
+            snap = 150, indoor = 40, entrance = 200 }
+        local G = ns.Roads.Graph(record, opts)
+        ok(G and G.np > 3, "portals along the chain")
+        local far = 0
+        for i = 1, G.n, 3 do
+            for j = 2, G.n, 7 do
+                local between, exact = ns.Roads.Between(G, i, j), ns.Roads.Exact(G, i, j)
+                near(between, exact, 1e-9, "node " .. i .. " to " .. j)
+                if exact > radius then far = far + 1 end
+            end
+        end
+        ok(far > 100, "most pairs were further apart than a ball: " .. far)
+    end)
+
+    test("the same answers whichever order the pairs are asked in, and from which end", function()
+        local ns = load()
+        -- a grid with holes and some water
+        local g = newGraph()
+        local seed = 17
+        local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n + 1 end
+        local size = 14
+        for i = 0, size - 1 do
+            for j = 0, size - 1 do
+                local a = g:node(i * 100, j * 100)
+                if i > 0 and rnd(10) > 2 then g:edge(g:node((i - 1) * 100, j * 100), a, rnd(4) == 1 and 1 or 4) end
+                if j > 0 and rnd(10) > 2 then g:edge(g:node(i * 100, (j - 1) * 100), a, rnd(4) == 1 and 1 or 4) end
+            end
+        end
+        local record = g:record({ radius = 400 })
+        local opts = { swim = ns.Travel.SWIM, deep = ns.Travel.ROADS_DEEP, offroad = ns.Travel.OFFROAD, radius = 400,
+            snap = 150, indoor = 40, entrance = 200 }
+        -- (the import drops lone nodes and small parts and numbers the rest in cell order: pairs are
+        -- picked, and their straight lines measured, on the graph's own numbers)
+        ns.Roads.Reset()
+        local G0 = ns.Roads.Graph(record, opts)
+        local function xy(i)
+            local q = G0.node[i]
+            q = (q - q % 64) / 64
+            local y2 = q % 131072
+            return (q - y2) / 131072 / 2 - 32768, y2 / 2 - 32768
+        end
+        local pairsList = {}
+        for _ = 1, 60 do pairsList[#pairsList + 1] = { rnd(G0.n), rnd(G0.n) } end
+        local function run(order, flip)
+            ns.Roads.Reset()
+            local G = ns.Roads.Graph(record, opts)
+            local out = {}
+            for _, k in ipairs(order) do
+                local p = pairsList[k]
+                local u, v = p[1], p[2]
+                if flip then u, v = v, u end
+                out[k] = ns.Roads.Between(G, u, v) or false
+            end
+            return out
+        end
+        local forward, backward = {}, {}
+        for k = 1, #pairsList do forward[k], backward[k] = k, #pairsList + 1 - k end
+        local a, b, c = run(forward), run(backward), run(forward, true)
+        eq(a, b, "in the other order")
+        eq(a, c, "from the other end")
+        local reached = 0
+        for k, v in ipairs(a) do
+            if v then reached = reached + 1 end
+            if v and pairsList[k][1] ~= pairsList[k][2] then
+                local x1, y1 = xy(pairsList[k][1])
+                local x2, y2 = xy(pairsList[k][2])
+                local straight = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2)
+                ok(v >= straight - 1e-9, "never shorter than the straight line")
+            end
+        end
+        ok(reached > 20, "pairs joined by the graph: " .. reached)
+    end)
+
+    test("Seconds and Route agree over a grid of points, with flights and a graph", function()
+        local ns = load()
+        local g = newGraph()
+        -- the U again, on the real fixture's continent 0 around its two flight masters
+        g:path({ { 0, 0 }, { -1000, 0 } }, 100)
+        g:path({ { -1000, 0 }, { -1000, -2000 }, { 0, -2000 } }, 100)
+        g:path({ { -500, 0 }, { -500, -300 }, { -300, -300 } }, 100)
+        g:path({ { -500, -1900 }, { -500, -2000 } }, 100)
+        g:path({ { -500, -1000 }, { -500, -1900 } }, 100)
+        g:path({ { -500, -300 }, { -500, -1000 } }, 100, 1)
+        local world = ns.data.world
+        world.roads = { [0] = g:record() }
+        ns.Geo.Init(world)
+        local L = ns.Geo.Loc
+        local points = { L(1, 10, 50), L(1, 20, 50), L(1, 50, 50), L(1, 90, 90), L(2, 80, 50), L(2, 90, 50), L(2, 20, 20),
+            L(1, 40, 10), L(2, 50, 90), L(3, 10, 50) }
+        for _, known in ipairs({ {}, { [1] = true, [2] = true }, { [2] = true } }) do
+            local t = ns.Travel.New(world, { speed = 7, ride = 11, side = "a", knownNodes = known })
+            ok(t.roads, "the object uses the graph")
+            for _, a in ipairs(points) do
+                for _, b in ipairs(points) do
+                    local seconds, mode = t:Seconds(a, b)
+                    local route = t:Route(a, b)
+                    local sum = 0
+                    for _, leg in ipairs(route.legs) do sum = sum + leg.seconds end
+                    near(route.seconds, seconds, 1e-9)
+                    near(sum, seconds, 1e-6)
+                    eq(route.mode, mode)
+                end
+            end
+        end
+    end)
+
+    test("Land and NearestNodes look at the flights first and choose as if every walk had been worked out", function()
+        local ns = load()
+        local g = newGraph()
+        g:path({ { 0, 0 }, { 1000, 0 }, { 1000, 500 }, { 0, 500 } }, 100)
+        g:path({ { 0, 0 }, { -700, 0 } }, 100)
+        g:path({ { -700, 0 }, { -700, -3000 } }, 100)
+        g:path({ { 1000, 0 }, { 1000, -3000 } }, 100)
+        local record = g:record()
+        local nodes = { [1] = { 0, 0, 500, 1, 10, 50, "a", 0, "Behind" }, [2] = { 0, -700, 0, 1, 20, 50, "a", 0, "Near" },
+            [3] = { 0, -700, -3000, 1, 30, 50, "a", 0, "Far" }, [4] = { 0, 1000, -3000, 1, 40, 50, "a", 0, "East" } }
+        local world = walkWorld(ns, record, { travel = { speeds = { fly = 30 }, nodes = nodes,
+            flights = "1>3>500>0 3>1>500>0 2>3>600>0 3>2>600>0 2>4>900>0 4>2>900>0 1>4>900>0 4>1>900>0 3>4>1000>0 4>3>1000>0" } })
+        local L = ns.Geo.WorldLoc
+        local here = L(0, 0, 0)
+        local known = { [1] = true, [2] = true, [3] = true }
+        local t = ns.Travel.New(world, { speed = 7, side = "a", knownNodes = known })
+        local first, second = t:NearestNodes(here)
+        eq(first[1], 2, "the flight master 700 yards away on a road, not the one 500 yards away behind the U")
+        eq(second[1], 1)
+        near(first[2], 700 / 7, 0.2)
+        near(second[2], 2500 / 7, 0.2)
+        ns.Travel.ROADS = false
+        local old = ns.Travel.New(world, { speed = 7, side = "a", knownNodes = known })
+        eq((old:NearestNodes(here))[1], 1, "(without the graph the one in a straight line is nearer)")
+        ns.Travel.ROADS = true
+        -- Land: the same as the old rule written out with every walk worked out
+        local function reference(travel, a, b)
+            local walk = travel:Walk(a, b)
+            if walk < ns.Travel.MIN_WALK_FOR_FLIGHT then return walk, "walk" end
+            local best, mode = walk, "walk"
+            local function near2(loc)
+                local p1, p2, q1, q2
+                for id, nloc in pairs(travel.nodes) do
+                    local w = travel:Walk(loc, nloc, true)
+                    if w and w < math.huge then
+                        if travel.known[id] then
+                            if not p1 or w < p1[2] then p1, p2 = { id, w }, p1 elseif not p2 or w < p2[2] then p2 = { id, w } end
+                        elseif not q1 or w < q1[2] then q1, q2 = { id, w }, q1 elseif not q2 or w < q2[2] then q2 = { id, w } end
+                    end
+                end
+                return p1, p2, q1, q2
+            end
+            local a1, a2, a3, a4 = near2(a)
+            local b1, b2 = near2(b)
+            for _, na in ipairs({ a1 or false, a2 or false, a3 or false, a4 or false }) do
+                if na and na[2] + ns.Travel.FLIGHT_OVERHEAD < best then
+                    local flights = travel:FlightsFrom(na[1])
+                    for _, nb in ipairs({ b1 or false, b2 or false }) do
+                        local fly = nb and flights[nb[1]]
+                        if fly and nb[1] ~= na[1] then
+                            local tt = na[2] + ns.Travel.FLIGHT_OVERHEAD + fly + nb[2]
+                            if tt < best then best, mode = tt, "fly" end
+                        end
+                    end
+                end
+            end
+            return best, mode
+        end
+        local points = { here, L(0, 0, 500), L(0, 500, 0), L(0, -700, -1500), L(0, 1000, -2000), L(0, -300, 0), L(0, 900, 400),
+            L(0, -700, -3000), L(0, 1000, -3000), L(0, 300, 0), L(0, 0, 100), L(0, 5000, 5000) }
+        for _, k in ipairs({ { [1] = true, [3] = true }, known, { [3] = true, [4] = true } }) do
+            local travel = ns.Travel.New(world, { speed = 7, ride = 11, side = "a", knownNodes = k })
+            for _, a in ipairs(points) do
+                for _, b in ipairs(points) do
+                    if a ~= b then
+                        local s1, m1 = travel:Land(a, b)
+                        local s2, m2 = reference(travel, a, b)
+                        near(s1, s2, 1e-9)
+                        eq(m1, m2)
+                    end
+                end
+            end
+        end
+    end)
+
+    test("the learned travel factor starts again when walks are counted another way, and only that weight", function()
+        local ns = load()
+        local Learn = ns.Learn
+        local store = {}
+        for _, row in ipairs({ { k = "work", w = "kill", p = 100, pt = 40, g = 1, n = 5 }, { k = "work", w = "kill", p = 100, pt = 80, g = 1, n = 5 } }) do
+            for _ = 1, 8 do Learn.AddStep(store, Learn.StepFeatures(row), row.p, row.p * 1.5) end
+        end
+        store.tb = 1 -- fitted by a version that counted walks as the straight line times a detour
+        ns.Travel.ROADS = true
+        local w = {}
+        for i, v in ipairs(store.w) do w[i] = v end
+        ok(math.abs(w[5]) > 0.01, "something was learned about travel")
+        Learn.MatchTravelBase(store)
+        eq(store.tb, Learn.TRAVEL_BASE)
+        eq(store.w[5], 0)
+        for i = 1, #w do if i ~= 5 then eq(store.w[i], w[i], "weight " .. i) end end
+        local NF = #w
+        for k = 1, NF do
+            eq(store.R[(5 - 1) * NF + k], k == 5 and 1 / Learn.STEP_PRIOR or 0)
+            eq(store.R[(k - 1) * NF + 5], k == 5 and 1 / Learn.STEP_PRIOR or 0)
+        end
+        -- once only; the same base again changes nothing
+        store.w[5] = 0.25
+        Learn.MatchTravelBase(store)
+        eq(store.w[5], 0.25)
+        -- a store with no model gets the mark and no model
+        local empty = {}
+        Learn.MatchTravelBase(empty)
+        eq(empty, { tb = Learn.TRAVEL_BASE })
+        -- a model that starts now is made for the base in force
+        local fresh = {}
+        Learn.AddStep(fresh, Learn.StepFeatures({ k = "work", w = "kill", p = 100, pt = 10 }), 100, 120)
+        eq(fresh.tb, Learn.TRAVEL_BASE)
+        -- switched back: the straight-line base
+        ns.Travel.ROADS = false
+        eq(Learn.TravelBase(), 1)
+        Learn.MatchTravelBase(store)
+        eq({ store.tb, store.w[5] }, { 1, 0 })
+    end)
+
+    test("the step log marks how walks were counted, and the 'getting there' median counts only the lines for the base in force", function()
+        local ns = load()
+        local pace, drops, steps, model = {}, {}, {}, {}
+        ns.Tracker.Start(pace, drops, steps, model)
+        steps[#steps + 1] = { k = "work", w = "kill", p = 100, pt = 60, a = 150, at = 120, aw = 30 } -- an older line: no tb
+        steps[#steps + 1] = { k = "work", w = "kill", p = 100, pt = 60, a = 100, at = 60, aw = 40, tb = ns.Learn.TRAVEL_BASE }
+        ns.Travel.ROADS = false
+        local stats = ns.Tracker.StepStats()
+        eq({ stats.travel.n, stats.travel.ratio }, { 1, 2 }, "straight-line base: the line without tb")
+        ns.Travel.ROADS = true
+        stats = ns.Tracker.StepStats()
+        eq({ stats.travel.n, stats.travel.ratio }, { 1, 1 }, "graph base: the line marked for it")
     end)
 end)

@@ -247,16 +247,49 @@ function Learn.StepFeatures(s)
     }
 end
 
+-- How the planner counted walks while the model was fitted (store.tb): 1 = the straight line times
+-- a detour, 2 = along the walk graph (Travel.ROADS). The travel weight says how far the real time
+-- of travel is from the planned one, so it means something only for the kind of planned time it was
+-- fitted against.
+Learn.TRAVEL_BASE = 2
+
+function Learn.TravelBase()
+    return (ns.Travel and ns.Travel.ROADS) and Learn.TRAVEL_BASE or 1
+end
+
 local function stepModel(store)
     if type(store) ~= "table" then return nil end
     local ok = store.v == Learn.STEP_VERSION and type(store.w) == "table" and #store.w == NF
         and type(store.R) == "table" and #store.R == NF * NF
     if not ok then -- new, or saved by a version with other features: start again
         store.w, store.R, store.P, store.n, store.v = {}, {}, nil, 0, Learn.STEP_VERSION
+        store.tb = Learn.TravelBase()
         for i = 1, NF do store.w[i] = 0 end
         for i = 1, NF * NF do store.R[i] = ((i - 1) % (NF + 1) == 0) and 1 / Learn.STEP_PRIOR or 0 end
     end
     return store
+end
+
+--- Called when the saved model is read: a model fitted while walks were counted another way
+--- (store.tb, see Learn.TRAVEL_BASE) forgets its travel weight, and only that one: it starts
+--- from 0 again, as unsure as a new one, and the weights of the stops stay. A store with no
+--- model yet only gets the mark.
+function Learn.MatchTravelBase(store)
+    if type(store) ~= "table" then return end
+    local base = Learn.TravelBase()
+    if (store.tb or 1) == base then return end
+    local ok = store.v == Learn.STEP_VERSION and type(store.w) == "table" and #store.w == NF
+        and type(store.R) == "table" and #store.R == NF * NF
+    if ok then
+        local i = 5 -- the travel feature (Learn.STEP_FEATURES)
+        store.w[i] = 0
+        for k = 1, NF do
+            store.R[(i - 1) * NF + k] = 0
+            store.R[(k - 1) * NF + i] = 0
+        end
+        store.R[(i - 1) * NF + i] = 1 / Learn.STEP_PRIOR
+    end
+    store.tb = base
 end
 
 -- Solve R k = x for k (R is symmetric and positive definite; Gaussian elimination on a copy).

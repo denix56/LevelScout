@@ -18,7 +18,9 @@ local function now()
 end
 
 local function checkpoint()
-    if now() - sliceStart > Async.BUDGET_MS then
+    -- (outside a job there is nothing to give way to: a Travel object made for a plan run lives on,
+    -- and the guide uses it on the main thread)
+    if coroutine.running() and now() - sliceStart > Async.BUDGET_MS then
         coroutine.yield()
     end
 end

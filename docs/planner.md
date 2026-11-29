@@ -547,6 +547,15 @@ times by kind of step, used by the search.
     and differ by a few percent in between unless the travel and work factors are far apart.
   - Not corrected: the zone-switch overhead (`Zones`), and the choice between drop sources of an
     item (`Model`).
+  - The travel weight belongs to the way walks were counted. With the walk graph (`Travel.ROADS`)
+    walks are longer than the straight line times 1.25 was, so a travel weight fitted against the
+    old plans would correct the new ones twice. The model carries a mark, `tb` (`Learn.TRAVEL_BASE`:
+    1 the straight line times a detour, 2 the walk graph), and when the saved model's mark is not the
+    one in force (`Learn.MatchTravelBase`, when the character is read at login) its travel weight
+    starts again from 0 with the prior's doubt, and only that weight: the stops' weights stay, and so
+    does the learned travel speed (`pace`), which is raw yards per second and means the same in both.
+    Step log lines carry the mark too (`tb`), and the "getting there" median of `/ls learn` counts
+    only the lines made with the walks in force.
   - Travel is corrected twice over by design: the learned speed goes into the planned travel
     time, and the travel factor is fitted on what is left (detours, stops on the way). A step
     logged before the speed changed was planned with the old speed; such lines fade out of the
@@ -940,6 +949,7 @@ and must not fire from a snapshot's own re-plan.
 | `LevelScout/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
 | `LevelScout/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
 | `LevelScout/core/Learn.lua` | Online estimates: own pace, travel speed, drop rates (with a correction per data source), step-time model |
+| `LevelScout/core/Roads.lua` | The walk graph: decoding `data/Roads_<continent>.lua`, the nearest node of a place, the yards along the graph between two nodes (balls and the portal overlay), the overlay's builder (also used by the import) |
 | `LevelScout/core/Travel.lua` | Walking, known flight paths, boats and zeppelins: the seconds (`Seconds`) and the legs behind them (`Route`) |
 | `LevelScout/core/Model.lua` | One quest as stops and tasks; red mobs where it is done |
 | `LevelScout/core/Planner.lua` | The route for one zone |
@@ -1029,29 +1039,97 @@ around the minimap; the options menu can hide it), and the entry in the minimap 
 shows a direction; the window also says which zone the step is in and, when the planned way
 uses a flight path, a boat or a zeppelin, where to board and where to get off.
 
-- **How long a walk is** (`Travel:WalkYards`): the straight line times `DETOUR` (1.25), and for
-  a walk of 1,000 yards or more in a straight line (`HUB_WALK_MIN`) also what ForeverDB's walk
-  table says, when that is more. The table (`world.travel.hubs` and `world.travel.walk`) has
-  the yards on foot along the terrain between pairs of nearby hubs: flight masters, quest hubs
-  and transport ends, 291 hubs and 1,225 pairs; far hubs are joined by the shortest chain of
-  pairs. A walk from a to b is at least the table's walk between the hub nearest a and the hub
-  nearest b, less 1.25 times the two straight lines to those hubs. Where an end has a second
-  hub within 1,000 yards (`HUB_SECOND_MAX`), the pair that says least is believed, so a hub
-  behind a ridge does not make a walk look long.
-  - Why: the straight line made a walk over mountains look short. Stormwind to the door of
-    Gnomeregan came out as 652 seconds on foot against 693 by flying to Ironforge, so no
-    flight was suggested; the real walk goes round through the Burning Steppes. With the
-    table it is 1,765 seconds on foot, and the flight is taken.
-  - It only ever makes a walk longer, and changes nothing inside one area (Ironforge to that
-    door is the straight line as before). The danger tiers in the table are not used.
-  - The walk to a flight master is checked against the table whatever its length. From the
-    north of Ironforge, Menethil Harbor's flight master is under 1,000 yards away in a
-    straight line and a long way on foot: the way to Hillsbrad came out as "fly Menethil
-    Harbor to Southshore". Now it is the Ironforge flight master. (Checking every walk from
-    300 yards was tried: it moved enough routes to break five real-data tests, for one case.)
-  - `Travel.HUB_WALK = false` gives the straight line everywhere, as before.
-  - Not done: the tram and the lifts are still not taken (see below), so Stormwind to
-    Ironforge is always the flight.
+- **How long a walk is** (`Travel:WalkYards`): a walk of 120 yards or more in a straight line
+  (`ROADS_MIN`) is its length along ForeverDB's walk graph (`core/Roads.lua`, the data in
+  `data/Roads_<continent>.lua`, format in docs/data-format.md). The graph is the Forever client's
+  terrain as nodes and edges: no way into a mountain, round deep water, 28,845 nodes and 40,956
+  edges on the Eastern Kingdoms, 30,158 and 43,622 on Kalimdor, 2,333 and 3,696 on the starting
+  island. A place is reached from the nearest node (within 150 yards, `ROADS_SNAP`; dry first),
+  and the walk is those yards, the way along the graph, and the yards from the last node. A
+  shorter walk, and any walk the graph has no answer for, is what it was before (below).
+  - What a yard costs: a yard along the graph counts 1; swimming (a water edge) counts
+    `Travel.SWIM` (1.5) and deep water a further `Travel.ROADS_DEEP` (1.5); an edge off the roads
+    counts `Travel.OFFROAD` (1: no bonus and no penalty for roads, a knob that may not go below 1,
+    since a walk must never be shorter than the straight line). The seconds are the old ones: the
+    yards at the character's speed, or mounted when that is faster (`walkSeconds`). A walk costs
+    the same both ways: ForeverDB's one-way edges (a drop, a jump; 9% of its edges) are left out.
+    Steep edges cost nothing extra; swims are counted at mount speed when the walk is ridden.
+  - Why: the straight line times 1.25 made a long way round look short, and chose the wrong
+    boat. Stormwind to the entrance of Razorfen Downs, with the flight points of the Eastern
+    Kingdoms known, was planned by the boat from Menethil Harbor to Theramore Isle (976 seconds):
+    Theramore's dock is 2,299 yards from the entrance in a straight line (2,874 with the detour)
+    and Ratchet's 3,885 (4,856). On the graph the walks are 5,236 yards from Theramore's dock and
+    5,761 from Ratchet's, only 525 apart, and the way to Ratchet's dock (flight to Booty Bay, boat)
+    is about 114 seconds shorter than to Theramore's: 1,119 seconds against about 1,170. The route
+    is now Booty Bay, then the boat to Ratchet.
+  - How the graph's walks compare with the straight line (random pairs of nodes, exact search):
+    the median is 1.5 to 1.8 times the straight line (1.4 on the starting island), and one pair in
+    ten is 2 to 5 times when the pair is under 8,000 yards apart (a mountain or a bay in
+    between). So 1.25 was short for the typical walk, not only for the ones round a mountain.
+  - How it is fast enough. The planner asks for thousands of pairs per plan, and a search of the
+    whole graph takes about 26 ms (Kalimdor). So every place gets one search of at most 2,000
+    yards of walk around it (a ball, `ROADS_RADIUS`, about 200 nodes, 2 to 3 ms): it gives the
+    walk to every other place it reaches, exactly, and the portals inside it. Places further apart
+    go by the overlay: the import picks one portal per 400-yard square (on a road where there is
+    one) and joins portals by arcs holding the real walk between them (about 1,100 portals and
+    6,800 arcs on Kalimdor after a spanner has dropped an arc the others join within 1%); the
+    walk is the cheapest way out of one ball by a portal, along the overlay, and in at the other
+    (a short search over the overlay, kept for a place that is asked about again). The
+    answer is the same whichever order places are asked in and from which end. Costs are whole
+    half-yards, rounded up, so the walk is never shorter than the straight line. Measured against
+    the exact search on random pairs of nodes (60 a band, three continents): inside a ball exactly
+    right; by the overlay the walk is 0.4 to 1.6% too long on average and 3 to 4% for one pair in
+    ten, from 2,000 to 16,000 yards and beyond; the worst of about 800 pairs was 27% (a pair 1,900
+    yards apart in a straight line with a long way round, a long way from the nearest portal).
+    A pair costs 5 to 8 ms the first time and nothing after; the caches hold 60,000 pairs a
+    continent and start afresh when full. A graph is decoded the first time a long walk on its continent is
+    asked (87 ms for the Eastern Kingdoms, 138 for Kalimdor, 14 for the island; about 2.6 to 3 MB
+    each as numbers, and the data files are 1.1 MB), in slices at the plan's checkpoints.
+  - `Land` and `NearestNodes` do not work out a walk they do not need: they look at the flights
+    first, and at the flight masters nearest first (by straight line), and a walk is worked out
+    only when no flight beats the straight line's seconds, which no walk can beat. Their answer is
+    the same as working out every walk (a test checks it). The first ranking of a bench character
+    is expected to take 15 to 50% longer (graphs and the first balls), and later rankings less,
+    from standalone measurements; the benches were not run for this change.
+  - Where the graph is not used (the old estimate below): no graph for the continent (an
+    instance, a map the data does not know, so also the cities' insides that have none), a place
+    more than 150 yards from every node, two places in different parts of the graph (the mesa of
+    Thunder Bluff is its own part, an island) or that the overlay does not join, and walks under
+    120 yards. A place with no node within 40 yards (in a cave, a building) is reached from the
+    nearest entrance node within 200 yards instead, when there is one.
+  - `Travel.ROADS = false` gives the walks as they were; so does a world without `roads` (the
+    fixtures of most tests). The settings are part of the chain key, so changing one is seen.
+  - Not done: the arrow does not follow the walk (the waypoint is still the place itself; the path
+    is next); steep edges cost nothing (not checked in the game); lifts are not edges of the graph
+    (they are `links`); the walk is the path itself: stairs, doors and the real width of a
+    street are not in it.
+  - The bench cannot judge this change: each setting scores XP with its own walk times. What
+    does is `/ls learn`, the "getting there" line, before and after: it should come closer to
+    100% (and the travel factor closer to 1).
+  - The old estimate, for the cases above and `ROADS = false`: the straight line times `DETOUR`
+    (1.25), and for a walk of 1,000 yards or more in a straight line (`HUB_WALK_MIN`) also what
+    ForeverDB's walk table says, when that is more. The table (`world.travel.hubs` and
+    `world.travel.walk`) has the yards on foot along the terrain between pairs of nearby hubs:
+    flight masters, quest hubs and transport ends, 291 hubs and 1,225 pairs; far hubs are joined
+    by the shortest chain of pairs. A walk from a to b is at least the table's walk between the hub
+    nearest a and the hub nearest b, less 1.25 times the two straight lines to those hubs. Where an
+    end has a second hub within 1,000 yards (`HUB_SECOND_MAX`), the pair that says least is
+    believed, so a hub behind a ridge does not make a walk look long.
+    - Why it was added: the straight line made a walk over mountains look short. Stormwind to the
+      door of Gnomeregan came out as 652 seconds on foot against 693 by flying to Ironforge, so no
+      flight was suggested; the real walk goes round through the Burning Steppes. With the table it
+      is 1,765 seconds on foot, and the flight is taken. (With the graph it is 14,543 yards, 2,078
+      seconds at 7 yards a second, and the flight is taken too.)
+    - It only ever makes a walk longer, and changes nothing inside one area (Ironforge to that
+      door is the straight line as before). The danger tiers in the table are not used.
+    - The walk to a flight master is checked against the table whatever its length. From the
+      north of Ironforge, Menethil Harbor's flight master is under 1,000 yards away in a
+      straight line and a long way on foot: the way to Hillsbrad came out as "fly Menethil
+      Harbor to Southshore". Now it is the Ironforge flight master. (Checking every walk from
+      300 yards was tried: it moved enough routes to break five real-data tests, for one case.)
+    - `Travel.HUB_WALK = false` gives the straight line everywhere, as before.
+    - Not done: the tram and the lifts are still not taken (see below), so Stormwind to
+      Ironforge is always the flight.
 - `Travel:Route(a, b)` gives the legs behind `Travel:Seconds(a, b)`: the same choice (both use
   `Land` and the same search over the links) and the same total.
   `{ seconds, mode, legs = { { kind = "walk"|"fly"|"boat", from, to, seconds, name, transport } } }`;
