@@ -1549,6 +1549,182 @@ H.suite("Dungeons", function()
     end)
 end)
 
+-- Test Keep in two wings, as Merge hands a split dungeon over (adapters/Wings.lua): the Dungeon
+-- Boss (201) is in the west wing, the Second Boss (211) and the Keeper (212) in the east one.
+-- Quest 52 asks for a kill in each wing, 53 is a talk filed as a dungeon quest, 54 comes from the Keeper.
+local function wingsFixture(data)
+    data.npcs[211] = "Second Boss|14|14|1|0||"
+    data.npcs[212] = "Keeper|10|10|0|2|A|"
+    data.quests[50] = quest({ name = "West Task", xp = 900, flags = "d", starts = "n100", ends = "n100", objectives = "c201:1:C" })
+    data.quests[51] = quest({ name = "East Task", xp = 900, flags = "d", starts = "n100", ends = "n100", objectives = "c211:1:C" })
+    data.quests[52] = quest({ name = "Both Wings", xp = 1200, flags = "d", starts = "n100", ends = "n100",
+        objectives = "c201:1:C;c211:1:C" })
+    data.quests[53] = quest({ name = "Word From The Keep", xp = 100, flags = "d", starts = "n100", ends = "n101" })
+    data.quests[54] = quest({ name = "Keeper's Request", xp = 600, flags = "d", starts = "n212", ends = "n100", objectives = "c200:3:C" })
+    local pool = "5,15,50,51,52,53,54"
+    data.world.dungeons = {
+        [9001] = { name = "Test Keep: West", short = "Keep West", lo = 7, hi = 9, min = 6, ent = S(1, 80, 20), bosses = 2,
+            quests = pool, confirmed = pool, parent = 900, order = 1, npcs = "201", objects = "" },
+        [9002] = { name = "Test Keep: East", short = "Keep East", lo = 10, hi = 12, min = 6, ent = S(1, 82, 22), bosses = 1,
+            quests = pool, confirmed = pool, parent = 900, order = 2, npcs = "211,212", objects = "" },
+    }
+end
+
+H.suite("Dungeon wings", function()
+    local function plan(ns, zone, extra) return ns.Zones.PlanZone(zone, ns.Zones.Context(state(extra))) end
+    -- the part of `id` the run of wing `wing` does (a part of the run step)
+    local function partOf(p, wing, id)
+        local run = p.steps[indexOf(p, "W:D" .. wing)]
+        for _, part in ipairs(run and run.parts or {}) do
+            if part.quest == id then return part end
+        end
+    end
+    -- Both Wings in the log: the west kill (objective 1) and the east kill (objective 2) done or not
+    local function bothWings(west, east)
+        return { id = 52, title = "Both Wings", level = 8, isComplete = false, objectives = {
+            { finished = west, have = west and 1 or 0, need = 1 }, { finished = east, have = east and 1 or 0, need = 1 } } }
+    end
+
+    test("a split dungeon's quests go to the wing their NPCs and objects are in", function()
+        local ns = load(wingsFixture)
+        local split = ns.Zones.WingSplit(900)
+        eq({ #split.wings, split.wings[1].zone, split.wings[2].zone }, { 2, -9001, -9002 })
+        eq(split.of[5], { zone = -9001 })
+        eq(split.of[15], { zone = -9001 })
+        eq(split.of[50], { zone = -9001 })
+        eq(split.of[51], { zone = -9002 })
+        eq(split.of[52], { zone = -9001, parts = { [-9001] = { 1 }, [-9002] = { 2 } }, tied = 2 }, "a kill in each wing: the first is where it starts")
+        eq(split.of[54], { zone = -9002 }, "nothing it asks for is in a wing: the wing its giver is in")
+        eq(split.of[53], nil, "a talk that no wing gives: in none")
+        eq(ns.Zones.Dungeon(-900), nil, "the dungeon as a whole is not planned")
+    end)
+
+    test("a wing has its full name and a short one for a line with little room", function()
+        local ns = load(wingsFixture)
+        eq({ ns.Zones.Name(-9001), ns.Zones.ShortName(-9001) }, { "Test Keep: West", "Keep West" })
+        eq({ ns.Zones.Name(-9002), ns.Zones.ShortName(-9002) }, { "Test Keep: East", "Keep East" })
+        local plain = load()
+        eq({ plain.Zones.Name(-900), plain.Zones.ShortName(-900) }, { "Test Keep", "Test Keep" }, "a dungeon without wings: its name")
+        eq(plain.Zones.ShortName(1), nil, "a zone has no name of ours")
+    end)
+
+    test("each wing is planned with its own quests only", function()
+        local ns = load(wingsFixture)
+        local west, east = plan(ns, -9001), plan(ns, -9002)
+        eq({ west.zone, west.dungeon }, { -9001, "Test Keep: West" })
+        eq({ east.zone, east.dungeon }, { -9002, "Test Keep: East" })
+        ok(indexOf(west, "W:D9001") and indexOf(east, "W:D9002"), "a run each")
+        for _, id in ipairs({ 5, 15, 50 }) do
+            ok(indexOf(west, "P:" .. id) and indexOf(west, "T:" .. id), "west: quest " .. id)
+            eq(indexOf(east, "P:" .. id), nil, "east: not quest " .. id)
+        end
+        ok(indexOf(east, "P:51") and indexOf(east, "T:51"), "east: its own kill")
+        eq(indexOf(west, "P:51"), nil)
+        ok(indexOf(east, "P:54"), "east: the Keeper's quest")
+        eq(indexOf(west, "P:54"), nil)
+        for _, p in ipairs({ west, east }) do
+            eq(indexOf(p, "P:53"), nil, "a talk that no wing gives is in neither plan")
+        end
+    end)
+
+    test("a quest done in several wings, not taken yet: in the first wing only, a part with no turn-in there", function()
+        local ns = load(wingsFixture)
+        local west, east = plan(ns, -9001), plan(ns, -9002)
+        ok(indexOf(west, "P:52") and indexOf(west, "P:52") < indexOf(west, "W:D9001"), "accepted before the run")
+        eq(indexOf(west, "T:52"), nil, "and kept in the log: the east wing's kill is still to do")
+        eq(west.steps[indexOf(west, "P:52")].keep, true)
+        eq(indexOf(east, "P:52"), nil, "not offered in the later wing before it is taken")
+        local part = partOf(west, 9001, 52)
+        eq({ part.index, part.indexes, part.rest }, { 1, { 1 }, true }, "only its own kill, and the quest is not done by the run")
+    end)
+
+    test("what such a part pays: its share of the quest, nothing with Zones.WING_SHARE off", function()
+        local function xp(share)
+            local ns = load(wingsFixture)
+            ns.Zones.WING_SHARE = share
+            return plan(ns, -9001).xp
+        end
+        ok(xp(true) > xp(false), "half of Both Wings (one kill of two) counts in the first wing")
+    end)
+
+    test("a quest taken, another wing's part still open: this wing's part is done in the run, for no reward, with no turn-in", function()
+        local ns = load(wingsFixture)
+        local log = { bothWings(false, false) }
+        local west, east = plan(ns, -9001, { log = log }), plan(ns, -9002, { log = log })
+        eq(indexOf(west, "P:52"), nil, "taken already")
+        eq(indexOf(west, "T:52"), nil, "not turned in here")
+        eq(partOf(west, 9001, 52).indexes, { 1 })
+        eq(partOf(east, 9002, 52).indexes, { 2 }, "the later wing has its part too")
+        eq(indexOf(east, "T:52"), nil)
+        local off = load(wingsFixture)
+        off.Zones.WING_SHARE = false
+        eq(plan(off, -9001, { log = log }).xp, west.xp, "a quest in the log pays nothing in the run, whatever Zones.WING_SHARE says")
+    end)
+
+    test("a quest whose other parts are done is completed by this wing's run, with its reward and its turn-in", function()
+        local ns = load(wingsFixture)
+        local log = { bothWings(false, true) }
+        local west, east = plan(ns, -9001, { log = log }), plan(ns, -9002, { log = log })
+        ok(indexOf(west, "T:52") and indexOf(west, "T:52") > indexOf(west, "W:D9001"), "turned in after the run")
+        local part = partOf(west, 9001, 52)
+        ok(part, "its kill is in the run")
+        eq({ part.indexes, part.rest }, { nil, nil }, "an ordinary dungeon quest")
+        eq(partOf(east, 9002, 52), nil, "the east wing's kill is done: nothing left there")
+        eq(indexOf(east, "T:52"), nil)
+        -- and when this wing's own kill is done, and the other's not: nothing here
+        local done = plan(ns, -9001, { log = { bothWings(true, false) } })
+        eq(partOf(done, 9001, 52), nil)
+        eq(indexOf(done, "T:52"), nil)
+    end)
+
+    test("a run in one wing leaves the shared quest open, with only that wing's kills ticked off", function()
+        local ns = load(wingsFixture)
+        local s = state()
+        local ctx = ns.Zones.Context(s)
+        local p = ns.Zones.PlanZone(-9001, ctx)
+        local after = ns.Zones.Project(s, ctx, p, #p.steps)
+        local entry, whole
+        for _, e in ipairs(after.log) do
+            if e.id == 52 then entry = e end
+            if e.id == 50 then whole = e end
+        end
+        ok(entry, "kept in the log")
+        eq(entry.isComplete, false)
+        eq(entry.objectives[1].finished, true)
+        eq(entry.objectives[2], nil, "the east wing's kill is not ticked off")
+        eq(whole, nil, "West Task is done and turned in")
+    end)
+
+    test("a wing is not made to wait for the level of a quest it only shares", function()
+        local function from(id)
+            local ns = load(function(data)
+                wingsFixture(data)
+                data.quests[id] = quest({ name = "Asks For More", xp = 900, min = 9, flags = "d", starts = "n100", ends = "n100",
+                    objectives = id == 52 and "c201:1:C;c211:1:C" or "c201:1:C" })
+            end)
+            return ns.Zones.DungeonFrom(ns.Zones.Dungeon(-9001), ns.Zones.Context(state()))
+        end
+        eq(from(50), 9, "a quest of the wing itself that asks for level 9")
+        eq(from(52), 8, "one it shares with another wing: taken on the way")
+    end)
+
+    test("wings are shortlisted by their own level ranges", function()
+        local ns = load(wingsFixture)
+        local function listed(level)
+            local out = {}
+            for _, z in ipairs(ns.Zones.DungeonShortlist(ns.Zones.Context(state({ level = level })))) do out[#out + 1] = z end
+            return out
+        end
+        local at8 = listed(8)
+        eq(#at8, 1)
+        eq({ at8[1].map, at8[1].name, at8[1].lo, at8[1].hi }, { -9001, "Test Keep: West", 7, 9 })
+        local maps = {}
+        for _, z in ipairs(listed(11)) do maps[#maps + 1] = z.map end
+        table.sort(maps)
+        eq(maps, { -9002, -9001 }, "the east wing is offered from level 11")
+    end)
+end)
+
 H.suite("Zones", function()
     test("shortlist: right side and level, current zone always", function()
         local ns = load()

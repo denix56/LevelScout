@@ -437,8 +437,10 @@ local function stepDone(step, key, byId)
         elseif q.isFailed then
             return false
         elseif not q.isComplete then
-            local o = q.objectives and q.objectives[p.index]
-            if not (o and o.finished) then return false end
+            for _, i in ipairs(p.indexes or { p.index }) do
+                local o = q.objectives and q.objectives[i]
+                if not (o and o.finished) then return false end
+            end
         end
     end
     return true
@@ -540,6 +542,7 @@ local function moveOn(plan, ranked, itinerary)
     view.moveOn = Zones.MoveOn(plan, ranked, view.moveOn, itinerary, chardb and chardb.commit)
     if view.moveOn.map then
         view.moveOn.name = Zones.Name(view.moveOn.map) or Game.MapName(view.moveOn.map) or ("Map " .. view.moveOn.map)
+        view.moveOn.short = Zones.ShortName(view.moveOn.map)
     end
     -- the play log: the banner came up, or names another zone
     local now = view.moveOn
@@ -1978,6 +1981,23 @@ function Engine.Start()
     chardb.knownNodes = type(chardb.knownNodes) == "table" and chardb.knownNodes or {}
     chardb.snapshots = type(chardb.snapshots) == "table" and chardb.snapshots or {} -- see Engine.Snapshot
     chardb.snapshotCount = tonumber(chardb.snapshotCount) or #chardb.snapshots
+    -- A dungeon that is planned in wings now (adapters/Wings.lua) is no zone any more: what was kept under
+    -- its id (the zone, the route, quests taken along, the commitment) names nothing and is dropped.
+    -- (The play log and the snapshots are history and stay as written.)
+    do
+        local function retired(z) return type(z) == "number" and z < 0 and ns.Wings.parents[-z] ~= nil end
+        local function anyRetired(t)
+            if type(t) ~= "table" then return false end
+            for _, z in pairs(t) do if retired(z) then return true end end
+            return false
+        end
+        local route, border, seam, commit = chardb.route, chardb.border, chardb.seam, chardb.commit
+        if retired(chardb.zone) then chardb.zone = nil end
+        if type(route) == "table" and retired(route.zone) then chardb.route = nil end
+        if type(border) == "table" and (retired(border.zone) or anyRetired(border.to)) then chardb.border = nil end
+        if type(seam) == "table" and (retired(seam.zone) or retired(seam.to)) then chardb.seam = nil end
+        if type(commit) == "table" and (retired(commit.zone) or anyRetired(commit.zones)) then chardb.commit = nil end
+    end
     -- which zone a spot recorded on a continent map is in: the game knows the real borders
     Zones.ZoneResolver = function(loc)
         if not (loc.map and loc.mx and loc.my) then return nil end

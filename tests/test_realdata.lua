@@ -131,6 +131,7 @@ H.suite("Generated data", function()
         ok(n >= 15, "dungeon count " .. n)
         eq(world.dungeons[36].name, "Deadmines")
         ok(("," .. world.dungeons[36].quests .. ","):find(",166,", 1, true), "The Defias Brotherhood (final part) is a Deadmines quest")
+        for parent in pairs(data().Wings.parents) do eq(world.dungeons[parent], nil, "dungeon " .. parent .. " comes as its wings") end
     end)
 
     test("XP estimates cover every level for quests with and without objectives", function()
@@ -359,7 +360,150 @@ H.suite("Runtime records against the old importer", function()
         local Data, D = init(old.faction, old.class)
         if not sameSources(Data, D) then return end
         eq(Data.World().xpEstimate, old.xpEstimate)
-        eq(Data.World().dungeons, old.dungeons)
+        -- (the dungeons that come as wings now, and the wings, are compared by their own tests)
+        local function whole(dungeons)
+            local out = {}
+            for id, d in pairs(dungeons) do
+                if not d.parent and not data().Wings.parents[id] then out[id] = d end
+            end
+            return out
+        end
+        eq(whole(Data.World().dungeons), whole(old.dungeons))
+    end)
+end)
+
+-- Scarlet Monastery, Dire Maul, Blackrock Spire and Stratholme are planned as their wings
+-- (adapters/Wings.lua, applied by Merge.DungeonsFrom): ForeverDB's figures for the dungeon, shared out.
+H.suite("Dungeon wings (real data)", function()
+    local PARENTS = { 189, 229, 329, 429 }
+    local function wingsOf(world, parent)
+        local list = {}
+        for _, d in pairs(world.dungeons) do
+            if d.parent == parent then list[#list + 1] = d end
+        end
+        table.sort(list, function(a, b) return a.order < b.order end)
+        return list
+    end
+
+    test("the four dungeons come as wings that add up to them, with the dungeon's entrance minimum and a level range that only rises", function()
+        local Data, D = init()
+        local world = Data.World()
+        for _, parent in ipairs(PARENTS) do
+            local whole = D.fdb.dungeons[parent]
+            eq(world.dungeons[parent], nil, "dungeon " .. parent .. " is not planned whole")
+            local list = wingsOf(world, parent)
+            ok(#list >= 2, whole.n .. ": wings")
+            local bosses, lo, hi = 0, 0, 0
+            for i, d in ipairs(list) do
+                eq(d.order, i)
+                ok(d.lo <= d.hi and d.hi <= 60, d.name .. ": levels " .. d.lo .. "-" .. d.hi)
+                eq(d.min, whole.min, d.name .. ": the entrance minimum")
+                ok(d.lo >= lo and d.hi >= hi, d.name .. ": no lower than the wing before")
+                bosses, lo, hi = bosses + d.bosses, d.lo, d.hi
+            end
+            eq(bosses, whole.bosses, whole.n .. ": the wings' bosses add up")
+        end
+    end)
+
+    test("levels and bosses of each wing", function()
+        local Data = init()
+        local world = Data.World()
+        -- wing id = { lo, hi, min, bosses }
+        local expected = {
+            [101891] = { 30, 34, 30, 2 }, [101892] = { 30, 37, 30, 2 }, [101893] = { 32, 40, 30, 1 }, [101894] = { 34, 42, 30, 2 },
+            [104291] = { 54, 58, 54, 5 }, [104292] = { 55, 60, 54, 7 }, [104293] = { 56, 60, 54, 7 },
+            [102291] = { 55, 60, 53, 9 }, [102292] = { 57, 60, 53, 5 },
+            [103291] = { 58, 60, 55, 11 }, [103292] = { 58, 60, 55, 8 },
+        }
+        for id, e in pairs(expected) do
+            local d = world.dungeons[id]
+            ok(d, "wing " .. id)
+            eq({ d.lo, d.hi, d.min, d.bosses }, e, d.name)
+        end
+    end)
+
+    test("a wing's NPCs and objects exist in QuestieDB, none is in two wings, and the instance each is in is its wing", function()
+        local Data = init()
+        local L = M.questieDB("Alliance", "WARRIOR")
+        local claimed = {}
+        -- QuestieDB names some drop sources without a record of their own (the Library's book for
+        -- Past Due, object 650929): such an anchor counts when a quest of the dungeon needs it
+        local source = {}
+        for _, d in pairs(Data.World().dungeons) do
+            for q in (d.parent and d.quests or ""):gmatch("%d+") do
+                local quest = Data.GetQuest(tonumber(q))
+                for _, o in ipairs(quest and quest.objectives or {}) do
+                    for _, src in ipairs(Data.ObjectiveSources(o)) do source[src.kind .. src.id] = true end
+                end
+            end
+        end
+        for id, d in pairs(Data.World().dungeons) do
+            if d.parent then
+                for kind, list in pairs({ npc = d.npcs, object = d.objects }) do
+                    for n in list:gmatch("%d+") do
+                        n = tonumber(n)
+                        ok((kind == "npc" and L.Npc or L.Object).Exists(n) or source[kind .. n],
+                            d.name .. ": " .. kind .. " " .. n .. " in QuestieDB")
+                        local key = kind .. n
+                        eq(claimed[key], nil, d.name .. ": " .. key .. " is in a wing already")
+                        claimed[key] = id
+                        eq(Data.InstanceOf(kind, n), id, d.name .. ": " .. key)
+                    end
+                end
+            end
+        end
+        ok(next(claimed), "anchors were found")
+    end)
+
+    test("the quests go to their wings: whole, shared by several, or in none", function()
+        local Data = init()
+        local ns = data()
+        Data.World()
+        ns.Zones.Reset()
+        -- wing id = the quests done in it alone
+        local alone = {
+            [101891] = { 1113, 1051 }, [101892] = { 1049, 1050, 1160, 96800 },
+            [104291] = { 7441, 7488, 7489 }, [104292] = { 7461, 7481, 7482 }, [104293] = { 5518 },
+            [102291] = { 4788, 4982, 4862, 4729, 4701, 4724, 4764, 4866, 6569, 4742, 4768, 4867, 4903 },
+            [102292] = { 6502, 4734, 4974, 5102 },
+            [103291] = { 5243, 5848, 5251, 5212, 5214, 5282, 5508 }, [103292] = { 5263, 8945, 6163, 5213 },
+        }
+        local splits = {}
+        for _, parent in ipairs(PARENTS) do splits[parent] = ns.Zones.WingSplit(parent) end
+        local function of(id)
+            for _, split in pairs(splits) do
+                if split.of[id] then return split.of[id] end
+            end
+        end
+        for wing, ids in pairs(alone) do
+            for _, id in ipairs(ids) do
+                local s = of(id)
+                ok(s, "quest " .. id .. " is in a wing")
+                eq({ s.zone, s.parts }, { -wing, nil }, "quest " .. id)
+            end
+        end
+        for _, id in ipairs({ 1048, 1053 }) do
+            local s = of(id)
+            ok(s and s.parts, "quest " .. id .. " is done in several wings")
+            for _, wing in ipairs({ 101892, 101893, 101894 }) do ok(s.parts[-wing], "quest " .. id .. ": a part in wing " .. wing) end
+            eq(s.zone, -101892, "and it starts in the Library")
+        end
+        for _, id in ipairs({ 7492, 7494, 4981, 4766, 4769 }) do eq(of(id), nil, "quest " .. id .. " is in no wing") end
+    end)
+
+    test("Dire Maul's three doors are three places on its map, and Stratholme's two wings have two doors", function()
+        local Data = init()
+        local world = Data.World()
+        local seen = {}
+        for _, id in ipairs({ 104291, 104292, 104293 }) do
+            local map, x, y = Data.DecodeSpot(world.dungeons[id].ent)
+            eq(map, 1444, world.dungeons[id].name .. ": on Feralas' map")
+            seen[x .. "," .. y] = true
+        end
+        local n = 0
+        for _ in pairs(seen) do n = n + 1 end
+        eq(n, 3, "three different doors")
+        ok(world.dungeons[103291].ent ~= world.dungeons[103292].ent, "Stratholme: the service gate is not the main gate")
     end)
 end)
 

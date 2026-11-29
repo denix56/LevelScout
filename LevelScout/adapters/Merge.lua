@@ -21,6 +21,8 @@ ns.Merge = Merge
 Merge.CONTRACT = 4
 --- Where players get QuestieDB (CurseForge project page).
 Merge.QUESTIEDB_URL = "https://www.curseforge.com/wow/addons/questiedb"
+--- The highest level a character reaches (a wing's level range ends here at most).
+Merge.LEVEL_CAP = 60
 
 local floor, concat, insert, sort = math.floor, table.concat, table.insert, table.sort
 local format, tostring, tonumber, type, pairs, ipairs = string.format, tostring, tonumber, type, pairs, ipairs
@@ -791,10 +793,14 @@ end
 
 --- The dungeon (its id in the dungeon table, world.dungeons) an NPC or object (kind "npc" or
 --- "object") stands in, from the areas of its QuestieDB spawns: nil when it has a spawn outside
---- every dungeon, or none known. Needs Merge.DungeonsFrom (the index) to have run.
+--- every dungeon, or none known. In a dungeon split into wings (Merge.wingOf): the wing the NPC or
+--- object belongs to, else the first wing, as the spawn areas do not tell the wings apart.
+--- Needs Merge.DungeonsFrom (the index) to have run.
 function Merge.InstanceOf(kind, id)
     local areaDungeon = Merge.areaDungeon
     if not areaDungeon then return nil end
+    local wing = Merge.wingOf[kind] and Merge.wingOf[kind][id]
+    if wing then return wing end
     local entity = kind == "npc" and L.Npc or (kind == "object" and L.Object or nil)
     if not (entity and entity.Exists(id)) then return nil end
     local spawns = list(entity.Get(id, "spawns"))
@@ -805,7 +811,7 @@ function Merge.InstanceOf(kind, id)
         found = found or d
     end
     if not found and kind == "npc" then found = areaDungeon[entity.Get(id, "zoneID") or 0] end
-    return found
+    return found and Merge.splitInto[found] or found
 end
 
 --- `name|spots`, or nil.
@@ -902,8 +908,60 @@ function Merge.Dungeons(quests)
     return Merge.DungeonsFrom(stats, exists)
 end
 
+--- The highest level among a wing's bosses (ForeverDB's observed level, else QuestieDB's), or nil.
+local function wingTop(w)
+    local top
+    for _, n in ipairs(w.bosses or {}) do
+        local lv = F.npcLv[n]
+        if type(lv) == "number" and lv > 0 then
+            lv = lv % 100
+        else
+            lv = L.Npc.Exists(n) and L.Npc.Get(n, "maxLevel") or nil
+        end
+        if type(lv) == "number" and lv > 0 and (not top or lv > top) then top = lv end
+    end
+    return top
+end
+
+--- The level range of a wing of dungeon `d` (its ForeverDB record): the range of the whole dungeon
+--- slid so that its top is the wing's strongest boss, never under the dungeon's entrance minimum
+--- and ending at the level cap. A boss list that is not known leaves the dungeon's own range.
+--- The wing's own `lo` or `hi` replace the figure.
+local function wingLevels(d, w)
+    local top = wingTop(w)
+    local lo, hi = d.lo, d.hi
+    if top then
+        hi = math.min(Merge.LEVEL_CAP, top)
+        lo = math.max(d.min or 0, math.min(top - ((d.hi or hi) - (d.lo or hi)), hi - 2))
+    end
+    return w.lo or lo, w.hi or hi
+end
+
+--- The one entrance token of a wing: the door of its QuestieDB dungeon entry when it names one,
+--- else the dungeon's first door.
+local function wingDoor(w, d)
+    local entry = w.door and Merge.dungeonEntries[w.door.area]
+    local at = entry and list(entry[4])[w.door.n or 1]
+    local map = at and uiMapOf(at[1])
+    if map then return Spot(map, at[2], at[3]) end
+    return words(d.ent)[1]
+end
+
+--- Do the wings' encounters add up to the dungeon's boss count? A list that does not (ForeverDB
+--- changed the dungeon) is not trusted: the dungeon stays whole.
+local function wingsFit(d, ws)
+    local n = 0
+    for _, w in ipairs(ws) do n = n + (w.encounters or 0) end
+    return n == d.bosses
+end
+
 --- The same from Merge.NewStats statistics; `exists` = { [questId] = true } of every quest.
-function Merge.DungeonsFrom(stats, exists)
+--- `wings` = { [instance] = { wing, ... } } as in ns.Wings.parents (default): those dungeons come
+--- as one entry per wing, each with the dungeon's whole quest list (Zones.WingSplit shares it out),
+--- `parent` (the dungeon's id), `order` (its place among the wings), `short` (a name for one line)
+--- and the NPCs (bosses and others) and objects that tie quests to it, as `npcs` and `objects`.
+function Merge.DungeonsFrom(stats, exists, wings)
+    wings = wings or (ns.Wings and ns.Wings.parents) or {}
     local function norm(n) return (tostring(n):lower():gsub("^the ", ""):gsub("[^%a]", "")) end
     local areasOf, anyArea = {}, {}
     for id, d in pairs(F.dungeons) do
@@ -937,6 +995,7 @@ function Merge.DungeonsFrom(stats, exists)
     -- above (the Deadmines, the Stockade, ...) is matched to QuestieDB's dungeon of the same
     -- name here; its quest list below stays as it was (ForeverDB's confirmed quests).
     Merge.areaDungeon = {}
+    Merge.wingOf, Merge.splitInto = { npc = {}, object = {} }, {}
     for id, areas in pairs(areasOf) do
         for a in pairs(areas) do Merge.areaDungeon[a] = id end
         if not next(areas) then
@@ -972,8 +1031,25 @@ function Merge.DungeonsFrom(stats, exists)
         end
         sort(ids)
         if #ids > 0 then
-            out[id] = { name = d.n, lo = d.lo, hi = d.hi, min = d.min, ent = d.ent, bosses = d.bosses,
-                quests = joinIds(ids), confirmed = joinIds(confirmed) }
+            local pool, sure = joinIds(ids), joinIds(confirmed)
+            local split = wings[id]
+            if split and wingsFit(d, split) then
+                for order, w in ipairs(split) do
+                    local npcs = {}
+                    for _, n in ipairs(w.bosses or {}) do npcs[#npcs + 1] = n end
+                    for _, n in ipairs(w.npcs or {}) do npcs[#npcs + 1] = n end
+                    for _, n in ipairs(npcs) do Merge.wingOf.npc[n] = Merge.wingOf.npc[n] or w.id end
+                    for _, o in ipairs(w.objects or {}) do Merge.wingOf.object[o] = Merge.wingOf.object[o] or w.id end
+                    local lo, hi = wingLevels(d, w)
+                    out[w.id] = { name = w.name, short = w.short, lo = lo, hi = hi, min = d.min, ent = wingDoor(w, d),
+                        bosses = w.encounters, quests = pool, confirmed = sure, parent = id, order = order,
+                        npcs = joinIds(npcs), objects = joinIds(w.objects) }
+                end
+                Merge.splitInto[id] = split[1].id
+            else
+                out[id] = { name = d.n, lo = d.lo, hi = d.hi, min = d.min, ent = d.ent, bosses = d.bosses,
+                    quests = pool, confirmed = sure }
+            end
         end
     end
     return out

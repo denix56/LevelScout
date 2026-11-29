@@ -115,7 +115,7 @@ end
 function R.PlannerFiles()
     local out = {}
     for _, f in ipairs(H.tocFiles()) do
-        if f == "Init.lua" or f:match("^data/") or f == "adapters/Merge.lua" or f == "adapters/Data.lua" or f:match("^core/") then
+        if f == "Init.lua" or f:match("^data/") or f == "adapters/Wings.lua" or f == "adapters/Merge.lua" or f == "adapters/Data.lua" or f:match("^core/") then
             out[#out + 1] = f
         end
     end
