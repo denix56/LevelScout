@@ -667,7 +667,7 @@ H.suite("Engine and window (real data)", function()
     end)
 
     test("walks along the walk graph: the way to a step takes the seconds the planner counts", function()
-        local ns, travel = E.wayfinding({ roads = true })
+        local ns, travel, shown = E.wayfinding({ roads = true })
         ok(travel.roads, "the planner's travel object has the walk graph")
         local here = ns.Geo.Loc(1429, 42, 65)
         local steps = { { kind = "turnin", action = "turnin", loc = ns.Geo.Loc(1436, 56, 52) },
@@ -684,6 +684,15 @@ H.suite("Engine and window (real data)", function()
         -- the walk itself is longer than the straight line times the detour somewhere, never shorter than the line
         local there = steps[1].loc
         ok(travel:WalkYards(here, there) >= ns.Geo.Dist(here, there))
+        -- the waypoint (the last step followed, in Elwynn) is on the way there, near us, not on the step; its distance
+        -- on the current row is the walk along the way
+        local step = steps[2]
+        local at = shown[#shown]
+        eq(at.title, "Turn in: Test")
+        local spot = ns.Geo.Loc(1429, at.x * 100, at.y * 100)
+        ok(ns.Geo.Dist(spot, step.loc) > 40, "not at the step")
+        ok(ns.Geo.Dist(spot, here) <= 45, "about 35 yards ahead of the player: " .. tostring(ns.Geo.Dist(spot, here)))
+        ok(ns.Guide.Distance(step) >= ns.Geo.Dist(here, step.loc) - 1, "the walk is not shorter than the straight line")
     end)
 
     test("a current step in the zone we are in, on foot: no extra text; later steps name their zone where it changes", function()

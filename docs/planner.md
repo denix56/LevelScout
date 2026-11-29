@@ -949,7 +949,7 @@ and must not fire from a snapshot's own re-plan.
 | `LevelScout/core/Geo.lua` | Map points to world yards (and back, for a harbour), distance, spawn clustering |
 | `LevelScout/core/Cost.lua` | XP scaling, mob XP, kill time, kills for drops, pace |
 | `LevelScout/core/Learn.lua` | Online estimates: own pace, travel speed, drop rates (with a correction per data source), step-time model |
-| `LevelScout/core/Roads.lua` | The walk graph: decoding `data/Roads_<continent>.lua`, the nearest node of a place, the yards along the graph between two nodes (balls and the portal overlay), the overlay's builder (also used by the import) |
+| `LevelScout/core/Roads.lua` | The walk graph: decoding `data/Roads_<continent>.lua`, the nearest node of a place, the yards along the graph between two nodes (balls and the portal overlay), the overlay's builder (also used by the import), the way itself between two nodes for the waypoint (`Path`, `Exit`) |
 | `LevelScout/core/Travel.lua` | Walking, known flight paths, boats and zeppelins: the seconds (`Seconds`) and the legs behind them (`Route`) |
 | `LevelScout/core/Model.lua` | One quest as stops and tasks; red mobs where it is done |
 | `LevelScout/core/Planner.lua` | The route for one zone |
@@ -962,7 +962,7 @@ and must not fire from a snapshot's own re-plan.
 | `LevelScout/core/Snapshot.lua` | A snapshot of the planning input and what was shown, and back to a planner state |
 | `LevelScout/Engine.lua` | Reads game state, runs the planner in the background, publishes the view |
 | `LevelScout/Tracker.lua` | Turns quest-log progress, kills, positions and finished steps into samples for `Learn`; keeps the step log |
-| `LevelScout/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) and the way to the current step from where the player stands |
+| `LevelScout/Guide.lua` | The one waypoint (TomTom arrow, else the game's map pin) and the way to the current step from where the player stands, on foot along the walk graph (a spot 35 yards ahead) |
 | `LevelScout/ui/Format.lua` | Step titles, durations, numbers, the way to the current step in words |
 | `LevelScout/ui/Window.lua` | The window |
 | `LevelScout/ui/Debug.lua` | The search view: the route on the map, numbered, with its steps listed, frame by frame |
@@ -1099,8 +1099,7 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
     nearest entrance node within 200 yards instead, when there is one.
   - `Travel.ROADS = false` gives the walks as they were; so does a world without `roads` (the
     fixtures of most tests). The settings are part of the chain key, so changing one is seen.
-  - Not done: the arrow does not follow the walk (the waypoint is still the place itself; the path
-    is next); steep edges cost nothing (not checked in the game); lifts are not edges of the graph
+  - Not done: steep edges cost nothing (not checked in the game); lifts are not edges of the graph
     (they are `links`); the walk is the path itself: stairs, doors and the real width of a
     street are not in it.
   - The bench cannot judge this change: each setting scores XP with its own walk times. What
@@ -1218,9 +1217,45 @@ uses a flight path, a boat or a zeppelin, where to board and where to get off.
   ride to Theramore Isle". Once that leg is behind (the way from the new position is a walk), it
   points at the step, with the step's title. A harbour's map point comes from `Geo.OnMap` (the
   smallest map that contains it).
+- **Along the walk** (`Guide.PATH`): on foot the waypoint is not the place itself (the step, or the flight master
+  or harbour the way starts at) but a spot 35 yards ahead on the way there along the walk graph
+  (`Guide.LOOK_AHEAD`, the figure of ForeverDB's arrow), so it leads round a hill or a lake, not into it. Its
+  title is the place's, as before; only where it is changes.
+  - The way: from the node nearest to where you stand to the place's node (`Roads.Snap`), by an exact search
+    (`Roads.Path`, A*: the straight line is a lower bound, since no yard costs less than one), then on to the
+    place itself (a step in a cave lies past its entrance). You are put on the way at its nearest point among the
+    35 yards behind where you were and the 105 ahead, so a nearest node behind you does not turn the arrow round.
+    A place further than a ball (2,000 yards of walk, `ROADS_RADIUS`) is searched only as far as where the
+    planner's own way leaves the ball (`Roads.Exit`: of the portals its overlay way can go out by within 1% of the
+    least (`Roads.EXIT_SLACK`), the furthest), and again from where you are when you are within 140 yards of that
+    end: every search stays inside one ball. (An exit closer than 140 yards, never seen in the data, gives way to
+    a search of the whole way within `Guide.PATH_EXPAND`.)
+  - Worked out again for another place, and when you are more than 35 yards off the way (`Guide.OFF_PATH`) and
+    nearest another node than it started from, at most every 3 seconds (`Guide.RETRY`; so too a place that had no
+    way). A new plan for the same place keeps the way.
+  - Straight at the place, as before: within 35 yards of it, in the air, while the way starts with the
+    hearthstone, inside an instance or on a map the data does not know, a continent without a graph, you or the
+    place more than 150 yards from it, two parts of it, `Travel.ROADS` or `Guide.PATH` off. The graph is the
+    plan's own (`Travel:RoadGraph`): the guide never decodes one (a hitch of about 0.1 s).
+  - The waypoint moves once the spot has moved 10 yards (`Guide.NUDGE`): a move is a remove and an add in TomTom,
+    or a new map pin, about once a second or two while you walk. TomTom's arrival distance (15 yards) is never
+    reached at a spot ahead and its clear distance is 0, so it never removes one. TomTom's distance under the
+    arrow and its pins on the world map and the minimap are the spot's; the distance on the current row is the
+    walk to the step along the way (`Guide.Distance`), or the straight line while the waypoint goes elsewhere
+    first (a flight master) or straight.
+  - Cost (standalone, this machine; timings varied threefold between runs): a search inside a ball 0.1 to 0.5 ms
+    on average on the three continents, at most 2 ms and 805 nodes (300 pairs each, always the exact search's
+    yards); a far place's exit and the search to it 0.05 to 0.3 ms after the walk the guide works out anyway, up
+    to 3 ms with a new overlay tree. Far pairs: the spot 35 yards ahead is the whole exact way's in 95 to 100% of
+    them, more than 20 yards off in 0 to 4% (at most 70). A search of the whole way would cost a median 8 to 10 ms
+    from 3,000 yards and up to 50 ms, and a cap of 4,000 nodes would give up on a quarter of them (12 ms each):
+    that is why a far way goes by parts. `Guide.PATH_EXPAND` (4,000 nodes) is a guard the data never reaches.
+  - Not done: the step itself has no pin of its own on the maps while the arrow is on a spot (a second, arrow-less
+    TomTom waypoint could keep one).
 - **No flicker**:
   - the waypoint is set again only when its place or title changes (`Guide`'s key), so a
-    changed time moves nothing;
+    changed time moves nothing; on foot the spot ahead moves it only once it is 10 yards on
+    (`Guide.NUDGE`, see Along the walk);
   - a different way (other flight points, another harbour, no flight any more) is taken up
     only when it has come out twice in a row (`Guide.SETTLE`), so about two seconds after it
     first shows; a new current step is taken up at once;
@@ -1438,6 +1473,13 @@ calls, which proves the code paths run, not that the client behaves as mocked.
    here" and the next zone's steps under "Then:", the banner says "Done here. Next: ...". `/reload` in the middle: the
    same zone, the same wait (it goes on from the time played), the same order of zones. `/ls snapshot`, then
    `tests/replay.lua`: the banner and "Commitment" line are reported, no difference.
+20. The arrow along the walk. With TomTom, walk to a step with a hill, a lake or a river in between: the arrow
+   should lead along the way round it, about 35 yards ahead of you, keep the step's title, and move on as you walk
+   without flickering; the current row's distance should count down the walk, not stay near 35. Walk 50 yards off
+   the way: within a few seconds it should lead from where you are. Within 35 yards of the step it points at the
+   step. With the way starting at a flight master it should lead there the same way, titled as before, and point
+   straight at the step in the air. Without TomTom the map pin should do the same. Watch the frame rate when a new
+   step comes up and when you leave the way: no hitch.
 
 ### QuestieDB as a runtime dependency
 

@@ -32,10 +32,18 @@ end
 --- A location from world coordinates only (no map point; used for flight nodes and transports).
 function Geo.WorldLoc(c, x, y) return { c = c, x = x, y = y } end
 
---- The same location with a map point, for one that has only world coordinates (a harbour):
---- on the smallest map of its continent that contains it. Returns nil when no map does.
-function Geo.OnMap(loc)
+--- The same location with a map point, for one that has only world coordinates (a harbour, the guide's spot ahead):
+--- on map `prefer` when given and the point is on it (0-100 both ways), else on the smallest map of its continent
+--- that contains it. Returns nil when no map does.
+function Geo.OnMap(loc, prefer)
     if loc.map and loc.mx then return loc end
+    local p = prefer and maps[prefer]
+    if p and p.c == loc.c and p.w and p.h and p.w > 0 and p.h > 0 then
+        local mx, my = (p.l - loc.y) / p.w * 100, (p.t - loc.x) / p.h * 100
+        if mx >= 0 and mx <= 100 and my >= 0 and my <= 100 then
+            return { c = loc.c, x = loc.x, y = loc.y, map = prefer, mx = mx, my = my }
+        end
+    end
     local best, bestArea
     for id, m in pairs(maps) do
         if m.c == loc.c and m.w and m.h and m.w > 0 and m.h > 0 then

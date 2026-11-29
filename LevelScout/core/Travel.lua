@@ -469,6 +469,22 @@ function T:NearHubs(loc)
     return out
 end
 
+--- The walk graph of continent c (core/Roads.lua), or nil: none for it (an instance, a map the data does not know),
+--- or Travel.ROADS was off when this object was made. Decoded on first use, giving way at the plan's checkpoints;
+--- `decoded`: only a graph this object has already, never decoded here (the guide asks so: a decode on the main
+--- thread is a hitch of about 0.1 s).
+function T:RoadGraph(c, decoded)
+    if not self.roads then return nil end
+    local G = self.roadGraphs[c]
+    if G == nil then
+        if decoded then return nil end
+        local d = self.roads[c]
+        G = d and ns.Roads.Graph(d, self.roadOpts, self.checkpoint) or false
+        self.roadGraphs[c] = G
+    end
+    return G or nil
+end
+
 --- Yards on foot from a to b along the walk graph of their continent: from a to the nearest node
 --- of the graph, along it, and from the last node to b. nil when there is no graph for the
 --- continent (an instance, a map the data does not know), a place is not near the graph (further
@@ -476,13 +492,7 @@ end
 --- parts of it (the mesa of Thunder Bluff, an island) or not joined by the overlay. The caller
 --- then takes the old estimate.
 function T:RoadYards(a, b)
-    local c = a.c
-    local G = self.roadGraphs[c]
-    if G == nil then
-        local d = self.roads[c]
-        G = d and ns.Roads.Graph(d, self.roadOpts, self.checkpoint) or false
-        self.roadGraphs[c] = G
-    end
+    local G = self:RoadGraph(a.c)
     if not G then return nil end
     local u, su = ns.Roads.Snap(G, a)
     if not u then return nil end

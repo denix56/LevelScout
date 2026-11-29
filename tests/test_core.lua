@@ -3758,4 +3758,450 @@ H.suite("Walk graph", function()
         stats = ns.Tracker.StepStats()
         eq({ stats.travel.n, stats.travel.ratio }, { 1, 1 }, "graph base: the line marked for it")
     end)
+
+    -- The way itself (Roads.Path, Roads.Exit, Roads.NodeXY): for the guide's waypoint.
+    local function roadGraph(ns, record, radius, factors)
+        local f = factors or {}
+        local opts = { swim = f.swim or ns.Travel.SWIM, deep = f.deep or ns.Travel.ROADS_DEEP, offroad = f.offroad or ns.Travel.OFFROAD,
+            radius = radius or 2000, snap = 150, indoor = 40, entrance = 200 }
+        ns.Roads.Reset()
+        return ns.Roads.Graph(record, opts), opts
+    end
+
+    test("Roads.Path: the shortest way, node by node, as long as Exact", function()
+        local ns = load()
+        -- the grid with holes and some water of the "same answers" test
+        local g = newGraph()
+        local seed = 17
+        local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n + 1 end
+        local size = 14
+        for i = 0, size - 1 do
+            for j = 0, size - 1 do
+                local a = g:node(i * 100, j * 100)
+                if i > 0 and rnd(10) > 2 then g:edge(g:node((i - 1) * 100, j * 100), a, rnd(4) == 1 and 1 or 4) end
+                if j > 0 and rnd(10) > 2 then g:edge(g:node(i * 100, (j - 1) * 100), a, rnd(4) == 1 and 1 or 4) end
+            end
+        end
+        local record = g:record({ radius = 400 })
+        -- the fixture's own edges, by the coordinates of their ends
+        local function key(x1, y1, x2, y2) return string.format("%d,%d|%d,%d", x1, y1, x2, y2) end
+        local edgeSet = {}
+        for _, e in ipairs(g.edges) do
+            local p, q = g.nodes[e[1]], g.nodes[e[2]]
+            edgeSet[key(p.x, p.y, q.x, q.y)] = true
+            edgeSet[key(q.x, q.y, p.x, p.y)] = true
+        end
+        for _, factors in ipairs({ {}, { swim = 2, deep = 2, offroad = 1.2 } }) do
+            local G = roadGraph(ns, record, 400, factors)
+            local reached, unreached = 0, 0
+            for _ = 1, 80 do
+                local u, v = rnd(G.n), rnd(G.n)
+                local exact = ns.Roads.Exact(G, u, v)
+                local nodes, yards = ns.Roads.Path(G, u, v)
+                if exact then
+                    reached = reached + 1
+                    ok(nodes, "a way where Exact has one")
+                    near(yards, exact, 1e-9, "the same yards as Exact, " .. u .. " to " .. v)
+                    eq(nodes[1], u)
+                    eq(nodes[#nodes], v)
+                    for k = 2, #nodes do
+                        local x1, y1 = ns.Roads.NodeXY(G, nodes[k - 1])
+                        local x2, y2 = ns.Roads.NodeXY(G, nodes[k])
+                        ok(edgeSet[key(x1, y1, x2, y2)], "each step of the way is an edge of the graph")
+                    end
+                else
+                    unreached = unreached + 1
+                    eq(nodes, nil, "no way where Exact has none")
+                end
+            end
+            ok(reached > 20, "pairs joined by the graph: " .. reached)
+        end
+    end)
+
+    test("Roads.Path: the same node, a cap, two parts", function()
+        local ns = load()
+        local g = newGraph()
+        g:path({ { 0, 0 }, { 3000, 0 } }, 100)
+        g:path({ { 0, 500 }, { 3000, 500 } }, 100) -- a piece of its own
+        local G = roadGraph(ns, g:record())
+        local L = ns.Geo.WorldLoc
+        local first, last = ns.Roads.Snap(G, L(0, 0, 0)), ns.Roads.Snap(G, L(0, 3000, 0))
+        local other = ns.Roads.Snap(G, L(0, 0, 500))
+        local nodes, yards, taken = ns.Roads.Path(G, first, first)
+        eq(nodes, { first })
+        eq({ yards, taken }, { 0, 0 })
+        eq(ns.Roads.Path(G, first, last, 5), nil, "gives up after 5 nodes")
+        nodes, yards = ns.Roads.Path(G, first, last)
+        eq(#nodes, 31)
+        near(yards, 3000, 1e-9)
+        eq(ns.Roads.Path(G, first, other), nil, "two parts of the graph")
+    end)
+
+    test("Roads.NodeXY gives the fixture's coordinates", function()
+        local ns = load()
+        local g, record = uGraph()
+        local G = roadGraph(ns, record)
+        ok(#g.nodes > 20)
+        for _, n in ipairs(g.nodes) do
+            local i = ns.Roads.Snap(G, ns.Geo.WorldLoc(0, n.x, n.y))
+            local x, y = ns.Roads.NodeXY(G, i)
+            near(x, n.x, 1e-9)
+            near(y, n.y, 1e-9)
+        end
+    end)
+
+    test("a path between the planner's searches leaves Between's answers as they were", function()
+        local ns = load()
+        local g = newGraph()
+        local seed = 17
+        local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n + 1 end
+        for i = 0, 13 do
+            for j = 0, 13 do
+                local a = g:node(i * 100, j * 100)
+                if i > 0 and rnd(10) > 2 then g:edge(g:node((i - 1) * 100, j * 100), a, rnd(4) == 1 and 1 or 4) end
+                if j > 0 and rnd(10) > 2 then g:edge(g:node(i * 100, (j - 1) * 100), a, rnd(4) == 1 and 1 or 4) end
+            end
+        end
+        local record = g:record({ radius = 400 })
+        local G0 = roadGraph(ns, record, 400)
+        local list = {}
+        for _ = 1, 60 do list[#list + 1] = { rnd(G0.n), rnd(G0.n) } end
+        local function run(withPaths)
+            local G = roadGraph(ns, record, 400)
+            local out = {}
+            for k, p in ipairs(list) do
+                if withPaths then
+                    local q = list[k % #list + 1]
+                    ns.Roads.Path(G, q[1], q[2])
+                end
+                out[k] = ns.Roads.Between(G, p[1], p[2]) or false
+            end
+            return out
+        end
+        eq(run(true), run(false))
+    end)
+
+    test("Roads.Exit: where the overlay's way leaves the ball", function()
+        local ns = load()
+        local g = newGraph()
+        g:path({ { 0, 0 }, { 3000, 0 }, { 3000, 2000 } }, 100)
+        g:path({ { 5000, 5000 }, { 5500, 5000 } }, 100) -- a piece of its own
+        local G = roadGraph(ns, g:record({ radius = 500 }), 500)
+        local L = ns.Geo.WorldLoc
+        local function snap(x, y) return (ns.Roads.Snap(G, L(0, x, y))) end
+        local u, v, w = snap(0, 0), snap(3000, 2000), snap(5000, 5000)
+        local p, rest, before = ns.Roads.Exit(G, u, v)
+        ok(p, "an exit")
+        near(ns.Roads.Exact(G, u, p), before, 1e-9, "the yards to it are the way inside the ball")
+        ok(before <= 500, "inside the ball")
+        near(before + rest, ns.Roads.Between(G, u, v), 1e-6, "on a chain: the yards to it and on from it are the way")
+        -- from the middle of the first leg the exit is ahead of us
+        local mid = snap(1500, 0)
+        local p2 = ns.Roads.Exit(G, mid, v)
+        ok(ns.Roads.Exact(G, p2, v) < ns.Roads.Exact(G, mid, v), "the exit is nearer the place than where we are")
+        eq(ns.Roads.Exit(G, u, w), nil, "two parts of the graph")
+    end)
+
+    test("Travel:RoadGraph is the graph the walks use, never decoded when asked so", function()
+        local ns = load()
+        local _, record = uGraph()
+        local world = walkWorld(ns, record)
+        local t = ns.Travel.New(world, { speed = 7 })
+        eq(t:RoadGraph(0, true), nil, "not decoded yet")
+        t:WalkYards(ns.Geo.WorldLoc(0, 0, 0), ns.Geo.WorldLoc(0, 0, 500))
+        local G = t:RoadGraph(0, true)
+        ok(type(G) == "table", "decoded by the walk")
+        ok(G == t:RoadGraph(0), "the same graph")
+        eq(t:RoadGraph(5), nil, "no record for that continent")
+        eq(t:RoadGraph(5, true), nil)
+        ns.Travel.ROADS = false
+        eq(ns.Travel.New(world, { speed = 7 }):RoadGraph(0), nil, "Travel.ROADS off")
+    end)
+end)
+
+-- The guide's waypoint on foot: not the place itself but a spot 35 yards ahead on the walk graph (Guide.lua).
+H.suite("The waypoint along the walk", function()
+    -- The guide on a fixture graph on map 1 of the made-up world (1 map unit = 10 yards: world x = -10 * my,
+    -- y = -10 * mx). `before(ns)` runs before the travel object is made (knobs). Returns ns, the travel object, the
+    -- waypoints TomTom was given, stand(map, x, y) (0-1), and later() (10 seconds on: it lets Guide.RETRY pass, and
+    -- keeps the speed check of the flight, which looks at the last 5 seconds only, from taking a jump for a flight).
+    local function guideOn(g, recordOpts, travelOpts, before)
+        local ns = load()
+        local world = ns.data.world
+        world.roads = { [0] = g:record(recordOpts) }
+        ns.Geo.Init(world)
+        local map, px, py = 1, 0.1, 0.1
+        M.set("C_Map", { GetBestMapForUnit = function() return map end,
+            GetPlayerMapPosition = function() return { x = px, y = py } end })
+        local shown = {}
+        TomTom.AddWaypoint = function(_, m, x, y, o) shown[#shown + 1] = { map = m, x = x, y = y, title = o.title }; return {} end
+        ns.TomTom.Check()
+        if before then before(ns) end
+        local travel = ns.Travel.New(world, travelOpts or { speed = 7, side = "a", knownNodes = {} })
+        local function stand(m, x, y) map, px, py = m, x, y end
+        local function later() M.clock = M.clock + 10000 end
+        return ns, travel, shown, stand, later
+    end
+
+    -- The U: a = (-100, -100) is map 1 (10, 10), b = (-100, -500) is map 1 (50, 10): 400 yards in a straight
+    -- line, 1,400 along it.
+    local function theU()
+        local g = newGraph()
+        g:path({ { -100, -100 }, { -600, -100 }, { -600, -500 }, { -100, -500 } }, 50)
+        return g
+    end
+    local TITLE = "Turn in: Test"
+
+    local function spy(ns)
+        local count = { paths = 0 }
+        local real = ns.Roads.Path
+        ns.Roads.Path = function(...) count.paths = count.paths + 1; return real(...) end
+        return count
+    end
+
+    test("the waypoint is 35 yards along the walk, named for the step, and moves on as we walk", function()
+        local ns, travel, shown, stand, later = guideOn(theU())
+        local step = { loc = ns.Geo.Loc(1, 50, 10) }
+        stand(1, 0.10, 0.10)
+        ns.Guide.Follow(step, TITLE, travel)
+        local last = shown[#shown]
+        near(last.x, 0.10, 1e-6)
+        near(last.y, 0.135, 1e-6)
+        eq(last.title, TITLE)
+        near(ns.Guide.Distance(step), 1400, 1, "the walk to the step, not the 400 yards in a straight line, nor the 35 to the spot")
+        later()
+        stand(1, 0.10, 0.15)
+        ns.Guide.Tick()
+        last = shown[#shown]
+        near(last.x, 0.10, 1e-6)
+        near(last.y, 0.185, 1e-6)
+        eq(last.title, TITLE)
+        near(ns.Guide.Distance(step), 1350, 1)
+        local count = #shown
+        later()
+        stand(1, 0.10, 0.155)
+        ns.Guide.Tick()
+        eq(#shown, count, "moved on 5 yards: the waypoint stays")
+    end)
+
+    test("more than 35 yards off the walk: worked out again from where we stand, once", function()
+        local ns, travel, shown, stand, later = guideOn(theU())
+        local count = spy(ns)
+        local step = { loc = ns.Geo.Loc(1, 50, 10) }
+        stand(1, 0.10, 0.10)
+        ns.Guide.Follow(step, TITLE, travel)
+        later()
+        stand(1, 0.10, 0.15)
+        ns.Guide.Tick()
+        local before = count.paths
+        -- 130 yards from (-400, -100), the nearest node, and far from the walk as it was
+        later()
+        stand(1, 0.23, 0.40)
+        ns.Guide.Tick()
+        eq(count.paths, before + 1, "worked out again")
+        local last = shown[#shown]
+        near(last.x, 0.10, 1e-6)
+        near(last.y, 0.435, 1e-6)
+        eq(last.title, TITLE)
+        later()
+        ns.Guide.Tick()
+        eq(count.paths, before + 1, "from the same node it gives the same way: not again")
+    end)
+
+    test("close to the step: the step itself", function()
+        local ns, travel, shown, stand = guideOn(theU())
+        local step = { loc = ns.Geo.Loc(1, 50, 10) }
+        stand(1, 0.10, 0.10)
+        ns.Guide.Follow(step, TITLE, travel)
+        stand(1, 0.47, 0.10)
+        ns.Guide.Tick()
+        local last = shown[#shown]
+        near(last.x, 0.50, 1e-6)
+        near(last.y, 0.10, 1e-6)
+        eq(last.title, TITLE)
+    end)
+
+    test("straight at the step, as before: no graph, no travel object, no way, an instance, in the air", function()
+        local function straight(label, shown, step)
+            local last = shown[#shown]
+            ok(last, label .. ": a waypoint")
+            near(last.x, step.loc.mx / 100, 1e-6, label)
+            near(last.y, step.loc.my / 100, 1e-6, label)
+            eq(last.title, TITLE, label)
+        end
+        -- Travel.ROADS off when the travel object was made
+        do
+            local ns, travel, shown = guideOn(theU(), nil, nil, function(n) n.Travel.ROADS = false end)
+            local step = { loc = ns.Geo.Loc(1, 50, 10) }
+            ns.Guide.Follow(step, TITLE, travel)
+            straight("ROADS off", shown, step)
+            near(ns.Guide.Distance(step), ns.Geo.Dist(ns.Geo.Loc(1, 10, 10), step.loc), 1e-6)
+        end
+        -- Guide.PATH off
+        do
+            local ns, travel, shown = guideOn(theU())
+            ns.Guide.PATH = false
+            local step = { loc = ns.Geo.Loc(1, 50, 10) }
+            ns.Guide.Follow(step, TITLE, travel)
+            straight("PATH off", shown, step)
+            near(ns.Guide.Distance(step), 400, 1e-6)
+        end
+        -- no travel object
+        do
+            local ns, _, shown = guideOn(theU())
+            local step = { loc = ns.Geo.Loc(1, 50, 10) }
+            ns.Guide.Follow(step, TITLE, nil)
+            straight("no travel object", shown, step)
+        end
+        -- a step 400 yards from every node: no way, and no search
+        do
+            local ns, travel, shown, stand, later = guideOn(theU())
+            local count = spy(ns)
+            local step = { loc = ns.Geo.Loc(1, 90, 10) }
+            ns.Guide.Follow(step, TITLE, travel)
+            for _ = 1, 3 do later(); ns.Guide.Tick() end
+            straight("off the graph", shown, step)
+            eq(count.paths, 0)
+        end
+        -- a step on another piece of the graph
+        do
+            local g = theU()
+            g:path({ { -800, -800 }, { -900, -800 } }, 50)
+            local ns, travel, shown, stand, later = guideOn(g)
+            local count = spy(ns)
+            local step = { loc = ns.Geo.Loc(1, 80, 85) }
+            ns.Guide.Follow(step, TITLE, travel)
+            for _ = 1, 3 do later(); ns.Guide.Tick() end
+            straight("two parts", shown, step)
+            eq(count.paths, 0)
+        end
+        -- inside an instance: no position
+        do
+            local ns, travel, shown = guideOn(theU())
+            M.set("IsInInstance", function() return true end)
+            local step = { loc = ns.Geo.Loc(1, 50, 10) }
+            ns.Guide.Follow(step, TITLE, travel)
+            straight("instance", shown, step)
+            eq(ns.Guide.Distance(step), nil)
+        end
+        -- in the air
+        do
+            local ns, travel, shown, stand, later = guideOn(theU())
+            local step = { loc = ns.Geo.Loc(1, 50, 10) }
+            ns.Guide.Follow(step, TITLE, travel)
+            near(shown[#shown].y, 0.135, 1e-6, "on foot: along the walk")
+            M.set("UnitOnTaxi", function() return true end)
+            later()
+            ns.Guide.Tick()
+            straight("in the air", shown, step)
+        end
+    end)
+
+    test("a step pointed at by hand follows the walk too", function()
+        local ns, travel, shown, stand = guideOn(theU())
+        stand(1, 0.10, 0.10)
+        ns.Guide.Follow({ loc = ns.Geo.Loc(1, 50, 10) }, TITLE, travel)
+        ns.Guide.Show({ loc = ns.Geo.Loc(1, 50, 10) }, "Accept: Other")
+        local last = shown[#shown]
+        near(last.x, 0.10, 1e-6)
+        near(last.y, 0.135, 1e-6)
+        eq(last.title, "Accept: Other")
+        eq(ns.Guide.Pointed().title, "Accept: Other")
+    end)
+
+    test("the walk to the flight master, then straight at the step in the air", function()
+        local g = newGraph()
+        g:path({ { -100, -100 }, { -100, -400 }, { -500, -400 }, { -500, -100 } }, 50)
+        local ns, travel, shown, stand, later = guideOn(g, nil, { speed = 7, side = "a", knownNodes = { [1] = true, [2] = true } })
+        local step = { loc = ns.Geo.Loc(2, 85, 50) }
+        ns.Guide.Follow(step, TITLE, travel)
+        local trip = ns.Guide.Trip()
+        eq(trip.first and trip.first.kind, "fly", "the way starts with a flight")
+        local last = shown[#shown]
+        near(last.x, 0.135, 1e-6)
+        near(last.y, 0.10, 1e-6)
+        eq(last.title, ns.Format.TripTitle(trip))
+        eq(last.title, "Flight master: West, fly to East")
+        near(ns.Guide.Distance(step), ns.Geo.Dist(ns.Geo.Loc(1, 10, 10), step.loc), 1e-6, "the walk is to the flight master, not the step")
+        M.set("UnitOnTaxi", function() return true end)
+        later()
+        ns.Guide.Tick()
+        last = shown[#shown]
+        eq({ last.map, last.x, last.y }, { 2, 0.85, 0.50 })
+        eq(last.title, TITLE)
+    end)
+
+    test("a step further than a ball: the walk goes by parts and gets there", function()
+        local g = newGraph()
+        local corners = { { -100, -100 }, { -900, -100 }, { -900, -500 }, { -100, -500 } }
+        g:path(corners, 50)
+        local ns, travel, shown, stand, later = guideOn(g, { radius = 800 }, nil, function(n) n.Travel.ROADS_RADIUS = 800 end)
+        local count = spy(ns)
+        local step = { loc = ns.Geo.Loc(1, 50, 10) }
+        stand(1, 0.10, 0.10)
+        ns.Guide.Follow(step, TITLE, travel)
+        local last = shown[#shown]
+        near(last.x, 0.10, 1e-6)
+        near(last.y, 0.135, 1e-6)
+        near(ns.Guide.Distance(step), 2000, 2, "the walk to the end of the way worked out and on from there, as the planner counts it")
+        -- where a point (world x, y) is along the U, and how far from it
+        local function along(x, y)
+            local best, bestS, s0 = math.huge, nil, 0
+            for k = 2, #corners do
+                local ax, ay, bx, by = corners[k - 1][1], corners[k - 1][2], corners[k][1], corners[k][2]
+                local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+                local t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (len * len)
+                t = math.max(0, math.min(1, t))
+                local d = math.sqrt((x - ax - t * (bx - ax)) ^ 2 + (y - ay - t * (by - ay)) ^ 2)
+                if d < best then best, bestS = d, s0 + t * len end
+                s0 = s0 + len
+            end
+            return best, bestS
+        end
+        local function pointAt(s)
+            local s0 = 0
+            for k = 2, #corners do
+                local ax, ay, bx, by = corners[k - 1][1], corners[k - 1][2], corners[k][1], corners[k][2]
+                local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+                if s <= s0 + len then return ax + (bx - ax) * (s - s0) / len, ay + (by - ay) * (s - s0) / len end
+                s0 = s0 + len
+            end
+            return corners[#corners][1], corners[#corners][2]
+        end
+        local gone = 0
+        for s = 50, 1950, 50 do
+            local x, y = pointAt(s)
+            later()
+            stand(1, -y / 1000, -x / 1000) -- (world x = -1000 * map y, y = -1000 * map x)
+            ns.Guide.Tick()
+            last = shown[#shown]
+            local sx, sy = -1000 * last.y, -1000 * last.x
+            local off, at = along(sx, sy)
+            local label = "at " .. s .. " yards"
+            ok(off <= 1, label .. ": the waypoint is on the way (" .. off .. " off)")
+            near(at - s, 35, 1.5, label .. ": 35 yards ahead")
+            eq(last.title, TITLE)
+            gone = gone + 1
+        end
+        eq(gone, 39)
+        -- within 35 yards of the step: the step itself
+        later()
+        stand(1, 0.47, 0.10)
+        ns.Guide.Tick()
+        last = shown[#shown]
+        near(last.x, 0.50, 1e-6)
+        near(last.y, 0.10, 1e-6)
+        ok(count.paths > 2, "worked out again near where each part ended: " .. count.paths)
+    end)
+
+    test("a ball too small for a portal ahead: the whole way is searched, not by parts", function()
+        local ns, travel, shown, stand = guideOn(theU(), { radius = 400 }, nil, function(n) n.Travel.ROADS_RADIUS = 400 end)
+        local step = { loc = ns.Geo.Loc(1, 50, 10) }
+        stand(1, 0.10, 0.10)
+        ns.Guide.Follow(step, TITLE, travel)
+        local last = shown[#shown]
+        near(last.x, 0.10, 1e-6)
+        near(last.y, 0.135, 1e-6)
+        near(ns.Guide.Distance(step), 1400, 1, "the whole way: the exit is 50 yards away, so it was not used")
+    end)
 end)
