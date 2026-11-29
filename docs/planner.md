@@ -672,8 +672,8 @@ Zones tab). This reverses the original design, which left dungeons out.
 - **Wings** (`adapters/Wings.lua`, applied by `Merge.DungeonsFrom`): ForeverDB has one dungeon for
   Scarlet Monastery (Graveyard, Library, Armory, Cathedral), Dire Maul (East, West, North),
   Blackrock Spire (Lower, Upper) and Stratholme (Live, Undead). Each wing is planned as a dungeon
-  of its own, under its own zone id (`-(100000 + 10 * instance map + n)`), with its own name, short
-  name, level range, boss count (what a run costs), quests and door. The dungeon as a whole is no
+  of its own, under its own zone id (`-(100000 + 10 * instance map + n)`), with its own name
+  ("Scarlet Monastery: Library"), level range, boss count (what a run costs), quests and door. The dungeon as a whole is no
   longer in `world.dungeons`, unless the wings' encounters do not add up to ForeverDB's boss count
   for it: then it stays whole.
   - *Levels*: T is the highest level among the wing's bosses (ForeverDB's observed level, else
@@ -698,8 +698,6 @@ Zones tab). This reverses the original design, which left dungeons out.
     counts for the first wing.
   - *Saved state*: a zone, route, quests taken along, way across or commitment saved under a dungeon
     that is wings now is dropped at login.
-  - The window shows a wing's short name where there is one line (the title, a Zones tab row, the
-    banner) and its full name everywhere else.
 - **Prerequisites**: every quest that has to be done first to get a dungeon quest is planned too,
   wherever it is, up to 8 links back.
 - **The plan**: lead-up quests, then every dungeon quest accepted, then one "Run <dungeon>" step

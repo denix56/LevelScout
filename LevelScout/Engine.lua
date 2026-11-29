@@ -542,7 +542,6 @@ local function moveOn(plan, ranked, itinerary)
     view.moveOn = Zones.MoveOn(plan, ranked, view.moveOn, itinerary, chardb and chardb.commit)
     if view.moveOn.map then
         view.moveOn.name = Zones.Name(view.moveOn.map) or Game.MapName(view.moveOn.map) or ("Map " .. view.moveOn.map)
-        view.moveOn.short = Zones.ShortName(view.moveOn.map)
     end
     -- the play log: the banner came up, or names another zone
     local now = view.moveOn
