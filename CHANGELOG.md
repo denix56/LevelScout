@@ -8,7 +8,7 @@
   Blackrock Spire as Lower and Upper, Stratholme as Live and Undead (at the service gate). Before, each was one long
   run of all its bosses with all its quests. A quest that asks for something in several wings is accepted in the
   first of them and kept in your log; that wing counts only its share of the reward, and the run that finishes it
-  turns it in. The window shows short names ("SM Library") on the title, the Zones tab and the banner. A zone or
+  turns it in. Each wing is shown by its full name, such as "Scarlet Monastery: Cathedral". A zone or
   route you had saved under one of the old whole dungeons is dropped when you log in. Not benchmarked. (For
   developers: `ns.Wings`, `adapters/Wings.lua`; `Zones.WING_SHARE`, false: a part of a quest shared by several wings
   pays nothing in the first one.)

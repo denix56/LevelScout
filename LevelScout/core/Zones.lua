@@ -291,7 +291,7 @@ local function dungeonTable()
             local quests, set, confirmed = {}, {}, {}
             for q in (d.quests or ""):gmatch("%d+") do quests[#quests + 1] = tonumber(q); set[tonumber(q)] = true end
             for q in (d.confirmed or ""):gmatch("%d+") do confirmed[tonumber(q)] = true end
-            local dungeon = { id = id, zone = -id, name = d.name, short = d.short, lo = d.lo, hi = d.hi, min = d.min,
+            local dungeon = { id = id, zone = -id, name = d.name, lo = d.lo, hi = d.hi, min = d.min,
                 bosses = d.bosses, map = map, x = x, y = y, quests = quests, questSet = set, confirmed = confirmed }
             if d.parent then
                 -- a wing: the NPCs and objects that tie a quest to it
@@ -311,7 +311,7 @@ local function dungeonTable()
     return dungeonCache
 end
 
---- The dungeon planned under this zone id, or nil. { id, name, short, lo, hi, min, bosses, quests, ... }
+--- The dungeon planned under this zone id, or nil. { id, name, lo, hi, min, bosses, quests, ... }
 --- A wing of a dungeon also has `parent` (the dungeon's id) and `order` (its place among the wings).
 function Zones.Dungeon(zone) return zone and zone < 0 and dungeonTable()[zone] or nil end
 
@@ -319,12 +319,6 @@ function Zones.Dungeon(zone) return zone and zone < 0 and dungeonTable()[zone] o
 function Zones.Name(zone)
     local d = Zones.Dungeon(zone)
     return d and d.name or nil
-end
-
---- The same for a line that has little room: a wing's short name ("SM Library"), else its name.
-function Zones.ShortName(zone)
-    local d = Zones.Dungeon(zone)
-    return d and (d.short or d.name) or nil
 end
 
 --- Which wing of a split dungeon (`parent`: its id, see adapters/Wings.lua) each of its quests is done

@@ -958,7 +958,7 @@ end
 --- The same from Merge.NewStats statistics; `exists` = { [questId] = true } of every quest.
 --- `wings` = { [instance] = { wing, ... } } as in ns.Wings.parents (default): those dungeons come
 --- as one entry per wing, each with the dungeon's whole quest list (Zones.WingSplit shares it out),
---- `parent` (the dungeon's id), `order` (its place among the wings), `short` (a name for one line)
+--- `parent` (the dungeon's id), `order` (its place among the wings)
 --- and the NPCs (bosses and others) and objects that tie quests to it, as `npcs` and `objects`.
 function Merge.DungeonsFrom(stats, exists, wings)
     wings = wings or (ns.Wings and ns.Wings.parents) or {}
@@ -1041,7 +1041,7 @@ function Merge.DungeonsFrom(stats, exists, wings)
                     for _, n in ipairs(npcs) do Merge.wingOf.npc[n] = Merge.wingOf.npc[n] or w.id end
                     for _, o in ipairs(w.objects or {}) do Merge.wingOf.object[o] = Merge.wingOf.object[o] or w.id end
                     local lo, hi = wingLevels(d, w)
-                    out[w.id] = { name = w.name, short = w.short, lo = lo, hi = hi, min = d.min, ent = wingDoor(w, d),
+                    out[w.id] = { name = w.name, lo = lo, hi = hi, min = d.min, ent = wingDoor(w, d),
                         bosses = w.encounters, quests = pool, confirmed = sure, parent = id, order = order,
                         npcs = joinIds(npcs), objects = joinIds(w.objects) }
                 end

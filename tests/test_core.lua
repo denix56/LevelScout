@@ -1563,9 +1563,9 @@ local function wingsFixture(data)
     data.quests[54] = quest({ name = "Keeper's Request", xp = 600, flags = "d", starts = "n212", ends = "n100", objectives = "c200:3:C" })
     local pool = "5,15,50,51,52,53,54"
     data.world.dungeons = {
-        [9001] = { name = "Test Keep: West", short = "Keep West", lo = 7, hi = 9, min = 6, ent = S(1, 80, 20), bosses = 2,
+        [9001] = { name = "Test Keep: West", lo = 7, hi = 9, min = 6, ent = S(1, 80, 20), bosses = 2,
             quests = pool, confirmed = pool, parent = 900, order = 1, npcs = "201", objects = "" },
-        [9002] = { name = "Test Keep: East", short = "Keep East", lo = 10, hi = 12, min = 6, ent = S(1, 82, 22), bosses = 1,
+        [9002] = { name = "Test Keep: East", lo = 10, hi = 12, min = 6, ent = S(1, 82, 22), bosses = 1,
             quests = pool, confirmed = pool, parent = 900, order = 2, npcs = "211,212", objects = "" },
     }
 end
@@ -1597,15 +1597,6 @@ H.suite("Dungeon wings", function()
         eq(split.of[54], { zone = -9002 }, "nothing it asks for is in a wing: the wing its giver is in")
         eq(split.of[53], nil, "a talk that no wing gives: in none")
         eq(ns.Zones.Dungeon(-900), nil, "the dungeon as a whole is not planned")
-    end)
-
-    test("a wing has its full name and a short one for a line with little room", function()
-        local ns = load(wingsFixture)
-        eq({ ns.Zones.Name(-9001), ns.Zones.ShortName(-9001) }, { "Test Keep: West", "Keep West" })
-        eq({ ns.Zones.Name(-9002), ns.Zones.ShortName(-9002) }, { "Test Keep: East", "Keep East" })
-        local plain = load()
-        eq({ plain.Zones.Name(-900), plain.Zones.ShortName(-900) }, { "Test Keep", "Test Keep" }, "a dungeon without wings: its name")
-        eq(plain.Zones.ShortName(1), nil, "a zone has no name of ours")
     end)
 
     test("each wing is planned with its own quests only", function()
