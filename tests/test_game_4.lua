@@ -691,7 +691,13 @@ H.suite("Engine and window (real data)", function()
         eq(at.title, "Turn in: Test")
         local spot = ns.Geo.Loc(1429, at.x * 100, at.y * 100)
         ok(ns.Geo.Dist(spot, step.loc) > 40, "not at the step")
-        ok(ns.Geo.Dist(spot, here) <= 45, "about 35 yards ahead of the player: " .. tostring(ns.Geo.Dist(spot, here)))
+        -- 35 yards along the walk from where we are on it; we stand off it (20 yards from its nearest node here), so
+        -- in a straight line the spot is within that much more or less than 35 yards of us
+        local G = travel:RoadGraph(here.c, true)
+        local _, off = ns.Roads.Snap(G, here)
+        local d = ns.Geo.Dist(spot, here)
+        ok(d <= ns.Guide.LOOK_AHEAD + off + 1 and d >= ns.Guide.LOOK_AHEAD - off - 1,
+            "about 35 yards ahead of the player along the walk: " .. tostring(d) .. " yards, " .. tostring(off) .. " off it")
         ok(ns.Guide.Distance(step) >= ns.Geo.Dist(here, step.loc) - 1, "the walk is not shorter than the straight line")
     end)
 
