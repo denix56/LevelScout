@@ -5,11 +5,17 @@
 -- when it starts at a flight master or a harbour, the waypoint points there first, and at the
 -- step itself as soon as the flight has begun (the flight master is behind us then), and the
 -- way is worked out afresh on landing.
+--
+-- On foot the waypoint is not the place itself but a spot Guide.LOOK_AHEAD yards ahead on the way there along the
+-- walk graph (core/Roads.lua; the plan's travel object's graph), moved on as the player walks and worked out again
+-- when they leave it; its title is the place's. In the air, while the hearthstone is the way, close to the place and
+-- wherever the graph has no way, it is the place itself, as before. See `spotAhead`.
 --   Guide.Follow(step, title, travel)  the Engine: this is the current step (nil: none)
 --   Guide.Tick()                       about once a second: the player has moved
 --   Guide.Trip()                       the way as it stands, for the window (see `evaluate`)
 --   Guide.Pointed()                    the step pointed at by hand, for the window to highlight
 --   Guide.ArrowHidden()                why the waypoint cannot be drawn here (instance, other continent)
+--   Guide.Distance(step)               yards to a step: along the walk the waypoint follows, else straight
 --   Guide.Show(step, title)            point at this step and stay there (a click in the window);
 --                                      the way to it is worked out the same way, so the waypoint
 --                                      goes to the flight master or harbour first when it starts there
@@ -33,6 +39,17 @@ local pending       -- { key, count, trip }: a different way that has not settle
 local riding        -- on a flight path right now
 local lastSeen      -- { loc, t }: where the player was at the last look (to notice a flight)
 Guide.FLIGHT_SPEED = 20 -- yards per second no mount reaches: moving faster than this is a flight
+Guide.PATH = true         -- on foot the waypoint goes along the walk (the plan's walk graph, Travel.ROADS), a spot
+                          -- LOOK_AHEAD yards ahead (off: straight at the place, as before)
+Guide.LOOK_AHEAD = 35     -- yards along the way to the spot (as ForeverDB's arrow); the place itself when it is this
+                          -- close in a straight line, or the way is this short
+Guide.OFF_PATH = 35       -- yards off the way: further, and it is worked out again from where we stand
+Guide.NUDGE = 10          -- yards the spot moves on before the waypoint is moved (a move is a remove and an add)
+Guide.RETRY = 3           -- seconds between two workings-out of the way to the same place (a new place: at once)
+Guide.PATH_EXPAND = 4000  -- nodes one search may take (about 13 ms): a guard; each search stays inside one ball
+                          -- (2,000 yards of walk, at most about 800 nodes in the data)
+local walk  -- the way on foot the waypoint follows (see `walkTo`), or nil
+local ahead -- { loc, x, y, tx, ty, title }: the spot the waypoint was last put at, while it is at one (else nil)
 
 local function clear()
     TomTom.Clear()
@@ -63,6 +80,13 @@ local function mapName(map)
     return map and ((ns.Zones and ns.Zones.Name(map)) or Game.MapName(map) or ("Map " .. tostring(map))) or nil
 end
 
+-- Where the player stands, as a location; nil inside an instance or on a map we do not know.
+local function whereWeAre()
+    local map, x, y = Game.GetPosition(Geo.HasMap)
+    if not map then return nil end
+    return Geo.Loc(map, x * 100, y * 100)
+end
+
 -- The way from where the player stands to a step:
 --   { seconds, legs (from ns.Travel:Route, each end with its zone's name where known),
 --     zone = the step's zone name when it is not the zone we are in (else nil),
@@ -73,9 +97,8 @@ end
 -- nil when the position is unknown (inside an instance).
 local function evaluate(step, travel)
     if not step or not step.loc or not step.loc.map then return nil end
-    local map, x, y = Game.GetPosition(Geo.HasMap)
-    if not map then return nil end
-    local here = Geo.Loc(map, x * 100, y * 100)
+    local here = whereWeAre()
+    if not here then return nil end
     -- the plan has the hearthstone for this step (Planner.HEARTH): used now when it is ready, else its wait is said
     local stone, wait
     if step.hearth then
@@ -92,7 +115,7 @@ local function evaluate(step, travel)
     -- the step's zone when it is not the one we are in (zones, not the maps the points were
     -- recorded on: a camp's spots can be on the continent map)
     local zoneOf = ns.Zones and ns.Zones.ZoneAt
-    local hereZone = zoneOf and zoneOf(here) or map
+    local hereZone = zoneOf and zoneOf(here) or here.map
     local stepZone = zoneOf and zoneOf(step.loc, { hereZone }) or step.loc.map
     if stepZone ~= hereZone then out.zone = mapName(stepZone) end
     local parts = { out.zone or "" }
@@ -116,9 +139,8 @@ end
 -- Is the player on a flight path? The game says so where it can; where it cannot, moving
 -- faster than any mount between two looks is taken for one.
 local function inFlight()
-    local map, x, y = Game.GetPosition(Geo.HasMap)
+    local here = whereWeAre()
     local now, fast = Game.Now(), false
-    local here = map and Geo.Loc(map, x * 100, y * 100) or nil
     if here and lastSeen then
         local d, dt = Geo.Dist(lastSeen.loc, here), now - lastSeen.t
         fast = d ~= nil and dt > 0 and dt < 5 and d / dt > Guide.FLIGHT_SPEED
@@ -127,17 +149,167 @@ local function inFlight()
     return Game.OnTaxi() or fast
 end
 
--- The waypoint for a step and the way to it: where the way starts (a flight master, a
--- harbour) until the ride has begun, else the step itself.
-local function pointAt(step, title, way)
-    if way and way.target and not riding then
-        return show({ loc = way.target.loc }, ns.Format and ns.Format.TripTitle(way) or title)
+-- The way on foot from where we stand to a place, on graph G:
+--   { G, c, tx, ty (the place it is for), u (the node it starts at), t (when it was worked out),
+--     n, xs, ys (its points in world yards: the nodes, then the place itself), at (yards along it at each point),
+--     s, k (yards along it and segment of where we were on it), partial (the place is further than a ball: the way
+--     goes as far as where it leaves the ball, Roads.Exit), rest (then: the yards from there to the place) }
+-- n is nil when there is no way (the place or we are not near the graph, two parts of it, the guard).
+local function walkTo(G, here, loc, now)
+    local Roads = ns.Roads
+    local w = { G = G, c = here.c, tx = loc.x, ty = loc.y, t = now }
+    local u, v = Roads.Snap(G, here), Roads.Snap(G, loc)
+    w.u = u
+    if not (u and v) then return w end
+    local yards = Roads.Between(G, u, v)
+    if not yards then return w end
+    local to, rest = v, nil
+    if yards > G.opts.radius then
+        local exit, after, before = Roads.Exit(G, u, v)
+        if not exit then return w end
+        -- (an exit this close would be walked at once: the whole way instead, within the guard)
+        if before >= 4 * Guide.LOOK_AHEAD then to, rest = exit, after end
     end
-    -- the way starts with the hearthstone: the arrow is at the step it takes us to, named for it
+    local nodes = Roads.Path(G, u, to, Guide.PATH_EXPAND)
+    if not nodes then return w end
+    local xs, ys, at, n = {}, {}, { 0 }, 0
+    for i = 1, #nodes do
+        n = n + 1
+        xs[n], ys[n] = Roads.NodeXY(G, nodes[i])
+    end
+    if not rest then
+        -- the last point is the place itself, not its node (a step in a cave is past the entrance)
+        local dx, dy = loc.x - xs[n], loc.y - ys[n]
+        if dx * dx + dy * dy > 0.25 then n = n + 1; xs[n], ys[n] = loc.x, loc.y end
+    end
+    if n < 2 then return w end
+    for i = 2, n do
+        local dx, dy = xs[i] - xs[i - 1], ys[i] - ys[i - 1]
+        at[i] = at[i - 1] + math.sqrt(dx * dx + dy * dy)
+    end
+    w.n, w.xs, w.ys, w.at, w.s, w.k = n, xs, ys, at, 0, 1
+    if rest then
+        local _, sv = Roads.Snap(G, loc)
+        w.partial, w.rest = true, rest + (sv or 0)
+    end
+    return w
+end
+
+-- The nearest point of the way to (x, y) among its segments from LOOK_AHEAD yards behind where we were on it (w.s)
+-- to 3 x LOOK_AHEAD ahead (a way that turns back past us is not taken a bend early): yards from it, yards along the
+-- way, its segment. Pure: it changes nothing, so Guide.Distance can ask too. (At least one segment is always
+-- looked at: w.k <= n - 1, and at[k] <= lo < hi after the walk back.)
+local function project(w, x, y)
+    local xs, ys, at = w.xs, w.ys, w.at
+    local lo, hi = w.s - Guide.LOOK_AHEAD, w.s + 3 * Guide.LOOK_AHEAD
+    local k = w.k
+    while k > 1 and at[k] > lo do k = k - 1 end
+    local bestD, bestS, bestK
+    while k < w.n and at[k] <= hi do
+        local ax, ay = xs[k], ys[k]
+        local dx, dy = xs[k + 1] - ax, ys[k + 1] - ay
+        local l2 = dx * dx + dy * dy
+        local t = l2 > 0 and ((x - ax) * dx + (y - ay) * dy) / l2 or 0
+        if t < 0 then t = 0 elseif t > 1 then t = 1 end
+        local qx, qy = ax + t * dx - x, ay + t * dy - y
+        local d = qx * qx + qy * qy
+        if not bestD or d < bestD then bestD, bestS, bestK = d, at[k] + t * (at[k + 1] - at[k]), k end
+        k = k + 1
+    end
+    return math.sqrt(bestD), bestS, bestK
+end
+
+-- The point s yards along the way (from segment k on), and whether it is the way's end.
+local function along(w, s, k)
+    local xs, ys, at, n = w.xs, w.ys, w.at, w.n
+    if s >= at[n] then return xs[n], ys[n], true end
+    while k < n - 1 and at[k + 1] < s do k = k + 1 end
+    local len = at[k + 1] - at[k]
+    local t = len > 0 and (s - at[k]) / len or 0
+    return xs[k] + t * (xs[k + 1] - xs[k]), ys[k] + t * (ys[k + 1] - ys[k]), false
+end
+
+local function samePlace(w, loc) return math.abs(w.tx - loc.x) < 1 and math.abs(w.ty - loc.y) < 1 end
+
+-- May the way be worked out again from here? Not within RETRY seconds of the last time, nor from the node it was
+-- worked out from (that gives the same way: a player in a cave snaps to the entrance, far off the way).
+local function again(w, G, here, now)
+    if now - w.t < Guide.RETRY then return false end
+    local u = ns.Roads.Snap(G, here)
+    return u ~= nil and u ~= w.u
+end
+
+-- The spot the waypoint goes to on the way on foot to a place: x, y (world yards) LOOK_AHEAD yards ahead of where we
+-- are on it, and where we stand; nil: straight at the place (no way to follow, or close to it). The graph is the
+-- plan's own and only one it has decoded already: a decode here would be a hitch. The way is kept for the same
+-- graph and place; a failed one is tried again like a left one (`again`). A partial way that has come within
+-- 4 x LOOK_AHEAD of its end is worked out again from here, so the spot never runs past the end of it.
+local function spotAhead(loc, travel)
+    if not (Guide.PATH and ns.Roads and travel and travel.roads and travel.RoadGraph and loc and loc.x) then return nil end
+    local here = whereWeAre()
+    if not here or here.c ~= loc.c then return nil end
+    local dx, dy = loc.x - here.x, loc.y - here.y
+    if dx * dx + dy * dy <= Guide.LOOK_AHEAD * Guide.LOOK_AHEAD then return nil end
+    local G = travel:RoadGraph(here.c, true)
+    if not G then return nil end
+    local now, w = Game.Now(), walk
+    if not (w and w.G == G and samePlace(w, loc)) or (not w.n and again(w, G, here, now)) then
+        w = walkTo(G, here, loc, now)
+        walk = w
+    end
+    if not w.n then return nil end
+    local off, s, k = project(w, here.x, here.y)
+    if (off > Guide.OFF_PATH or (w.partial and w.at[w.n] - s < 4 * Guide.LOOK_AHEAD)) and again(w, G, here, now) then
+        w = walkTo(G, here, loc, now)
+        walk = w
+        if not w.n then return nil end
+        off, s, k = project(w, here.x, here.y)
+    end
+    w.s, w.k = s, k
+    local x, y, theEnd = along(w, s + Guide.LOOK_AHEAD, k)
+    if theEnd and not w.partial then return nil end -- the place itself
+    return x, y, here
+end
+
+-- Point at a place along the way on foot (see spotAhead), under the title it has anyway. The waypoint stays where
+-- it is while the spot has moved on less than NUDGE yards: a move is a remove and an add.
+local function aim(loc, title, travel)
+    local x, y, here = spotAhead(loc, travel)
+    local spot
+    if x then
+        local a = ahead
+        if a and a.title == title and math.abs(a.tx - loc.x) < 1 and math.abs(a.ty - loc.y) < 1
+            and (a.x - x) ^ 2 + (a.y - y) ^ 2 < Guide.NUDGE * Guide.NUDGE then
+            return show({ loc = a.loc }, title)
+        end
+        spot = Geo.OnMap(Geo.WorldLoc(loc.c, x, y), here.map)
+    end
+    if not spot then
+        ahead = nil
+        return show({ loc = loc }, title)
+    end
+    ahead = { loc = spot, x = x, y = y, tx = loc.x, ty = loc.y, title = title }
+    return show({ loc = spot }, title)
+end
+
+-- The waypoint for a step and the way to it: where the way starts (a flight master, a harbour) until the ride has
+-- begun, else the step itself; on foot a spot along the walk to either (`aim`). The title is the same as it was
+-- before the spot: only the position changes.
+local function pointAt(step, title, way, travel)
+    if way and way.target and not riding then
+        return aim(way.target.loc, ns.Format and ns.Format.TripTitle(way) or title, travel)
+    end
+    -- the way starts with the hearthstone: the arrow is at the step it takes us to, named for it (straight: the
+    -- stone takes us there, not our feet)
     if way and way.first and way.first.kind == "hearth" and not riding and ns.Format then
+        ahead = nil
         return show(step, ns.Format.TripTitle(way) .. ": " .. tostring(title))
     end
-    return show(step, title)
+    if riding then -- in the air: straight at the step, as before
+        ahead = nil
+        return show(step, title)
+    end
+    return aim(step.loc, title, travel)
 end
 
 -- The way as it stands after another look (`now`), and what is still settling: the same way
@@ -152,9 +324,9 @@ local function settle(way, waiting, now)
 end
 
 local function point()
-    if manual then return pointAt(manual.step, manual.title, manual.trip) end
+    if manual then return pointAt(manual.step, manual.title, manual.trip, lastTravel) end
     if not followed then return show(nil) end
-    return pointAt(followed.step, followed.title, trip)
+    return pointAt(followed.step, followed.title, trip, followed.travel)
 end
 
 --- Point at a step and keep the waypoint there until the Engine publishes its next plan
@@ -177,6 +349,7 @@ end
 function Guide.Follow(step, title, travel, keepPointed, fresh)
     if not step then
         followed, trip, pending, manual = nil, nil, nil, nil
+        walk, ahead = nil, nil
         return show(nil)
     end
     local was, loc = followed and followed.step.loc, step.loc
@@ -236,6 +409,7 @@ function Guide.Pointed() return manual end
 
 function Guide.Clear()
     followed, trip, pending, manual, riding = nil, nil, nil, nil, nil
+    walk, ahead = nil, nil
     clear()
 end
 
@@ -255,10 +429,17 @@ function Guide.ArrowHidden()
     return "continent", mapName(Geo.ContinentMap(there.c))
 end
 
---- Straight-line yards from the player to a step, or nil (instance, other continent).
+--- Yards from the player to a step: along the way on foot while the waypoint follows one to that step (from where we
+--- stand to the way, then along it, and for a far step on from where the way worked out ends, as the planner counts
+--- it), else in a straight line; never the yards to the spot ahead. nil: no position (instance), another continent.
 function Guide.Distance(step)
     if not step or not step.loc then return nil end
-    local map, x, y = Game.GetPosition(Geo.HasMap)
-    if not map then return nil end
-    return Geo.Dist(Geo.Loc(map, x * 100, y * 100), step.loc)
+    local here = whereWeAre()
+    if not here then return nil end
+    local w, loc = walk, step.loc
+    if ahead and w and w.n and w.c == here.c and loc.x and samePlace(w, loc) then
+        local off, s = project(w, here.x, here.y)
+        if off <= Guide.OFF_PATH then return off + w.at[w.n] - s + (w.rest or 0) end
+    end
+    return Geo.Dist(here, loc)
 end

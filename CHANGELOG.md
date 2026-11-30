@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The arrow follows the walk**: on foot, the waypoint (TomTom's arrow, or the game's map pin) now goes along the way
+  on foot the planner counts, round mountains and water, where it pointed straight at the step through them. It sits
+  about 35 yards ahead of you on that way and moves on as you walk; go more than 35 yards off it and the way is worked
+  out again from where you are. It is named as before: the step, or the flight master or harbour while the way starts
+  with a flight or a boat, which it now leads to the same way. In the air, while the way starts with the hearthstone,
+  within 35 yards of the place, inside an instance and wherever the walk graph has no way, it points straight at the
+  place as before. TomTom's distance under the arrow, and its pins on the maps, are now that spot; the distance on the
+  step's row in the window is the walk to the step along the way. Each search stays within 2,000 yards of walk and
+  takes 0.1 to 0.5 ms on average (at most 2 ms); a longer way is searched to where the planner's way leaves those
+  2,000 yards, and again as you get there. Not benchmarked: plans do not change. (For developers: `Guide.PATH`,
+  false: straight, as before; `Guide.LOOK_AHEAD`, `Guide.OFF_PATH`, `Guide.NUDGE`, `Guide.RETRY`,
+  `Guide.PATH_EXPAND`; `Roads.Path`, `Roads.Exit`, `Roads.NodeXY`, `Travel:RoadGraph`, `Geo.OnMap(loc, prefer)`.)
 - **Walks follow the terrain**: the time to walk from one place to another is now the way on foot along
   ForeverDB's walk graph of the world (the Forever client's terrain: no way into a mountain, round deep water, a
   swim counted as slower than a walk), where it was the straight line times 1.25. Stormwind to the door of Razorfen
@@ -10,9 +22,8 @@
   Ratchet's dock, and the route now flies to Booty Bay and takes the boat to Ratchet (about 1,120 seconds). Walks under
   120 yards, places far from the graph (more than 150 yards), two places on separate pieces of it (the mesa of
   Thunder Bluff, an island) and places on a map the data does not know (instances) are counted as before. Plans,
-  times, XP per hour and the order of zones change, most where the way round is long. The arrow still points
-  straight at the place: it does not follow the walk yet. The learned travel factor starts again (the old one
-  was fitted against the old walk times); the learned travel speed is kept. Not benchmarked: each setting scores
+  times, XP per hour and the order of zones change, most where the way round is long. The learned travel factor
+  starts again (the old one was fitted against the old walk times); the learned travel speed is kept. Not benchmarked: each setting scores
   XP with its own walk times, so look at "getting there" in `/ls learn` before and after. (For developers:
   `Travel.ROADS`, false: as before; `Travel.OFFROAD`, `Travel.ROADS_DEEP`, `Travel.ROADS_RADIUS`;
   `core/Roads.lua`, `data/Roads_*.lua`.)

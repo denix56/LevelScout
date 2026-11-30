@@ -5,6 +5,9 @@
 --   Roads.Graph(d, opts, checkpoint)  the decoded graph of one continent's record, or nil
 --   Roads.Snap(G, loc)                the node nearest a place, and how far it is
 --   Roads.Between(G, u, v, checkpoint) the yards along the graph between two nodes
+--   Roads.Path(G, u, v, maxExpand)    the way itself between two nodes, node by node (for the waypoint)
+--   Roads.Exit(G, u, v)               where the planner's way from u leaves u's ball, for a way longer than one
+--   Roads.NodeXY(G, i)                where a node is, in world yards
 -- The planner asks for thousands of pairs, so a plain search per pair is too slow (about 35 ms
 -- each on Kalimdor). Instead every place gets one bounded search (a "ball", 2,000 yards of walk
 -- around it) that gives its distance to every other place inside it and the portals inside it;
@@ -23,6 +26,8 @@ local byte = string.byte
 Roads.CACHE = 60000      -- pairs remembered per continent; then the caches start afresh
 Roads.TREES = 32         -- places whose overlay search is kept (per continent)
 Roads.DECODE_STEP = 2048 -- records decoded between two checkpoints
+Roads.EXIT_SLACK = 0.01  -- Roads.Exit: a way out of a ball this much longer than the least still counts (the
+                         -- overlay's own slack, M.SPANNER); the furthest such exit is taken
 
 -- What a record's overlay was built for, and the knobs of Travel (Travel.New passes its own).
 Roads.DEFAULTS = { swim = 1.5, deep = 1.5, offroad = 1, radius = 2000, snap = 150, indoor = 40, entrance = 200 }
@@ -42,9 +47,13 @@ local INF = 1073741824
 
 local heap, hn = {}, 0
 local scratch, scratchN, gen = {}, 0, 0
+local parent = {} -- Roads.Path: the node each node was reached from (read only along the way it found)
 
 -- The heap holds numbers: half-yards * 32768 + node, so the same distance is taken lowest
--- node first and the order of settling does not depend on how the arcs were met.
+-- node first and the order of settling does not depend on how the arcs were met. Roads.Path's
+-- key is (f * 262144 + 262143 - g) * 32768 + node (f, g in half-yards; f < 2^19, so the key
+-- < 2^52, exact in a double): the same f is taken furthest along first, and a stale entry is one
+-- whose g is not scratch's. It uses `parent` too, which no other search touches.
 local function push(key)
     local i = hn + 1
     hn = i
@@ -84,6 +93,7 @@ local function reserve(n)
     while scratchN < n do
         scratchN = scratchN + 1
         scratch[scratchN] = 0
+        parent[scratchN] = 0
     end
 end
 
@@ -749,6 +759,122 @@ function Roads.Exact(G, u, v)
         end
     end
     return nil
+end
+
+---------------------------------------------------------------------------------------------
+-- The way itself, for the waypoint (Guide.lua). These run on the main thread while a plan's
+-- coroutine may be suspended at a checkpoint. No search yields half way, so the shared heap,
+-- scratch and parent are free between them; the planner's between() already copes with caches
+-- cleared or trees evicted by another call while it gave way (it returns nil and starts
+-- again), which is what the guide's Between and Exit can do.
+---------------------------------------------------------------------------------------------
+
+--- Where node i is: x, y in world yards.
+function Roads.NodeXY(G, i)
+    local q = G.node[i]
+    q = (q - q % 64) / 64
+    local y2 = q % 131072
+    return (q - y2) / 131072 / 2 - 32768, y2 / 2 - 32768
+end
+
+--- The shortest way from node u to node v: its nodes from u to v, its yards (as Roads.Exact counts them) and the
+--- nodes the search took; nil when there is none (two parts of the graph) or it took more than maxExpand nodes
+--- (nil: no limit). A*: the straight line is a lower bound of every walk (scaled by the least a yard can cost, 1
+--- with Travel's knobs, and rounded down as the weights are rounded up), so the way found is the shortest; a way
+--- inside one ball takes no more nodes than the ball (Guide.lua asks for no other).
+function Roads.Path(G, u, v, maxExpand)
+    if u == v then return { u }, 0, 0 end
+    if part(G, u) ~= part(G, v) then return nil end
+    local node, off, adj, o = G.node, G.off, G.adj, G.opts
+    local hf = min(1, o.swim, o.swim * o.deep) * min(1, o.offroad)
+    local q = node[v]
+    q = (q - q % 64) / 64
+    local gy = q % 131072
+    local gx = (q - gy) / 131072
+    gen = gen + 1
+    local base = gen * 262144
+    hn = 0
+    scratch[u] = base
+    parent[u] = 0
+    q = node[u]; q = (q - q % 64) / 64
+    local y2 = q % 131072
+    local dx, dy = (q - y2) / 131072 - gx, y2 - gy
+    push((floor(hf * sqrt(dx * dx + dy * dy)) * 262144 + 262143) * 32768 + u)
+    local taken = 0
+    while hn > 0 do
+        local key = pop()
+        local x = key % 32768
+        local r = (key - x) / 32768
+        local g = 262143 - r % 262144
+        if scratch[x] == base + g then
+            if x == v then
+                local list, k, y = {}, 0, v
+                while y ~= 0 do k = k + 1; list[k] = y; y = parent[y] end
+                for i = 1, floor(k / 2) do list[i], list[k + 1 - i] = list[k + 1 - i], list[i] end
+                return list, g / 2, taken
+            end
+            taken = taken + 1
+            if maxExpand and taken > maxExpand then return nil end
+            for t = off[x], off[x + 1] - 1 do
+                local a = adj[t]
+                local arc = a % ARC
+                for pass = 1, 2 do
+                    if pass == 2 then
+                        arc = (a - arc) / ARC
+                        if arc == 0 then break end
+                    end
+                    local w = arc % 32768
+                    local nd = g + (arc - w) / 32768
+                    if nd < 262144 then
+                        local sv = scratch[w]
+                        if sv < base or base + nd < sv then
+                            scratch[w] = base + nd
+                            parent[w] = x
+                            local p = node[w]; p = (p - p % 64) / 64
+                            local py = p % 131072
+                            local ex, ey = (p - py) / 131072 - gx, py - gy
+                            push(((nd + floor(hf * sqrt(ex * ex + ey * ey))) * 262144 + 262143 - nd) * 32768 + w)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--- For a way longer than a ball (Roads.Between more than opts.radius): the node by which the way from u to v leaves
+--- u's ball, a portal: of those whose yards (inside the ball, then along the overlay to v) are at most EXIT_SLACK more
+--- than the least, the one furthest from u (the least alone can be u itself, or one just behind). Returns it, the
+--- yards from it to v as Roads.Between counts them, and the yards from u to it; nil: no way known. The way from u to
+--- it is inside the ball (Roads.Path). The ball must be several portal squares wide (2,000 yards against 400 in the
+--- data: there is always a portal ahead inside it); one under about two squares can hold no portal ahead and the exit
+--- is then the portal behind.
+function Roads.Exit(G, u, v)
+    if part(G, u) ~= part(G, v) then return nil end
+    register(G, u)
+    register(G, v)
+    if G.pairsN >= Roads.CACHE then resetCaches(G) end
+    if not G.done[u] then ball(G, u) end
+    if not G.done[v] then ball(G, v) end
+    local fu, T = G.front[u], tree(G, v)
+    local best
+    for i = 1, #fu do
+        local f = fu[i]
+        local p = f % 4096
+        local t = T[p] + (f - p) / 4096
+        if t < INF and (not best or t < best) then best = t end
+    end
+    if not best then return nil end
+    local within = best * (1 + Roads.EXIT_SLACK) + 4 -- (+ 2 yards: rounding)
+    local bestP, bestD
+    for i = 1, #fu do
+        local f = fu[i]
+        local p = f % 4096
+        local d = (f - p) / 4096
+        if T[p] + d <= within and (not bestD or d > bestD) then bestP, bestD = p, d end
+    end
+    return G.portalNode[bestP], T[bestP] / 2, bestD / 2
 end
 
 return Roads
