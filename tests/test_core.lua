@@ -937,6 +937,365 @@ H.suite("Planner", function()
     end)
 end)
 
+-- Joint insertion (Planner.JOINT_INSERT): a quest's new stops placed together. Routes here lie on a flat
+-- map (travel = straight-line distance) so the least travel can be worked out by brute force.
+H.suite("Joint insertion", function()
+    local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+
+    -- A route: the start, then one stop per further point (the turn-in of a made-up quest paying `xp`).
+    local function flat(ns, points, ups)
+        local r = ns.Planner.NewRoute({ travel = { Seconds = function(_, a, b) return dist(a, b) end },
+            start = points[1], level = 10, levelUps = ups or {} })
+        for i = 2, #points do
+            local node = r:node("T", points[i])
+            node.quest = { id = 1000 + i, xp = points[i].xp or 0 }
+            r:place(node, #r.route)
+        end
+        return r
+    end
+
+    -- A quest model: accept at `pickup` (nil: none), turn in at `turnin`, one task (no work time) per camp
+    -- { key, loc }; `extra` sets more fields.
+    local function made(id, pickup, turnin, camps, extra)
+        local m = { id = id, xp = 100, pickup = pickup, turnin = turnin, tasks = {} }
+        for i, c in ipairs(camps or {}) do
+            m.tasks[i] = { kind = "object", key = c.key, loc = c.loc, seconds = 0, index = i }
+        end
+        for k, v in pairs(extra or {}) do m[k] = v end
+        return m
+    end
+
+    -- A work stop of another quest, already in the route after index p.
+    local function workStop(r, key, loc, p)
+        local node = r:node("W", loc, key)
+        r:setReqs(node, { { quest = { id = 9000 }, task = { kind = "object", key = key, loc = loc, seconds = 0 } } })
+        r.taskNodes[key], r.nodeCache[key] = node, node
+        r:place(node, p)
+        return node
+    end
+
+    -- What R:try does around one call of `add`, the trial taken back: returns added, gain, regret.
+    local function trial(r, add, m, private)
+        local v0 = r.version
+        r.tryV = v0
+        local undo = {}
+        local added, gain, regret = add(r, m, private or false, undo)
+        r:rollback(m, undo)
+        r.version = v0
+        return added, gain, regret
+    end
+
+    local function length(r)
+        local t = 0
+        for i = 2, #r.route do t = t + r:tt(r.route[i - 1], r.route[i]) end
+        return t
+    end
+
+    -- The route as it stands, to compare after a taken-back trial (stops and reqs by identity).
+    local function shape(r)
+        local s = { version = r.version, route = {}, pos = {}, reqs = {}, taskNodes = {} }
+        for i, node in ipairs(r.route) do
+            s.route[i], s.pos[node] = node, r.pos[node]
+            if node.kind == "W" then
+                local copy = {}
+                for k, req in ipairs(node.reqs) do copy[k] = req end
+                s.reqs[node] = copy
+            end
+        end
+        for key, node in pairs(r.taskNodes) do s.taskNodes[key] = node end
+        return s
+    end
+    local function same(a, b)
+        if a.version ~= b.version or #a.route ~= #b.route then return false end
+        for i, node in ipairs(a.route) do
+            if b.route[i] ~= node or b.pos[node] ~= a.pos[node] then return false end
+            local ra, rb = a.reqs[node], b.reqs[node]
+            if (ra == nil) ~= (rb == nil) then return false end
+            if ra then
+                if #ra ~= #rb then return false end
+                for k = 1, #ra do if ra[k] ~= rb[k] then return false end end
+            end
+        end
+        for key, node in pairs(a.taskNodes) do if b.taskNodes[key] ~= node then return false end end
+        for key, node in pairs(b.taskNodes) do if a.taskNodes[key] ~= node then return false end end
+        return true
+    end
+
+    -- The least path through `base` (locations) with the stops `seq` (locations, in order) put in, each in a
+    -- gap (after base[q]) never before the gap of the stop before it. Returns the path's length.
+    local function brute(base, seq)
+        local n, best, gaps = #base, math.huge, {}
+        local function walk(k, from)
+            if k > #seq then
+                local path = {}
+                for q = 1, n do
+                    path[#path + 1] = base[q]
+                    for j = 1, #seq do if gaps[j] == q then path[#path + 1] = seq[j] end end
+                end
+                local len = 0
+                for i = 2, #path do len = len + dist(path[i - 1], path[i]) end
+                if len < best then best = len end
+                return
+            end
+            for q = from, n do gaps[k] = q; walk(k + 1, q) end
+        end
+        walk(1, 1)
+        return best
+    end
+
+    -- the geometry where one after another goes wrong: S, A, B in a line, an accept near A and a turn-in near S
+    local CHAIN = { { x = 0, y = 0 }, { x = 50, y = 0 }, { x = 100, y = 0 } }
+    local function chainQuest(extra) return made(1, { x = 51, y = 2 }, { x = 25, y = 1 }, {}, extra) end
+
+    test("off: R:try never calls addJoint, and the setting is off by default; on, it does", function()
+        local ns = load()
+        eq(ns.Planner.JOINT_INSERT, false)
+        local R = ns.Planner.Route
+        local calls, orig = 0, R.addJoint
+        R.addJoint = function(self, ...) calls = calls + 1; return orig(self, ...) end
+        ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        eq(calls, 0)
+        ns.Planner.JOINT_INSERT = true
+        local plan = ns.Zones.PlanZone(1, ns.Zones.Context(state()))
+        ok(calls > 0, "the joint insertion was used")
+        ok(#plan.order > 0)
+    end)
+
+    test("only the turn-in new: the same as one after another, added, gain and regret to the last digit", function()
+        local ns = load()
+        local R = ns.Planner.Route
+        local pts = { { x = 0, y = 0 }, { x = 10, y = 5 }, { x = 40, y = 0 }, { x = 70, y = 20 } }
+        local function run(add)
+            local r = flat(ns, pts)
+            local added, gain, regret = trial(r, add, made(1, nil, { x = 30, y = 2 }, {}))
+            return { added, gain, regret }
+        end
+        local greedy, joint = run(R.add), run(R.addJoint)
+        ok(greedy[1] ~= nil)
+        eq(joint, greedy)
+    end)
+
+    test("the least travel found exactly (brute force), never more than one after another, the same XP, regret in range", function()
+        local ns = load()
+        local R, P = ns.Planner.Route, ns.Planner
+        local services = ns.Cost.INTERACT_SECONDS
+        local seed = 20260101
+        local function rnd(k) seed = (seed * 16807) % 2147483647; return seed % k + 1 end
+        local function pt() return { x = rnd(100), y = rnd(100) } end
+        local strict = 0
+        for inst = 1, 100 do
+            local pts = {}
+            for i = 1, 1 + rnd(5) do pts[i] = pt() end
+            local pickup = rnd(10) <= 7 and pt() or nil
+            local turnin = pt()
+            local camps = {}
+            for i = 1, rnd(3) - 1 do camps[i] = { key = "c" .. i, loc = pt() } end
+            local function mk() return made(inst, pickup, turnin, camps) end
+            local function seqOf(order)
+                local seq = { pickup }
+                for _, c in ipairs(order) do seq[#seq + 1] = c.loc end
+                seq[#seq + 1] = turnin
+                return seq
+            end
+            local least = brute(pts, seqOf(camps))
+            if #camps == 2 then least = math.min(least, brute(pts, seqOf({ camps[2], camps[1] }))) end
+            local rg, rj = flat(ns, pts), flat(ns, pts)
+            local base = length(rj)
+            least = least - base
+            local ag, gg = trial(rg, R.add, mk())
+            local m = mk()
+            local aj, gj, regret = trial(rj, R.addJoint, m)
+            local what = "instance " .. inst
+            ok(ag ~= nil and aj ~= nil, what .. ": placed")
+            local fixed = (pickup and 2 or 1) * services
+            near(aj - fixed, least, 1e-7, what .. ": the least travel")
+            ok(aj <= ag + 1e-9, what .. ": not more than one after another")
+            if aj < ag - 1e-9 then strict = strict + 1 end
+            near(gj, gg, 1e-9, what .. ": the same XP")
+            local stops = (pickup and 1 or 0) + #camps + 1
+            ok(regret >= 0 and regret <= stops * P.REGRET_CAP, what .. ": regret " .. tostring(regret))
+            -- committed through try: the route is that much longer, and keeps its rules
+            P.JOINT_INSERT = true
+            local added = rj:try(m, true)
+            P.JOINT_INSERT = false
+            near(added, aj, 1e-9, what .. ": try gives the same")
+            near(length(rj) - base, least, 1e-7, what .. ": the route is longer by the least travel")
+            ok(rj:valid(), what .. ": rules kept")
+        end
+        ok(strict > 0, "some instance where one after another is worse: " .. strict)
+    end)
+
+    test("a chain in one gap: joint is cheaper than one after another, and the order is S, accept, turn-in, A, B", function()
+        local ns = load()
+        local R, P = ns.Planner.Route, ns.Planner
+        local rg, rj = flat(ns, CHAIN), flat(ns, CHAIN)
+        local ag = trial(rg, R.add, chainQuest())
+        local a, b = rj.route[2], rj.route[3]
+        local m = chainQuest()
+        P.JOINT_INSERT = true
+        local aj = rj:try(m, true)
+        local fixed = 2 * ns.Cost.INTERACT_SECONDS
+        near(ag - fixed, 53.262, 0.01, "one after another")
+        near(aj - fixed, 52.078, 0.01, "together")
+        ok(aj < ag - 1, "cheaper by more than a second")
+        ok(rj.route[2] == m.P and rj.route[3] == m.T and rj.route[4] == a and rj.route[5] == b, "the order of the route")
+        ok(rj:valid())
+    end)
+
+    test("no place for the turn-in once the accept is put at its cheapest: joint places both before the run", function()
+        local ns = load()
+        local P = ns.Planner
+        local function setup()
+            local r = flat(ns, { { x = 0, y = 0 }, { x = 100, y = 0 }, { x = 200, y = 0 } })
+            r.runNode = r.route[2]
+            return r, made(1, { x = 200, y = 1 }, { x = 0, y = 1 }, {})
+        end
+        local r, m = setup()
+        eq(r:try(m, false), nil, "one after another: the turn-in has no place")
+        eq(m.P, nil)
+        local run = r.route[2]
+        P.JOINT_INSERT = true
+        local added = r:try(m, true)
+        ok(added ~= nil, "together: placed")
+        ok(r.pos[m.P] < r.pos[run] and r.pos[m.T] < r.pos[run], "both before the run")
+        ok(r.pos[m.P] < r.pos[m.T])
+        ok(r:valid())
+    end)
+
+    test("order rules kept: after the prerequisite's turn-in, before and after a shared camp, accept before work before turn-in", function()
+        local ns = load()
+        local P = ns.Planner
+        local r = flat(ns, { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 20, y = 0 }, { x = 30, y = 0 }, { x = 50, y = 0 }, { x = 60, y = 0 } })
+        local dep = r.route[3].quest
+        dep.T = r.route[3]
+        r.routed[dep] = true
+        local c1 = workStop(r, "c1", { x = 40, y = 0 }, 4)
+        local m = made(10, { x = 11, y = 1 }, { x = 12, y = 1 },
+            { { key = "c1", loc = { x = 40, y = 0 } }, { key = "c2", loc = { x = 13, y = 1 } } }, { deps = { dep } })
+        P.JOINT_INSERT = true
+        ok(r:try(m, true) ~= nil)
+        local c2 = m.W[2]
+        eq(#m.W, 2)
+        ok(m.W[1] == c1 and c2.key == "c2", "m.W in task order")
+        ok(r.pos[m.P] > r.pos[dep.T], "accept after the prerequisite's turn-in")
+        ok(r.pos[m.P] < r.pos[c1], "accept before the shared camp")
+        ok(r.pos[m.T] > r.pos[c1], "turn-in after the shared camp")
+        ok(r.pos[m.P] < r.pos[c2] and r.pos[c2] < r.pos[m.T], "accept, then the new camp, then the turn-in")
+        eq(#c1.reqs, 2)
+        ok(c1.reqs[2].quest == m, "the shared camp holds the quest's requirement")
+        ok(r:valid())
+    end)
+
+    test("gates: every new stop goes after the level, nothing placed when it is never reached or a joined camp is before it", function()
+        local ns = load()
+        local R, P = ns.Planner.Route, ns.Planner
+        local function base(ups)
+            local pts = { { x = 0, y = 0 } }
+            for i = 1, 5 do pts[#pts + 1] = { x = 10 * i, y = 0, xp = 100 } end
+            local r = flat(ns, pts, ups)
+            r.gated = true
+            return r
+        end
+        local function quest()
+            return made(5, { x = 1, y = 1 }, { x = 2, y = 1 }, { { key = "c", loc = { x = 3, y = 1 } } }, { gate = 1 })
+        end
+        for _, joint in ipairs({ false, true }) do
+            P.JOINT_INSERT = joint
+            local what = joint and "joint" or "one after another"
+            local r = base({ 250 })
+            eq(r:gateIndex(1), 4, "the level is reached after the fourth stop")
+            local m = quest()
+            ok(r:try(m, true) ~= nil, what .. ": placed")
+            ok(r.pos[m.P] > 4 and r.pos[m.W[1]] > 4 and r.pos[m.T] > 4, what .. ": every stop after the level")
+            eq(r:brokenGate(), nil, what)
+            -- the level is never reached
+            local never = base({ 1e5 })
+            eq(never:try(quest(), false), nil, what .. ": never reached")
+            -- a camp already in the route before the level
+            local early = flat(ns, { { x = 0, y = 0 }, { x = 10, y = 0, xp = 100 }, { x = 20, y = 0, xp = 100 }, { x = 30, y = 0, xp = 100 },
+                { x = 40, y = 0, xp = 100 } }, { 250 })
+            early.gated = true
+            workStop(early, "c", { x = 3, y = 1 }, 1)
+            -- (one attempt, sharing the camp: the private attempt of `try` would make a camp of its own)
+            ok(trial(early, joint and R.addJoint or R.add, quest()) == nil, what .. ": a joined camp before the level")
+        end
+    end)
+
+    test("a trial taken back leaves the route exactly as it was, also when it fails", function()
+        local ns = load()
+        local R, P = ns.Planner.Route, ns.Planner
+        local r = flat(ns, { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 20, y = 0 }, { x = 30, y = 0 }, { x = 50, y = 0 } })
+        workStop(r, "c1", { x = 25, y = 0 }, 3)
+        local before = shape(r)
+        local function quest(id, extra)
+            return made(id, { x = 5, y = 3 }, { x = 45, y = 3 }, { { key = "c1", loc = { x = 25, y = 0 } },
+                { key = "c2", loc = { x = 35, y = 4 } }, { key = "c3", loc = { x = 15, y = 4 } } }, extra)
+        end
+        local m = quest(1)
+        ok(trial(r, R.addJoint, m) ~= nil, "placed")
+        ok(same(shape(r), before), "after addJoint and its rollback")
+        ok(m.P == nil and m.T == nil and m.W == nil, "the quest holds no stops")
+        P.JOINT_INSERT = true
+        ok(r:try(m, false) ~= nil)
+        ok(same(shape(r), before), "after try without commit")
+        ok(m.P == nil and m.T == nil and m.W == nil)
+        -- the accept must come after a turn-in that is after the shared camp: no place
+        local dep = r.route[5].quest
+        dep.T = r.route[5]
+        local late = quest(2, { deps = { dep } })
+        ok(trial(r, R.addJoint, late) == nil, "no place")
+        ok(same(shape(r), before), "after the failed trial")
+        ok(late.P == nil and late.T == nil and late.W == nil)
+    end)
+
+    test("two tasks at one new camp: one stop with both requirements, listed twice; taking the quest out restores the route", function()
+        local ns = load()
+        local P = ns.Planner
+        local r = flat(ns, { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 30, y = 0 } })
+        local before = {}
+        for i, node in ipairs(r.route) do before[i] = node end
+        local where = { x = 20, y = 5 }
+        local m = made(3, { x = 1, y = 1 }, { x = 2, y = 2 }, { { key = "c", loc = where }, { key = "c", loc = where } })
+        P.JOINT_INSERT = true
+        ok(r:try(m, true) ~= nil)
+        local w = m.W[1]
+        eq(#m.W, 2)
+        ok(m.W[2] == w, "the same stop twice")
+        eq(#w.reqs, 2)
+        ok(r.pos[w] ~= nil)
+        r:removeQuest(m)
+        eq(#r.route, #before)
+        for i, node in ipairs(before) do ok(r.route[i] == node, "stop " .. i) end
+        eq(r.taskNodes.c, nil)
+    end)
+
+    test("left to one after another: three new camps, NEAR_K in use, a seam route; the results are exactly its own", function()
+        local ns = load()
+        local R, P = ns.Planner.Route, ns.Planner
+        local pts = { { x = 0, y = 0 }, { x = 10, y = 5 }, { x = 40, y = 0 }, { x = 70, y = 20 }, { x = 90, y = 0 } }
+        local function three() return made(1, { x = 5, y = 5 }, { x = 60, y = 5 },
+            { { key = "a", loc = { x = 80, y = 10 } }, { key = "b", loc = { x = 20, y = 1 } }, { key = "c", loc = { x = 50, y = 9 } } }) end
+        local greedy, joint = { trial(flat(ns, pts), R.add, three()) }, { trial(flat(ns, pts), R.addJoint, three()) }
+        ok(greedy[1] ~= nil)
+        eq(joint, greedy, "three new camps")
+        -- the chain geometry, where joint would be cheaper (see above)
+        local free = trial(flat(ns, CHAIN), R.addJoint, chainQuest())
+        local plain = trial(flat(ns, CHAIN), R.add, chainQuest())
+        ok(free < plain - 1)
+        local oldK, oldScope = P.NEAR_K, P.NEAR_SCOPE
+        P.NEAR_K, P.NEAR_SCOPE = 5, "all"
+        eq(trial(flat(ns, CHAIN), R.addJoint, chainQuest()), plain, "NEAR_K")
+        P.NEAR_K, P.NEAR_SCOPE = oldK, oldScope
+        local function seam(add)
+            local r = flat(ns, CHAIN)
+            r.cross = #r.route
+            return trial(r, add, chainQuest({ seamSide = "A" }))
+        end
+        eq(seam(R.addJoint), seam(R.add), "a seam route")
+        eq(seam(R.addJoint), plain, "a seam route, all on one side")
+    end)
+end)
+
 H.suite("XP bonuses", function()
     test("XP buffs raise quest and kill XP alike, but not the game's own reward figure", function()
         local ns = load()
@@ -1188,6 +1547,19 @@ H.suite("Dungeons", function()
         near(turnin.loc.mx, 80, 0.01)
         ok(turnin.target:find("in Test Keep", 1, true))
         ok(plan.xp >= 5000 + 1500 + 300 + run.xp)
+    end)
+
+    test("with joint insertion the dungeon plan keeps its order: lead-up first, every quest accepted before the one run", function()
+        local ns = load()
+        ns.Planner.JOINT_INSERT = true
+        local plan = ns.Zones.PlanZone(-900, ns.Zones.Context(state()))
+        ok(indexOf(plan, "P:16") < indexOf(plan, "T:16"))
+        ok(indexOf(plan, "T:16") < indexOf(plan, "P:15"), "the dungeon quest is accepted after its prerequisite")
+        ok(indexOf(plan, "P:15") < indexOf(plan, "W:D900") and indexOf(plan, "P:5") < indexOf(plan, "W:D900"), "both accepted before the run")
+        ok(indexOf(plan, "W:D900") < indexOf(plan, "T:15") and indexOf(plan, "W:D900") < indexOf(plan, "T:5"))
+        local runs = 0
+        for _, k in ipairs(plan.order) do if k:find("^W:D900") then runs = runs + 1 end end
+        eq(runs, 1, "one run for all its quests")
     end)
 
     test("a finished dungeon quest that is not on the dungeon's list is turned in with the dungeon's plan", function()

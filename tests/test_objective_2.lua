@@ -1,7 +1,8 @@
 -- tests/test_objective_2.lua: the objective on the real data, part 2 of 2 (see test_objective.lua):
--- polish, the search with dinkelbach and polish, and nearby insertion places (Planner.NEAR_K).
+-- polish, the search with dinkelbach and polish, nearby insertion places (Planner.NEAR_K) and
+-- joint insertion of a quest's new stops (Planner.JOINT_INSERT).
 local H, M = ...
-local test, eq, ok = H.test, H.eq, H.ok
+local test, eq, ok, near = H.test, H.eq, H.ok, H.near
 
 local O_ = require("objective_env")(H, M)
 local data, state, MAPS, with, captured, order = O_.data, O_.state, O_.MAPS, O_.with, O_.captured, O_.order
@@ -194,5 +195,137 @@ H.suite("Objective", function()
         P.NEAR_K, P.NEAR_SCOPE = old, oldScope
         ok(checked > 100, "checked " .. checked)
         ok(same > 0)
+    end)
+
+    -- Joint insertion (Planner.JOINT_INSERT)
+    test("JOINT_INSERT off: the same plans, scores and work as the default", function()
+        local ns = data()
+        eq(ns.Planner.JOINT_INSERT, false, "off by default")
+        for kind, maps in pairs(MAPS) do
+            local st = state(kind)
+            for _, map in ipairs(maps) do
+                local default = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                local off
+                with({ { "Planner", "JOINT_INSERT", false } }, function() off = ns.Zones.PlanZone(map, ns.Zones.Context(st)) end)
+                eq(order(off), order(default), kind .. " " .. map)
+                eq(off.score, default.score, kind .. " " .. map .. " score")
+                eq(off.work, default.work, kind .. " " .. map .. " work")
+            end
+        end
+    end)
+
+    test("addJoint on real routes: a quest one after another can place, joint places too, with no more travel; the route is left as it was", function()
+        local ns = data()
+        local R = ns.Planner.Route
+        local checks, strict = 0, 0
+        for _, kind in ipairs({ "redridge", "goldshire" }) do
+            local sc = captured(state(kind), MAPS[kind][1])
+            local r = sc.r
+            local snap = r:snapshot()
+            -- one call of `add` as R:try makes it, taken back; the route must come out as it went in
+            local function trial(add, m, private)
+                local nodes, v0 = {}, r.version
+                for i, node in ipairs(r.route) do nodes[i] = node end
+                r.tryV = v0
+                local undo = {}
+                local added, gain, regret = add(r, m, private, undo)
+                r:rollback(m, undo)
+                r.version = v0
+                eq(#r.route, #nodes, kind .. ": the route is as long as before")
+                for i, node in ipairs(nodes) do
+                    ok(r.route[i] == node and r.pos[node] == i, kind .. ": stop " .. i .. " is where it was")
+                end
+                eq(r.version, v0, kind .. ": the version is back")
+                return added, gain, regret
+            end
+            for _, m in ipairs(sc.candidates) do
+                if r.routed[m] then sc.takeOut(m) end
+                local ready = not r.routed[m]
+                for _, d in ipairs(m.deps or {}) do
+                    if not r.routed[d] then ready = false end
+                end
+                if ready then
+                    for _, private in ipairs({ false, true }) do
+                        local ag, gg = trial(R.add, m, private)
+                        local aj, gj = trial(R.addJoint, m, private)
+                        if ag then
+                            ok(aj ~= nil, kind .. " quest " .. tostring(m.id) .. ": one after another places it, joint does not")
+                            ok(aj <= ag + 1e-6, string.format("%s quest %s: %.4f against %.4f", kind, tostring(m.id), aj, ag))
+                            near(gj, gg, 1e-6, kind .. " quest " .. tostring(m.id) .. ": the same XP")
+                            checks = checks + 1
+                            if aj < ag - 1e-6 then strict = strict + 1 end
+                        end
+                    end
+                end
+                sc.restore(snap)
+            end
+        end
+        ok(checks > 20, "checked " .. checks)
+        ok(strict > 0, "joint is cheaper somewhere: " .. strict)
+    end)
+
+    test("JOINT_INSERT true and \"search\": rules kept, same plan twice, never worse than unsearched", function()
+        local ns = data()
+        for _, setting in ipairs({ true, "search" }) do
+            for _, kind in ipairs({ "redridge", "goldshire" }) do
+                local st = state(kind)
+                for _, map in ipairs(MAPS[kind]) do
+                    local what = tostring(setting) .. " " .. kind .. " " .. map
+                    local a, b, plain
+                    with({ { "Planner", "JOINT_INSERT", setting } }, function()
+                        a = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                        b = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                    end)
+                    with({ { "Planner", "JOINT_INSERT", setting }, { "Planner", "SEARCH_ITERATIONS", 0 }, { "Planner", "EXACT_WINDOW", 0 } }, function()
+                        plain = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                    end)
+                    eq(order(a), order(b), what .. " is deterministic")
+                    local fine, why = wellFormed(a)
+                    ok(fine, what .. ": " .. tostring(why))
+                    ok(a.score >= plain.score, string.format("%s: %.0f against %.0f unsearched", what, a.score, plain.score))
+                end
+            end
+        end
+    end)
+
+    test("JOINT_INSERT \"search\": only the repairs inside the search's rounds use it; with no search the plan is the one with it off", function()
+        local ns = data()
+        local R = ns.Planner.Route
+        local calls, wrong = 0, 0
+        for _, kind in ipairs({ "redridge", "goldshire" }) do
+            local st = state(kind)
+            for _, map in ipairs(MAPS[kind]) do
+                local what = kind .. " " .. map
+                local off, none
+                with({ { "Planner", "SEARCH_ITERATIONS", 0 } }, function() off = ns.Zones.PlanZone(map, ns.Zones.Context(st)) end)
+                with({ { "Planner", "JOINT_INSERT", "search" }, { "Planner", "SEARCH_ITERATIONS", 0 } }, function()
+                    none = ns.Zones.PlanZone(map, ns.Zones.Context(st))
+                end)
+                eq(order(none), order(off), what .. ": no search, no joint insertion")
+                eq(none.score, off.score, what .. " score")
+                eq(none.work, off.work, what .. " work")
+                local outside, ran = nil, false
+                local addJoint, run = R.addJoint, ns.Search.Run
+                R.addJoint = function(self, ...)
+                    calls = calls + 1
+                    if self.jointOn ~= true then wrong = wrong + 1 end
+                    return addJoint(self, ...)
+                end
+                ns.Search.Run = function(sc)
+                    local res = run(sc)
+                    ran, outside = true, sc.r.jointOn
+                    return res
+                end
+                local okay, err = pcall(function()
+                    with({ { "Planner", "JOINT_INSERT", "search" } }, function() ns.Zones.PlanZone(map, ns.Zones.Context(st)) end)
+                end)
+                R.addJoint, ns.Search.Run = addJoint, run
+                if not okay then error(err, 0) end
+                ok(ran, what .. ": searched")
+                eq(outside, nil, what .. ": r.jointOn cleared after the search")
+            end
+        end
+        ok(calls > 0, "used inside the rounds")
+        eq(wrong, 0, "never used outside them")
     end)
 end)
