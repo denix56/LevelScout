@@ -1,0 +1,42 @@
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1248     41.8     2273     0.55      15836      643
+                             base            +31.4%   +19.2%   +10.1%    +18.0%      6431     37.9     9900     0.65      17781        2
+                             g1              +31.4%   +19.2%   +10.1%    +18.0%      6229     37.6     9900     0.63      17781        2
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       841     39.0     1203     0.70*     22029      376
+                             base            +15.7%    +5.5%    +0.0%     +7.9%      3508     34.9     6423     0.55      26111      207
+                             g1              +15.7%    +5.5%    +0.0%     +7.9%      3591     42.6     6423     0.56      26111      292
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       411     37.3      389     1.06*     34367      297
+                             base            +21.6%    +5.1%    +0.0%    +10.9%      1049     41.8     2841     0.37      36993      268
+                             g1              +21.6%    +5.1%    +0.0%    +10.9%      1160     38.7     2841     0.41      36993      295
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       517     39.5      505     1.02*     56972      122
+                             base            +46.1%   +11.6%    +0.0%    +10.1%      1136     33.0     2572     0.44      58959      227
+                             g1              +46.1%   +11.6%    +0.0%    +10.1%      1179     37.9     2572     0.46      66394      225
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       503     39.5      475     1.06*     55360      204
+                             base            +15.6%    +4.0%    +0.0%     +3.7%      1518     44.7     3132     0.48      55360        4
+                             g1              +15.6%    +4.0%    +0.0%     +3.7%      1413     40.1     3132     0.45      55360        4
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       458     50.5      365     1.26*     58182       67
+                             base            +26.0%    +6.9%    +0.0%    +19.5%      1110     40.1     2296     0.48      54170       78
+                             g1              +26.0%    +6.9%    +0.0%    +19.5%      1033     44.2     2296     0.45      70559       87
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       822     27.1     1171     0.70*     20892        5
+                             base            +16.2%    +7.5%    +0.9%     +6.1%      3521     27.9     7123     0.49      20796      280
+                             g1              +16.2%    +7.5%    +0.9%     +6.1%      3548     29.8     7123     0.50      22112      342
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%       374     28.4      178     2.10*     39865        2
+                             base            +12.6%    +2.6%    +0.0%     +1.4%       715     26.3     1478     0.48      38298        2
+                             g1              +12.6%    +2.6%    +0.0%     +1.4%      1080     26.8     1478     0.73*     38298        4
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+old           itinerary 2 h        303503    -1.6%   -3.14%    2.74  -15.6%   4/8       820      647  worse
+              top zone 120 min     277098    -2.3%   -3.26%    3.75  -25.9%   4/8 
+base          itinerary 2 h        308468    +0.0%   +0.00%    0.00   +0.0%   0/8      4471     2374  (base)
+              top zone 120 min     283557    +0.0%   +0.00%    0.00   +0.0%   0/8 
+g1            itinerary 2 h        333608    +8.1%   +6.15%    3.81   +0.0%   0/8      4471     2404  no clear difference
+              top zone 120 min     283557    +0.0%   +0.00%    0.00   +0.0%   0/8 
+(8 characters x 1 salts = 8 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork
+old                  +0.0%        +0.0%        +0.0%          647       50.5       820      0.79
+base                 +7.3%        +0.0%        +9.7%         2374       44.7      4471      0.53
+g1                   +7.3%        +0.0%        +9.7%         2404       44.2      4471      0.54
