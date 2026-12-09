@@ -43,6 +43,7 @@ Planner.SEARCH_ITERATIONS = 120 -- take-out-and-put-back rounds on a fresh plan 
 Planner.SEARCH_TEMPERATURE = 0.015 -- early rounds may make the route this much worse, to get out of a dead end
 Planner.TAIL_WEIGHT = 0.15     -- the search values the whole route's rate this much next to the peak rate
 Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing when its best place is taken
+Planner.OUTSIDERS = "once"     -- search rounds: quests already out are tried once per round (false = every pass)
 Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible order at a time (0 = none)
 
 ---------------------------------------------------------------------------------------------
@@ -97,6 +98,7 @@ function R:tt(a, b)
 end
 
 function R:reindex(from)
+    self.ver = (self.ver or 0) + 1 -- the route changed: cached level-ups are stale
     local route, pos = self.route, self.pos
     for i = from or 1, #route do pos[route[i]] = i end
 end
@@ -198,6 +200,7 @@ end
 
 -- Level-ups reached after each stop: after[i] for route index i.
 function R:profile()
+    if self.profVer == self.ver and self.prof then return self.prof end
     local route, ups, after = self.route, self.ups, { 0 }
     local xp, d, nextUp, pool = 0, 0, self.ups[1], self.restedBonus
     for i = 2, #route do
@@ -211,6 +214,7 @@ function R:profile()
         while nextUp and xp >= nextUp do d = d + 1; nextUp = ups[d + 1] end
         after[i] = d
     end
+    self.prof, self.profVer = after, self.ver
     return after
 end
 
@@ -347,6 +351,7 @@ function R:add(m, private, undo)
         if node and self.pos[node] then
             local s0, x0 = taskTotals(node, nil, nil, self.fix)
             node.reqs[#node.reqs + 1] = { quest = m, task = task }
+            self.ver = (self.ver or 0) + 1
             local s1, x1 = taskTotals(node, nil, nil, self.fix)
             added, gain = added + s1 - s0, gain + x1 - x0
             undo[#undo + 1] = { "req", node }
@@ -388,7 +393,7 @@ function R:rollback(m, undo)
         else
             local reqs = u[2].reqs
             for k = #reqs, 1, -1 do
-                if reqs[k].quest == m then remove(reqs, k); break end
+                if reqs[k].quest == m then remove(reqs, k); self.ver = (self.ver or 0) + 1; break end
             end
         end
     end
@@ -422,7 +427,7 @@ function R:removeQuest(m)
     if m.T then self:unplace(m.T) end
     for _, w in ipairs(m.W or {}) do
         for k = #w.reqs, 1, -1 do
-            if w.reqs[k].quest == m then remove(w.reqs, k) end
+            if w.reqs[k].quest == m then remove(w.reqs, k); self.ver = (self.ver or 0) + 1 end
         end
         if #w.reqs == 0 and self.pos[w] then
             self:unplace(w)
@@ -1233,12 +1238,20 @@ function Planner.Plan(zoneMap, ctx, opts)
     -- taken) goes earlier. With `floorRatio`, quests paying less than that stay out. For a
     -- dungeon (`leadUp`), the quests leading up to it are placed first, then the dungeon's own
     -- quests around the one run.
-    local function fill(regretWeight, floorRatio, leadUp)
-        local parked, retried = {}, false
+    local function fill(regretWeight, floorRatio, leadUp, fresh)
+        local parked, retried, scans = {}, false, 0
         while true do
             local best, bestKey
+            scans = scans + 1
             for _, m in ipairs(candidates) do
-                if remaining[m] and not parked[m] and not exclusiveWith(m, routedIds) and ready(r, m)
+                -- In a search round (`fresh` = the quests just taken out) a quest that was
+                -- already out of the route is looked at once per round (OUTSIDERS = "once"),
+                -- or never in the second pass ("noretry"): it rarely comes back, and
+                -- retrying it on every pass was over half of the search's work.
+                local outsider = fresh and not fresh[m]
+                local skip = outsider and ((Planner.OUTSIDERS == "once" and scans > 1)
+                    or (Planner.OUTSIDERS == "noretry" and retried))
+                if not skip and remaining[m] and not parked[m] and not exclusiveWith(m, routedIds) and ready(r, m)
                     and not (leadUp and m.dungeon) then
                     local added, gain, regret = r:try(m, false)
                     if added then
@@ -1293,7 +1306,7 @@ function Planner.Plan(zoneMap, ctx, opts)
             end
             return #weights
         end
-        local removed
+        local removed, fresh
         local function takeOut(m)
             if not r.routed[m] then return end
             if trace then
@@ -1309,6 +1322,7 @@ function Planner.Plan(zoneMap, ctx, opts)
             for _, d in ipairs(m.dependents or {}) do after[#after + 1] = d end
             for _, d in ipairs(after) do takeOut(d) end -- follow-ups cannot stay without it
             r:removeQuest(m)
+            fresh[m] = true
             remaining[m], routedIds[m.id] = true, nil
         end
         local function stopsOf(m)
@@ -1386,8 +1400,9 @@ function Planner.Plan(zoneMap, ctx, opts)
             -- which a quest is dropped anyway (the rate before anything was taken out)
             local t, x = r:totals()
             removed = { names = {}, points = {} }
+            fresh = {}
             DESTROY[di](list, k)
-            fill(REGRET[ri], Planner.PRUNE_RATIO * x / max(t, 1))
+            fill(REGRET[ri], Planner.PRUNE_RATIO * x / max(t, 1), nil, Planner.OUTSIDERS and fresh)
             local worth = r:worth(overhead)
             local reward = 0.05
             if trace then
@@ -1432,6 +1447,7 @@ function Planner.Plan(zoneMap, ctx, opts)
         local function append(node)
             r.route[#r.route + 1] = node
             r.pos[node] = #r.route
+            r.ver = (r.ver or 0) + 1
         end
         local function work(m, task, key)
             local node = r.taskNodes[key]
@@ -1442,6 +1458,7 @@ function Planner.Plan(zoneMap, ctx, opts)
                 append(node)
             end
             node.reqs[#node.reqs + 1] = { quest = m, task = task }
+            r.ver = (r.ver or 0) + 1
             m.W[#m.W + 1] = node
             task.placed = true
         end
