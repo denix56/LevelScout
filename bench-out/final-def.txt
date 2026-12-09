@@ -1,0 +1,188 @@
+RPRINT Elwynn, Goldshire salt 0: top-zone score/3600 = 2.96; XP1=17781 (R=2.47)  XP2=14274 (R=1.98)
+RPRINT Elwynn, Goldshire salt 1: top-zone score/3600 = 2.97; XP1=16827 (R=2.34)  XP2=16470 (R=2.29)
+RPRINT Elwynn, Goldshire salt 2: top-zone score/3600 = 2.59; XP1=14162 (R=1.97)  XP2=16090 (R=2.23)
+RPRINT Elwynn, Goldshire salt 3: top-zone score/3600 = 2.55; XP1=15813 (R=2.20)  XP2=17754 (R=2.47)
+RPRINT Elwynn, Goldshire salt 4: top-zone score/3600 = 2.66; XP1=15052 (R=2.09)  XP2=15260 (R=2.12)
+RPRINT Westfall, Sentinel Hill salt 0: top-zone score/3600 = 3.88; XP1=26111 (R=3.63)  XP2=20996 (R=2.92)
+RPRINT Westfall, Sentinel Hill salt 1: top-zone score/3600 = 4.04; XP1=22729 (R=3.16)  XP2=25778 (R=3.58)
+RPRINT Westfall, Sentinel Hill salt 2: top-zone score/3600 = 3.94; XP1=28334 (R=3.94)  XP2=27533 (R=3.82)
+RPRINT Westfall, Sentinel Hill salt 3: top-zone score/3600 = 3.73; XP1=25713 (R=3.57)  XP2=23582 (R=3.28)
+RPRINT Westfall, Sentinel Hill salt 4: top-zone score/3600 = 3.74; XP1=25778 (R=3.58)  XP2=23307 (R=3.24)
+RPRINT Redridge, Lakeshire salt 0: top-zone score/3600 = 5.58; XP1=36993 (R=5.14)  XP2=30725 (R=4.27)
+RPRINT Redridge, Lakeshire salt 1: top-zone score/3600 = 5.56; XP1=35338 (R=4.91)  XP2=36930 (R=5.13)
+RPRINT Redridge, Lakeshire salt 2: top-zone score/3600 = 5.31; XP1=36112 (R=5.02)  XP2=35752 (R=4.97)
+RPRINT Redridge, Lakeshire salt 3: top-zone score/3600 = 5.76; XP1=36841 (R=5.12)  XP2=35531 (R=4.93)
+RPRINT Redridge, Lakeshire salt 4: top-zone score/3600 = 5.41; XP1=33311 (R=4.63)  XP2=36136 (R=5.02)
+RPRINT Duskwood, Darkshire salt 0: top-zone score/3600 = 10.51; XP1=58959 (R=8.19)  XP2=65990 (R=9.17)
+RPRINT Duskwood, Darkshire salt 1: top-zone score/3600 = 10.48; XP1=54627 (R=7.59)  XP2=53789 (R=7.47)
+RPRINT Duskwood, Darkshire salt 2: top-zone score/3600 = 10.07; XP1=60254 (R=8.37)  XP2=58940 (R=8.19)
+RPRINT Duskwood, Darkshire salt 3: top-zone score/3600 = 10.51; XP1=59856 (R=8.31)  XP2=58915 (R=8.18)
+RPRINT Duskwood, Darkshire salt 4: top-zone score/3600 = 9.54; XP1=52868 (R=7.34)  XP2=63340 (R=8.80)
+RPRINT Hillsbrad, Southshore salt 0: top-zone score/3600 = 8.60; XP1=55360 (R=7.69)  XP2=55360 (R=7.69)
+RPRINT Hillsbrad, Southshore salt 1: top-zone score/3600 = 8.96; XP1=59376 (R=8.25)  XP2=57939 (R=8.05)
+RPRINT Hillsbrad, Southshore salt 2: top-zone score/3600 = 8.54; XP1=55360 (R=7.69)  XP2=58157 (R=8.08)
+RPRINT Hillsbrad, Southshore salt 3: top-zone score/3600 = 9.17; XP1=56649 (R=7.87)  XP2=55360 (R=7.69)
+RPRINT Hillsbrad, Southshore salt 4: top-zone score/3600 = 8.37; XP1=55360 (R=7.69)  XP2=57585 (R=8.00)
+RPRINT Tanaris, Gadgetzan salt 0: top-zone score/3600 = 10.16; XP1=54170 (R=7.52)  XP2=64957 (R=9.02)
+RPRINT Tanaris, Gadgetzan salt 1: top-zone score/3600 = 10.16; XP1=66950 (R=9.30)  XP2=70873 (R=9.84)
+RPRINT Tanaris, Gadgetzan salt 2: top-zone score/3600 = 10.22; XP1=72676 (R=10.09)  XP2=72676 (R=10.09)
+RPRINT Tanaris, Gadgetzan salt 3: top-zone score/3600 = 9.18; XP1=66816 (R=9.28)  XP2=67342 (R=9.35)
+RPRINT Tanaris, Gadgetzan salt 4: top-zone score/3600 = 9.84; XP1=64964 (R=9.02)  XP2=72640 (R=10.09)
+RPRINT Barrens, Crossroads salt 0: top-zone score/3600 = 3.38; XP1=20796 (R=2.89)  XP2=22933 (R=3.19)
+RPRINT Barrens, Crossroads salt 1: top-zone score/3600 = 3.33; XP1=22428 (R=3.12)  XP2=23285 (R=3.23)
+RPRINT Barrens, Crossroads salt 2: top-zone score/3600 = 3.32; XP1=20932 (R=2.91)  XP2=22115 (R=3.07)
+RPRINT Barrens, Crossroads salt 3: top-zone score/3600 = 3.24; XP1=22140 (R=3.08)  XP2=22535 (R=3.13)
+RPRINT Barrens, Crossroads salt 4: top-zone score/3600 = 3.27; XP1=23506 (R=3.26)  XP2=22342 (R=3.10)
+RPRINT Hillsbrad, Tarren Mill salt 0: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 1: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 2: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 3: top-zone score/3600 = 7.05; XP1=37988 (R=5.28)  XP2=38700 (R=5.38)
+RPRINT Hillsbrad, Tarren Mill salt 4: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=36616 (R=5.09)
+RPRINT Elwynn, Goldshire salt 0: top-zone score/3600 = 2.96; XP1=17781 (R=2.47)  XP2=16878 (R=2.34)
+RPRINT Elwynn, Goldshire salt 1: top-zone score/3600 = 2.97; XP1=16827 (R=2.34)  XP2=15659 (R=2.17)
+RPRINT Elwynn, Goldshire salt 2: top-zone score/3600 = 2.59; XP1=14162 (R=1.97)  XP2=16090 (R=2.23)
+RPRINT Elwynn, Goldshire salt 3: top-zone score/3600 = 2.55; XP1=15813 (R=2.20)  XP2=18930 (R=2.63)
+RPRINT Elwynn, Goldshire salt 4: top-zone score/3600 = 2.66; XP1=15052 (R=2.09)  XP2=15260 (R=2.12)
+RPRINT Westfall, Sentinel Hill salt 0: top-zone score/3600 = 3.88; XP1=26111 (R=3.63)  XP2=23485 (R=3.26)
+RPRINT Westfall, Sentinel Hill salt 1: top-zone score/3600 = 4.04; XP1=22729 (R=3.16)  XP2=25778 (R=3.58)
+RPRINT Westfall, Sentinel Hill salt 2: top-zone score/3600 = 3.94; XP1=28334 (R=3.94)  XP2=23868 (R=3.31)
+RPRINT Westfall, Sentinel Hill salt 3: top-zone score/3600 = 3.73; XP1=25713 (R=3.57)  XP2=25875 (R=3.59)
+RPRINT Westfall, Sentinel Hill salt 4: top-zone score/3600 = 3.74; XP1=25778 (R=3.58)  XP2=23501 (R=3.26)
+RPRINT Redridge, Lakeshire salt 0: top-zone score/3600 = 5.58; XP1=36993 (R=5.14)  XP2=35305 (R=4.90)
+RPRINT Redridge, Lakeshire salt 1: top-zone score/3600 = 5.56; XP1=35338 (R=4.91)  XP2=36930 (R=5.13)
+RPRINT Redridge, Lakeshire salt 2: top-zone score/3600 = 5.31; XP1=36112 (R=5.02)  XP2=35752 (R=4.97)
+RPRINT Redridge, Lakeshire salt 3: top-zone score/3600 = 5.76; XP1=36841 (R=5.12)  XP2=36575 (R=5.08)
+RPRINT Redridge, Lakeshire salt 4: top-zone score/3600 = 5.41; XP1=33311 (R=4.63)  XP2=36136 (R=5.02)
+RPRINT Duskwood, Darkshire salt 0: top-zone score/3600 = 10.51; XP1=58959 (R=8.19)  XP2=52868 (R=7.34)
+RPRINT Duskwood, Darkshire salt 1: top-zone score/3600 = 10.48; XP1=54627 (R=7.59)  XP2=54006 (R=7.50)
+RPRINT Duskwood, Darkshire salt 2: top-zone score/3600 = 10.07; XP1=60254 (R=8.37)  XP2=66093 (R=9.18)
+RPRINT Duskwood, Darkshire salt 3: top-zone score/3600 = 10.51; XP1=59856 (R=8.31)  XP2=58915 (R=8.18)
+RPRINT Duskwood, Darkshire salt 4: top-zone score/3600 = 9.54; XP1=52868 (R=7.34)  XP2=58915 (R=8.18)
+RPRINT Hillsbrad, Southshore salt 0: top-zone score/3600 = 8.60; XP1=55360 (R=7.69)  XP2=55360 (R=7.69)
+RPRINT Hillsbrad, Southshore salt 1: top-zone score/3600 = 8.96; XP1=59376 (R=8.25)  XP2=55360 (R=7.69)
+RPRINT Hillsbrad, Southshore salt 2: top-zone score/3600 = 8.54; XP1=55360 (R=7.69)  XP2=58157 (R=8.08)
+RPRINT Hillsbrad, Southshore salt 3: top-zone score/3600 = 9.17; XP1=56649 (R=7.87)  XP2=55360 (R=7.69)
+RPRINT Hillsbrad, Southshore salt 4: top-zone score/3600 = 8.37; XP1=55360 (R=7.69)  XP2=55360 (R=7.69)
+RPRINT Tanaris, Gadgetzan salt 0: top-zone score/3600 = 10.16; XP1=54170 (R=7.52)  XP2=64957 (R=9.02)
+RPRINT Tanaris, Gadgetzan salt 1: top-zone score/3600 = 10.16; XP1=66950 (R=9.30)  XP2=70873 (R=9.84)
+RPRINT Tanaris, Gadgetzan salt 2: top-zone score/3600 = 10.22; XP1=72676 (R=10.09)  XP2=78545 (R=10.91)
+RPRINT Tanaris, Gadgetzan salt 3: top-zone score/3600 = 9.18; XP1=66816 (R=9.28)  XP2=72748 (R=10.10)
+RPRINT Tanaris, Gadgetzan salt 4: top-zone score/3600 = 9.84; XP1=64964 (R=9.02)  XP2=72640 (R=10.09)
+RPRINT Barrens, Crossroads salt 0: top-zone score/3600 = 3.38; XP1=20796 (R=2.89)  XP2=22933 (R=3.19)
+RPRINT Barrens, Crossroads salt 1: top-zone score/3600 = 3.33; XP1=22428 (R=3.12)  XP2=22044 (R=3.06)
+RPRINT Barrens, Crossroads salt 2: top-zone score/3600 = 3.32; XP1=20932 (R=2.91)  XP2=22540 (R=3.13)
+RPRINT Barrens, Crossroads salt 3: top-zone score/3600 = 3.24; XP1=22140 (R=3.08)  XP2=22535 (R=3.13)
+RPRINT Barrens, Crossroads salt 4: top-zone score/3600 = 3.27; XP1=23506 (R=3.26)  XP2=20667 (R=2.87)
+RPRINT Hillsbrad, Tarren Mill salt 0: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 1: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 2: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=39851 (R=5.53)
+RPRINT Hillsbrad, Tarren Mill salt 3: top-zone score/3600 = 7.05; XP1=37988 (R=5.28)  XP2=38700 (R=5.38)
+RPRINT Hillsbrad, Tarren Mill salt 4: top-zone score/3600 = 7.05; XP1=38298 (R=5.32)  XP2=36616 (R=5.09)
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1271     40.5     2273     0.56*     15836      695
+                             base            +26.3%   +15.7%    +6.6%     +9.5%      6877     42.1    10165     0.68      15927        3
+                             s90             +31.5%    +8.2%   -16.8%     +7.9%      6945     44.8    12202     0.57*     16495        3
+                             ns100           +23.8%    -4.1%   -53.0%    +15.1%      6528     40.0    11792     0.55*     17117      522
+                             pass2           +26.3%   +15.7%    +6.6%     +9.5%      6702     39.9    19600     0.34*     15970        3
+                             best2           +26.3%   +15.7%    +6.6%     +9.5%      6702     39.9    19600     0.34*     16742        3
+                             twosalt         +26.3%   +15.7%    +6.6%     +9.5%     11732     37.5    20361     0.58*     16659        2
+                             pass2ns         +26.3%   +15.7%    +6.6%     +9.5%      5490     36.2    19500     0.28*     16563        2
+                             best2ns         +26.3%   +15.7%    +6.6%     +9.5%      5490     36.2    19500     0.28*     16978        2
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       966     42.5     1203     0.80*     22029      415
+                             base            +23.8%    +7.7%    +0.0%     +7.5%      3644     40.7     6449     0.56      25733      449
+                             s90             +35.1%   +19.6%    +4.1%     +9.9%      5889     54.8     7624     0.77*     24561      542
+                             ns100           +35.3%    +1.2%   -78.8%    +11.6%      4114     43.3     7558     0.54      24727      506
+                             pass2           +23.8%    +7.7%    +0.0%     +7.5%      3810     39.0    12292     0.31*     24239      427
+                             best2           +23.8%    +7.7%    +0.0%     +7.5%      3810     39.0    12292     0.31*     26343      427
+                             twosalt         +23.8%    +7.7%    +0.0%     +7.5%      7537     38.6    12665     0.60      26812      403
+                             pass2ns         +23.8%    +7.7%    +0.0%     +7.5%      3239     37.2    12393     0.26*     24501      383
+                             best2ns         +23.8%    +7.7%    +0.0%     +7.5%      3239     37.2    12393     0.26*     26375      383
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       447     46.0      389     1.15*     34367      344
+                             base            +20.4%    +5.5%    -0.0%     +9.7%      1090     40.3     2824     0.39      35719      235
+                             s90             +16.1%   -46.2%  -100.0%     +5.9%      1290     38.0     3577     0.36      34390      304
+                             ns100           +30.9%   -45.4%  -100.0%    +19.3%      1298     41.2     3509     0.37      35011      313
+                             pass2           +20.4%    +5.5%    -0.0%     +9.7%      1013     37.5     5709     0.18*     35015      215
+                             best2           +20.4%    +5.5%    -0.0%     +9.7%      1013     37.5     5709     0.18*     36602      215
+                             twosalt         +20.4%    +5.5%    -0.0%     +9.7%      2297     40.9     5683     0.40      36167      246
+                             pass2ns         +20.4%    +5.5%    -0.0%     +9.7%       931     36.8     5721     0.16*     36140      210
+                             best2ns         +20.4%    +5.5%    -0.0%     +9.7%       931     36.8     5721     0.16*     36602      210
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       578     40.1      505     1.15*     56972      122
+                             base            +41.3%   +11.5%    +0.0%     +7.2%      1196     39.8     2693     0.44      57313      207
+                             s90             +45.9%   -61.6%  -100.0%     +5.8%      1522     35.6     3539     0.43      61953      279
+                             ns100           +43.4%   -55.9%  -100.0%     +8.1%      1494     36.3     3364     0.44      60797      231
+                             pass2           +41.3%   +11.5%    +0.0%     +7.2%      1106     36.3     5492     0.20*     60195      194
+                             best2           +41.3%   +11.5%    +0.0%     +7.2%      1106     36.3     5492     0.20*     60813      194
+                             twosalt         +41.3%   +11.5%    +0.0%     +7.2%      2119     32.9     5364     0.40      59126      177
+                             pass2ns         +41.3%   +11.5%    +0.0%     +7.2%      1000     30.4     5323     0.19*     58159      175
+                             best2ns         +41.3%   +11.5%    +0.0%     +7.2%      1000     30.4     5323     0.19*     59690      175
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       514     45.6      475     1.08*     55360      223
+                             base            +15.6%    +4.4%    +0.0%     +5.2%      1420     42.4     3022     0.47      56421       95
+                             s90             +36.9%   -38.6%  -100.0%     +4.5%      1558     39.6     3501     0.45      57360       71
+                             ns100           +36.9%   -44.4%  -100.0%     +8.9%      1659     43.6     3443     0.48      57717      127
+                             pass2           +15.6%    +4.4%    +0.0%     +5.2%      1384     38.5     5803     0.24*     56880       96
+                             best2           +15.6%    +4.4%    +0.0%     +5.2%      1384     38.5     5803     0.24*     57425       96
+                             twosalt         +15.6%    +4.4%    +0.0%     +5.2%      2495     34.5     6007     0.42*     57867       85
+                             pass2ns         +15.6%    +4.4%    +0.0%     +5.2%      1239     36.2     5738     0.22*     55919       85
+                             best2ns         +15.6%    +4.4%    +0.0%     +5.2%      1239     36.2     5738     0.22*     56980       85
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       461     39.8      365     1.27*     58182       74
+                             base            +25.8%    +7.3%    +0.0%    +16.6%      1020     45.3     2306     0.44      65115      235
+                             s90            +117.1%    +1.3%  -100.0%    +15.8%      1781     53.4     2809     0.63*     70314      388
+                             ns100          +117.1%    +7.4%  -100.0%    +44.3%      1317     41.1     2824     0.47      70433      343
+                             pass2           +25.8%    +7.3%    +0.0%    +16.6%       989     43.1     4576     0.22*     69698      185
+                             best2           +25.8%    +7.3%    +0.0%    +16.6%       989     43.1     4576     0.22*     69698      185
+                             twosalt         +25.8%    +7.3%    +0.0%    +16.6%      1829     36.6     4590     0.40      69048      170
+                             pass2ns         +25.8%    +7.3%    +0.0%    +16.6%       883     40.7     4600     0.19*     71953      175
+                             best2ns         +25.8%    +7.3%    +0.0%    +16.6%       883     40.7     4600     0.19*     71953      175
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       837     35.7     1171     0.71*     20892        6
+                             base            +13.7%    +6.7%    +0.7%     +3.8%      3403     34.4     6627     0.51      21960       88
+                             s90             +10.0%   -35.5%  -100.0%     +3.3%      3774     25.8     7878     0.48      22525       41
+                             ns100            +9.6%   -26.9%  -100.0%     +4.4%      3979     30.6     7760     0.51      22750      164
+                             pass2           +13.7%    +6.7%    +0.7%     +3.8%      3242     29.4    12923     0.25*     22642       81
+                             best2           +13.7%    +6.7%    +0.7%     +3.8%      3242     29.4    12923     0.25*     22875       81
+                             twosalt         +13.7%    +6.7%    +0.7%     +3.8%      6014     27.2    13278     0.45      22665       78
+                             pass2ns         +13.7%    +6.7%    +0.7%     +3.8%      2744     28.1    12766     0.21*     22144       72
+                             best2ns         +13.7%    +6.7%    +0.7%     +3.8%      2744     28.1    12766     0.21*     22788       72
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%       316     28.8      178     1.77*     39865        2
+                             base            +12.7%    +3.0%    +0.0%     +1.4%       671     25.9     1454     0.46      38236        2
+                             s90              +2.3%   -82.9%  -100.0%     +2.3%       828     27.4     1777     0.47      38974        2
+                             ns100            +3.3%   -78.1%  -100.0%     +3.3%       874     25.6     1811     0.48      39509        2
+                             pass2           +12.7%    +3.0%    +0.0%     +1.4%       628     23.6     2911     0.22*     38974        2
+                             best2           +12.7%    +3.0%    +0.0%     +1.4%       628     23.6     2911     0.22*     39310        2
+                             twosalt         +12.7%    +3.0%    +0.0%     +1.4%      1151     24.8     2882     0.40      38531        1
+                             pass2ns         +12.7%    +3.0%    +0.0%     +1.4%       496     21.0     2937     0.17*     38974        1
+                             best2ns         +12.7%    +3.0%    +0.0%     +1.4%       496     21.0     2937     0.17*     39310        1
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+old           itinerary 2 h        303503    -4.1%   -3.73%    1.25  -14.0%   5/8       820      674  worse
+              top zone 120 min     277098    -3.3%   -3.36%    1.86  -16.0%   5/8 
+base          itinerary 2 h        316424    +0.0%   +0.00%    0.00   +0.0%   0/8      4443     2415  (base)
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+s90           itinerary 2 h        326571    +3.2%   +2.62%    1.58   -3.9%   2/8      5363     2948  worse
+              top zone 120 min     289932    +1.2%   +1.23%    2.50  -16.0%   1/8 
+ns100         itinerary 2 h        328062    +3.7%   +3.45%    1.57   -3.3%   2/8      5258     2658  worse
+              top zone 120 min     278406    -2.8%   -1.62%    2.56  -16.1%   3/8 
+pass2         itinerary 2 h        323612    +2.3%   +1.64%    1.43   -5.4%   2/8      8663     2359  worse
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+best2         itinerary 2 h        329809    +4.2%   +4.21%    0.90   +1.8%   0/8      8663     2359  better
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+twosalt       itinerary 2 h        326875    +3.3%   +3.51%    0.99   +0.8%   0/8      8854     4397  better
+              top zone 120 min     289975    +1.2%   +2.09%    1.68   -8.5%   3/8 
+pass2ns       itinerary 2 h        324353    +2.5%   +2.08%    1.32   -4.1%   2/8      8622     2003  worse
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+best2ns       itinerary 2 h        330677    +4.5%   +4.41%    0.90   +1.0%   0/8      8622     2003  better
+              top zone 120 min     286568    +0.0%   +0.00%    0.00   +0.0%   0/8 
+(8 characters x 5 salts = 40 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork   (mean zone: standard error)
+old                  +0.0%        +0.0%        +0.0%          674       46.0       820      0.82   +-0.00
+base                 +7.4%        -0.0%        +7.6%         2415       45.3      4443      0.54   +-0.15
+s90                 -34.1%      -100.0%        +6.9%         2948       54.8      5363      0.55   +-0.61
+ns100               -34.5%      -100.0%       +14.4%         2658       43.6      5258      0.51   +-1.10
+pass2                +7.4%        -0.0%        +7.6%         2359       43.1      8663      0.27   +-0.15
+best2                +7.4%        -0.0%        +7.6%         2359       43.1      8663      0.27   +-0.15
+twosalt              +7.4%        -0.0%        +7.6%         4397       40.9      8854      0.50   +-0.15
+pass2ns              +7.4%        -0.0%        +7.6%         2003       40.7      8622      0.23   +-0.15
+best2ns              +7.4%        -0.0%        +7.6%         2003       40.7      8622      0.23   +-0.15
