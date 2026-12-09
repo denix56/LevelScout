@@ -211,9 +211,10 @@ local function run(char, overrides, salt, budget)
     if ITIN then
         local t1 = os.clock()
         ns.Zones.itinWork = 0
-        ns.Zones.itinStats = { calls = 0, differs = 0 }
+        ns.Zones.itinStats = { calls = 0, differs = 0, corr = { n = 0, pre = 0, screen = 0 } }
         local it = ns.Zones.Itinerary(state, ctx, ranked)
         out.itinWork, out.itinDiffers = ns.Zones.itinWork, ns.Zones.itinStats.differs
+        out.corr = ns.Zones.itinStats.corr
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
         if os.getenv("SEGS") then -- SEGS=1: one line per run with the itinerary's zones and minutes (travel+stay)
@@ -347,6 +348,11 @@ for i, char in ipairs(CHARACTERS) do
             t.chars, t.ms, t.longest = t.chars + 1, t.ms + mean(mss), math.max(t.longest, mean(longs))
             t.work, t.itinXP, t.itinMs = t.work + mean(works), t.itinXP + mean(itinXP), t.itinMs + mean(itinMs)
             t.itinWork, t.itinDiff = (t.itinWork or 0) + mean(itinW), (t.itinDiff or 0) + mean(itinD)
+            t.corr = t.corr or { n = 0, pre = 0, screen = 0 }
+            for si = 1, #SALTS do
+                local c = runs[si].corr
+                if c then t.corr.n, t.corr.pre, t.corr.screen = t.corr.n + c.n, t.corr.pre + c.pre, t.corr.screen + c.screen end
+            end
             local work = mean(works)
             local ratio = work > 0 and mean(mss) / (work / 1000) or 0
             local flag = (calibration[i] and ratio > 0 and math.abs(ratio / calibration[i] - 1) > 0.2) and "*" or " "
@@ -406,6 +412,8 @@ for ci, config in ipairs(CONFIGS) do
         local cost = string.format("%8.0f %8.0f", t.work / t.chars / 1000, t.ms / t.chars)
         if ITIN then print(string.format("  [%s] itin ms/char %.1f, itin work k/char %.0f, refined winner differs from unrefined in %.2f of %d chars (per salt mean)",
             config[1], t.itinMs / t.chars, (t.itinWork or 0) / t.chars / 1000, t.itinDiff or 0, t.chars)) end
+        if t.corr and t.corr.n > 0 then print(string.format("  [%s] rank correlation with full-fidelity refined XP over %d itinerary calls: pre-refinement %.3f, screen %.3f",
+            config[1], t.corr.n, t.corr.pre / t.corr.n, t.corr.screen / t.corr.n)) end
         local v = ci == BASE and "(base)" or verdict(judged)
         if ITIN then
             print(string.format("%-13s %-17s %9.0f %+7.1f%% %+7.2f%% %7.2f %+6.1f%% %3d/%-2d %s  %s", config[1], "itinerary 2 h", p1.xp, p1.vs, p1.mean, p1.se, p1.worst, p1.worse, t.chars, cost, v))

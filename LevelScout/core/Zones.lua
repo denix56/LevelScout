@@ -649,8 +649,10 @@ Zones.ITINERARY_ROUNDS = 40 -- with ITINERARY_WARM: the later zones start from t
 Zones.KEEP_ITINERARY = 1.05    -- a different order of zones replaces the shown one only when 5% better
 Zones.REFINE_TOP = nil         -- nil/1: only the best order is planned again; n: the best n orders (by the first estimate)
 Zones.REFINE_KEY = "order"     -- "order": one candidate per order of maps; "pair": one per (first, second) zone
+Zones.REFINE_SCREEN = nil      -- nil: off. n: with REFINE_TOP = K, every order is first planned again with n search rounds per later zone; the K best of those get the full ITINERARY_ROUNDS
+Zones.SCREEN_AUDIT = false     -- (bench) also refine every order at full fidelity and record rank correlations in itinStats.corr
 Zones.itinWork = 0             -- (for the bench) work of the later zones' plans, summed over calls
-Zones.itinStats = { calls = 0, differs = 0, refinedWorse = 0 }
+Zones.itinStats = { calls = 0, differs = 0, refinedWorse = 0, corr = { n = 0, pre = 0, screen = 0 } }
 Zones.BUDGET_LATER = false     -- the last zone of an itinerary is planned again for the time it has left (orienteering objective)
 Zones.BUDGET_RANK = nil        -- seconds: every zone ranked is planned for that time budget instead of the generic rate
 Zones.SHORT_IN_HAND = true     -- the zone on screen may be left after less than MIN_STAY: we are in it already
@@ -953,7 +955,8 @@ function Zones.Itinerary(state, ctx, ranked, opts)
         if not planId[plan] then nextId = nextId + 1; planId[plan] = nextId end
         return planId[plan]
     end
-    local function refine(cand)
+    local function refine(cand, rounds)
+        rounds = rounds or Zones.ITINERARY_ROUNDS -- the fidelity: search rounds per later zone
         if not cand or #cand.segments < 2 or not cand.segments[1].leave then return cand end
         local order = {}
         for i, seg in ipairs(cand.segments) do order[i] = seg.map end
@@ -966,7 +969,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             local after
             part()
             -- the same first zone plan, leave step and next zone give the same projected state and re-plan
-            local mkey = prefix .. ":" .. order[depth] .. ((Zones.BUDGET_LATER and depth == #order) and ":b" or "")
+            local mkey = prefix .. ":" .. order[depth] .. ":r" .. tostring(rounds) .. ((Zones.BUDGET_LATER and depth == #order) and ":b" or "")
             local m = memo[mkey]
             local again
             if m then
@@ -977,7 +980,7 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             after.memory = nil -- a projected state never reads or writes the memory
             after.altRate = after.altRate or ctx.altRate
             local cx2 = Zones.Context(after)
-            cx2.searchRounds = Zones.ITINERARY_ROUNDS
+            cx2.searchRounds = rounds
             -- The last zone of the itinerary has H - clock seconds left from the moment it is left
             -- behind. The itinerary reaches step i of the new plan at clock + trip + since(i), where
             -- trip = SWITCH_OVERHEAD + travel to its first stop, and since(i) = t_i - (time the
@@ -1027,6 +1030,46 @@ function Zones.Itinerary(state, ctx, ranked, opts)
             return a.key < b.key
         end)
         local top, bestRef = nil, nil
+        local screen = Zones.REFINE_SCREEN
+        if screen and #cands > topK then
+            -- stage 1: every order, cheaply; stage 2 (below) takes the best topK of them
+            local first, pre = {}, {}
+            for i, c in ipairs(cands) do
+                local r = refine(c, screen)
+                first[i] = { c = c, xp = r and r.xp or c.xp, pre = c.xp, i = i }
+            end
+            if Zones.SCREEN_AUDIT then
+                local full = {}
+                for i, c in ipairs(cands) do local r = refine(c); full[i] = r and r.xp or c.xp end
+                local function rank(v)
+                    local idx = {}
+                    for i = 1, #v do idx[i] = i end
+                    table.sort(idx, function(a, b) if v[a] ~= v[b] then return v[a] > v[b] end return a < b end)
+                    local out = {}
+                    for k, i in ipairs(idx) do out[i] = k end
+                    return out
+                end
+                local function spearman(a, b)
+                    local ra, rb, n, d2 = rank(a), rank(b), #a, 0
+                    if n < 3 then return nil end
+                    for i = 1, n do d2 = d2 + (ra[i] - rb[i]) ^ 2 end
+                    return 1 - 6 * d2 / (n * (n * n - 1))
+                end
+                local a, b = {}, {}
+                for i, f in ipairs(first) do a[i], b[i] = f.pre, f.xp end
+                local cp, cs = spearman(a, full), spearman(b, full)
+                if cp and cs then
+                    local cr = Zones.itinStats.corr
+                    cr.n, cr.pre, cr.screen = cr.n + 1, cr.pre + cp, cr.screen + cs
+                end
+            end
+            table.sort(first, function(a, b)
+                if a.xp ~= b.xp then return a.xp > b.xp end
+                return a.i < b.i
+            end)
+            cands = {}
+            for i = 1, math.min(topK, #first) do cands[i] = first[i].c end
+        end
         for i = 1, math.min(topK, #cands) do
             local r = refine(cands[i])
             if r and #r.segments >= 2 and single and r.xp > single.xp and (not bestRef or r.xp > bestRef.xp) then
