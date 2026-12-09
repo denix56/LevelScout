@@ -1,0 +1,85 @@
+DUMP Elwynn, Goldshire | rank: 1429[9030] > 1438[7698] > 1426[6962] | itin: 1429(9221) -> 2521(6615)
+DUMP Westfall, Sentinel Hill | rank: 1439[12946] > The Hall of Thanes[12378] > 1436[11759] | itin: 1433(7076) -> The Hall of Thanes(12378) -> 1432(2575)
+DUMP Redridge, Lakeshire | rank: 1440[18131] > 1437[17833] > 1433[16529] | itin: 1440(25120) -> 1437(9247)
+DUMP Duskwood, Darkshire | rank: Gnomeregan[34346] > City of Dalaran[29932] > 1437[25891] | itin: Gnomeregan(48190) -> 1431(8782)
+DUMP Hillsbrad, Southshore | rank: 1424[29861] > City of Dalaran[26090] > 1443[25955] | itin: 1424(55360)
+DUMP Tanaris, Gadgetzan | rank: 1417[30616] > 1434[29051] > 1418[27546] | itin: 1418(36256) -> 1417(21926)
+DUMP Barrens, Crossroads | rank: 1413[11471] > 1421[10753] > 2521[9065] | itin: 1421(20892)
+DUMP Hillsbrad, Tarren Mill | rank: 1424[25022] > Shadowfang Keep[17439] > 1442[12576] | itin: 1424(39865)
+DUMP Elwynn, Goldshire | rank: 1429[10651] > 1426[9146] > 1438[9030] | itin: 1429(17781)
+DUMP Westfall, Sentinel Hill | rank: 1439[13969] > 1433[12755] > The Hall of Thanes[12378] | itin: The Hall of Thanes(12378) -> 1433(13733)
+DUMP Redridge, Lakeshire | rank: 1433[20099] > 1440[18449] > 1437[17835] | itin: 1433(23907) -> 1437(13086)
+DUMP Duskwood, Darkshire | rank: 1437[37831] > Gnomeregan[34346] > City of Dalaran[29932] | itin: Gnomeregan(48190) -> 1437(10769)
+DUMP Hillsbrad, Southshore | rank: 1424[30957] > 1443[29991] > City of Dalaran[26090] | itin: 1424(55360)
+DUMP Tanaris, Gadgetzan | rank: 1434[36593] > 1417[33463] > 1446[28433] | itin: 1434(54170)
+DUMP Barrens, Crossroads | rank: 1413[12165] > 1421[11392] > 2521[9830] | itin: 1413(20796)
+DUMP Hillsbrad, Tarren Mill | rank: 1424[25385] > Shadowfang Keep[17439] > 1440[13219] | itin: 1424(38298)
+DUMP Elwynn, Goldshire | rank: 1429[12828] > 1426[7535] > 1438[7089] | itin: 1426(16033)
+DUMP Westfall, Sentinel Hill | rank: The Hall of Thanes[12388] > 1433[11415] > 1439[11323] | itin: The Hall of Thanes(12378) -> 1433(13733)
+DUMP Redridge, Lakeshire | rank: 1433[17695] > 1437[15366] > 1440[15155] | itin: 1433(23907) -> 1437(13086)
+DUMP Duskwood, Darkshire | rank: 1437[33545] > 1431[27220] > Gnomeregan[26385] | itin: Gnomeregan(48190) -> 1437(10769)
+DUMP Hillsbrad, Southshore | rank: 1424[28528] > 1443[28215] > 1416[25964] | itin: 1424(29861) -> 1443(25544)
+DUMP Tanaris, Gadgetzan | rank: 1446[241805] > 1445[34098] > 1417[31734] | itin: 1434(43721) -> 1417(22891)
+DUMP Barrens, Crossroads | rank: 1413[12143] > 1421[9869] > 2521[8398] | itin: 1413(2790) -> 1421(19010)
+DUMP Hillsbrad, Tarren Mill | rank: 1424[21931] > Shadowfang Keep[11191] > 1442[9545] | itin: 1424(38298)
+DUMP Elwynn, Goldshire | rank: 1429[19010] > 1426[8294] > 1438[7684] | itin: 1426(17218)
+DUMP Westfall, Sentinel Hill | rank: The Hall of Thanes[13739] > 1433[12336] > 1439[12253] | itin: The Hall of Thanes(12378) -> 1432(3925) -> 1433(6402)
+DUMP Redridge, Lakeshire | rank: 1433[28713] > 1440[16762] > 1437[16418] | itin: 1440(26870) -> 1437(8457)
+DUMP Duskwood, Darkshire | rank: 1437[37337] > Gnomeregan[30246] > 1431[27924] | itin: Gnomeregan(42390) -> 1437(14382)
+DUMP Hillsbrad, Southshore | rank: 1424[31693] > 1443[30812] > 1416[27148] | itin: 1424(55360)
+DUMP Tanaris, Gadgetzan | rank: 1446[303209] > 1445[40578] > 1434[39102] | itin: 1445(19230) -> 1434(22301) -> 1417(28562)
+DUMP Barrens, Crossroads | rank: 1413[12151] > 1421[10603] > 2521[9069] | itin: 1421(22399)
+DUMP Hillsbrad, Tarren Mill | rank: 1424[23643] > Shadowfang Keep[14082] > 1442[11288] | itin: 1424(37988)
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1254     40.5     2273     0.55      15836      554
+                             base            +31.4%   +19.2%   +10.1%    +18.0%      6111     38.6     9900     0.62      17781        4
+                             gr7200          +42.1%    +5.7%   -19.4%    +42.1%      6267     37.9     9900     0.63      16033        2
+                             ga14400        +110.5%   +31.6%    -2.9%   +110.5%      6550     38.4    10086     0.65      17218        5
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       820     34.0     1203     0.68*     22029      375
+                             base            +15.7%    +5.5%    +0.0%     +7.9%      3557     40.9     6423     0.55      26111      207
+                             gr7200           +8.1%    -4.7%   -22.6%     -4.3%      3620     40.2     6423     0.56      26111      229
+                             ga14400         +11.9%    +3.6%   -10.5%     +6.1%      3918     39.9     6523     0.60      22705      676
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       401     40.4      389     1.03*     34367      304
+                             base            +21.6%    +5.1%    +0.0%    +10.9%      1103     39.8     2841     0.39      36993      269
+                             gr7200           +7.1%   -14.8%   -29.3%     -2.4%      1159     44.0     2841     0.41      36993      285
+                             ga14400         +73.7%    +2.3%   -15.5%    +58.4%      1030     41.9     2866     0.36      35327      436
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       483     32.8      505     0.96*     56972       93
+                             base            +46.1%   +11.6%    +0.0%    +10.1%      1223     37.3     2572     0.48      58959      215
+                             gr7200          +37.7%    -5.7%   -31.4%     -2.3%      1188     39.9     2572     0.46      58959      229
+                             ga14400         +44.2%    +8.0%   -16.6%     +8.7%      1156     38.6     2651     0.44      56772      230
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       428     40.9      475     0.90*     55360      199
+                             base            +15.6%    +4.0%    +0.0%     +3.7%      1470     34.9     3132     0.47      55360        3
+                             gr7200          +25.5%    -9.0%   -33.5%     -4.5%      1478     33.7     3132     0.47      55405      215
+                             ga14400         +31.2%    +1.8%   -17.8%     +6.1%      1293     34.4     2835     0.46      55360       15
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       428     40.2      365     1.17*     58182       63
+                             base            +26.0%    +6.9%    +0.0%    +19.5%      1019     44.8     2296     0.44      54170       96
+                             gr7200         +824.5%  +118.3%   -33.7%   +689.8%      1047     41.6     2296     0.46      66612      129
+                             ga14400       +1059.3%  +167.8%   -17.7%   +890.3%      1072     39.1     2414     0.44      70093      472
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       771     31.7     1171     0.66*     20892        4
+                             base            +16.2%    +7.5%    +0.9%     +6.1%      3555     38.1     7123     0.50      20796      262
+                             gr7200           +5.9%    -5.3%   -17.0%     +5.9%      3675     35.8     7123     0.52      21800      170
+                             ga14400          +5.9%    +0.3%    -8.7%     +5.9%      3956     31.8     7001     0.57      22399      130
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%       360     27.2      178     2.02*     39865        3
+                             base            +12.6%    +2.6%    +0.0%     +1.4%       757     26.9     1478     0.51      38298        1
+                             gr7200         +184.3%    +8.8%   -35.8%    -12.4%       732     26.0     1478     0.50      38298        1
+                             ga14400        +196.3%   +22.5%   -19.2%     -5.5%       733     27.2     1492     0.49      37988        2
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+old           itinerary 2 h        303503    -1.6%   -3.14%    2.74  -15.6%   4/8       820      618  worse
+              top zone 120 min     277098    -2.3%   -3.26%    3.75  -25.9%   4/8 
+base          itinerary 2 h        308468    +0.0%   +0.00%    0.00   +0.0%   0/8      4471     2349  (base)
+              top zone 120 min     283557    +0.0%   +0.00%    0.00   +0.0%   0/8 
+gr7200        itinerary 2 h        320211    +3.8%   +2.26%    3.29   -9.8%   1/8      4471     2396  worse
+              top zone 120 min     259714    -8.4%  -10.37%    4.97  -33.6%   4/8 
+ga14400       itinerary 2 h        317862    +3.0%   +1.48%    4.47  -13.0%   5/8      4483     2464  worse
+              top zone 120 min     254252   -10.3%  -12.57%    6.01  -37.1%   6/8 
+(8 characters x 1 salts = 8 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork
+old                  +0.0%        +0.0%        +0.0%          618       40.9       820      0.75
+base                 +7.3%        +0.0%        +9.7%         2349       44.8      4471      0.53
+gr7200              +11.4%       -35.8%       +89.0%         2396       44.0      4471      0.54
+ga14400             +29.5%       -19.2%      +135.1%         2464       41.9      4483      0.55
