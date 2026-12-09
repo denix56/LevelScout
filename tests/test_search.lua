@@ -651,6 +651,23 @@ H.suite("Search", function()
         eq(table.concat(again.order, " "), table.concat(on.order, " "), "the same plan every time")
     end)
 
+    test("gates: with joint insertion no round ends before a quest's level, never below the unsearched plan, the same plan twice", function()
+        local settings = { ["Planner.JOINT_INSERT"] = true }
+        local on = plan(settings, 30, { who = MAGE, zone = 1433, trace = true })
+        local zero, rounds = 0, 0
+        for _, f in ipairs(on.trace) do
+            if f.round then
+                rounds = rounds + 1
+                if f.score == 0 then zero = zero + 1 end
+            end
+        end
+        ok(rounds > 0, "rounds were traced")
+        eq(zero, 0, "every round's route has its quests after their levels")
+        ok(on.plainScore and on.score >= on.plainScore - 1e-9, "never below the unsearched plan")
+        local again = plan(settings, 30, { who = MAGE, zone = 1433 })
+        eq(table.concat(again.order, " "), table.concat(on.order, " "), "the same plan every time")
+    end)
+
     test("gates: quests taken out for a level are not credited to the removal", function()
         local ns = data()
         local S = ns.Search

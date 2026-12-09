@@ -1042,9 +1042,9 @@ H.suite("Planning yields (real data)", function()
             end)
             local ok, result
             repeat ok, result = coroutine.resume(co) until not ok or coroutine.status(co) == "dead"
-            for path, v in pairs(saved) do
+            for path in pairs(settings) do -- (also a setting that was nil before: `saved` has no entry for it)
                 local mod, key = path:match("^(%a+)%.(.+)$")
-                ns[mod][key] = v
+                ns[mod][key] = saved[path]
             end
             return ok, result, yields
         end
@@ -1058,6 +1058,7 @@ H.suite("Planning yields (real data)", function()
             { ["Search.STREAM"] = "rounds" },
             { ["Planner.GOAL"] = "surplus" },
             { ["Planner.GOAL"] = "surplus", ["Planner.NEAR_K"] = 6, ["Search.ACCEPT"] = "rrt", ["Zones.REUSE"] = true },
+            { ["Planner.REORDER_K"] = 6, ["Search.REORDER_BEST"] = true },
         }) do
             local names = {}
             for k, v in pairs(settings) do names[#names + 1] = k .. "=" .. tostring(v) end

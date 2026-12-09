@@ -48,6 +48,9 @@ Search.ARM_STATS = false      -- bench/debug: per removal and strength, rounds, 
 Search.MEND_GATES = true      -- after a round's removal, a quest left before the level it needs goes out too (with
                               -- its follow-ups), so the repair can put it back only where its level is reached;
                               -- false = as before (the round's route scored 0 and was undone). A fix, not a bench pick.
+Search.REORDER_BEST = false   -- a round with a new best route: the whole route reordered (R:reorder, REORDER_BEST_K), kept when
+                              -- the search's own numbers rise; draws no random numbers
+Search.REORDER_BEST_K = 4
 
 local function stopsOf(m)
     local nodes = {}
@@ -719,6 +722,16 @@ function Search.Run(sc)
         elseif obj > cur.obj + 1e-9 * ev:scale(cur.obj) then kind = "better"
         elseif Search.Accept(Search.ACCEPT, obj, cur.obj, best.obj, round, sc.rounds, ev) then kind = "kept"
         else kind = "rejected" end
+        if kind == "best" and Search.REORDER_BEST and ev.mode ~= "seam" then
+            local obj0 = obj
+            if r:reorder(Search.REORDER_BEST_K or 4, sc.overhead, sc.checkpoint, function()
+                local o, w = ev:eval()
+                if o < obj0 then return nil end -- (Dinkelbach: the round's number must not fall either)
+                return w
+            end) then
+                obj, worth, memo = ev:eval()
+            end
+        end
         if kind == "best" then sinceBest = 0 else sinceBest = sinceBest + 1 end
         local restart = Search.RESTART_AFTER and sinceBest > 0 and sinceBest % Search.RESTART_AFTER == 0
         if sc.frame then

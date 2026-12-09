@@ -52,7 +52,12 @@ Planner.REGRET_CAP = 600       -- seconds: the most one stop counts as losing wh
 Planner.VALUE_CACHE = true     -- remember each stop's value and the route's level-up profile (a pure speed-up: same plans)
 Planner.NEAR_SCOPE = "search"  -- where NEAR_K applies: "search" = only the repairs inside the search's rounds, "all" = everywhere
 Planner.NEAR_K = nil           -- try only the places next to a stop's K nearest route stops (nil or 0 = every place)
+Planner.JOINT_INSERT = false   -- a quest's new stops (accept, new camps, turn-in) placed together at the least added
+                               -- travel (R:addJoint): true = every insertion, "search" = only the repairs inside the
+                               -- search's rounds; false = one after another, each at its cheapest place (as before)
 Planner.EXACT_WINDOW = 8       -- stops in a row put in their best possible order at a time (0 = none)
+Planner.REORDER_K = nil        -- tidy-up, after the exact windows: the whole route in its best order where no stop passes one
+                               -- at least this many places away (R:reorder); nil or 0 = off
 Planner.GOAL = "rate"          -- what a route is worth: "rate" = its best XP-so-far / time-so-far (time floored at MIN_HORIZON,
                                -- plus a small tail term); "surplus" = its XP over what the next-best option would have made
                                -- in the same time (max over leaving points of XP(k) - R * time(k); see ctx.altRate)
@@ -845,6 +850,219 @@ function R:add(m, private, undo)
     return added + d + (m.border and 0 or Cost.INTERACT_SECONDS * self.talk), gain, regret + g
 end
 
+-- Add a quest with its new stops placed together (Planner.JOINT_INSERT; same arguments and results
+-- as R:add). R:add puts the accept at its cheapest place, then each new camp, then the turn-in, so an
+-- accept that is cheapest alone can leave the turn-in a poor place or none. Here the new stops are
+-- one sequence, accept, new camps, turn-in, and the route as it stands is cut into gaps (gap q is
+-- "after route index q", as R:best's p). Every stop keeps the range R:bounds gives it on that route
+-- (the order rules towards stops already in it); the rules among the quest's own stops become: gaps
+-- never decrease along the sequence, and stops in one gap follow each other in sequence order.
+-- A layer per stop keeps, for each gap, the least travel added so far with the gap still open (F:
+-- the next stop may follow in the same gap) and with it closed (C: the way on to the next route stop
+-- is paid), so a chain a -> s1 -> s2 -> b is priced exactly. The next layer reads the best closed
+-- cost of an earlier gap as a running minimum, so a layer costs one pass over its range. With two
+-- new camps both orders are tried. The level a quest needs does not move while it goes in (every
+-- new stop goes after that index), so it is looked at once, on the route as it is.
+-- Left to R:add: only a turn-in new (the same either way), more than two new camps, NEAR_K in use,
+-- and the way across a border (`cross`).
+-- Regret: for each stop, its second-best place alone minus its best (capped), as R:best returns it.
+
+-- Layer i for every gap q of stop i: F = least travel added by stops 1..i with stop i in q, gap open;
+-- C = the same with the gap closed; from = where stop i - 1 went. Returns J*, the last stop's gap, regret.
+local function jointPass(self, js, M)
+    local route, memo, tt = self.route, self.memo, self.tt
+    local seq, lo, hi = js.seq, js.lo, js.hi
+    local cap = Planner.REGRET_CAP
+    local regret, J, qJ = 0, huge, nil
+    for i = 1, M do
+        local s = seq[i]
+        local sn = s.n
+        local F, C, from = js.F[i], js.C[i], js.from[i]
+        local l, h = lo[i], hi[i]
+        self.work = self.work + (h - l + 1)
+        local F0, C0, link, ph, p, X, Xp
+        if i > 1 then
+            local a = seq[i - 1]
+            link = memo[a.n * 65536 + sn]
+            if link == nil then link = tt(self, a, s) end
+            F0, C0, ph = js.F[i - 1], js.C[i - 1], hi[i - 1]
+            p, X = lo[i - 1], huge
+        end
+        local best1, best2 = huge, huge
+        for q = l, h do
+            local a, b = route[q], route[q + 1]
+            local an = a.n * 65536
+            local e = memo[an + sn]
+            if e == nil then e = tt(self, a, s) end
+            local x, y
+            if b then
+                local bn = b.n
+                x = memo[sn * 65536 + bn]; if x == nil then x = tt(self, s, b) end
+                y = memo[an + bn];         if y == nil then y = tt(self, a, b) end
+            end
+            local d = b and (e + x - y) or e           -- the stop alone here (its regret, as R:best)
+            if d < best1 then best1, best2 = d, best1 elseif d < best2 then best2 = d end
+            local f, w = e, nil
+            if i > 1 then
+                while p < q and p <= ph do              -- the stop before it, in an earlier gap
+                    local c = C0[p]
+                    if c < X then X, Xp = c, p end
+                    p = p + 1
+                end
+                f, w = huge, nil
+                if q <= ph then f, w = F0[q] + link, q end -- right after it, in this gap
+                local v = X + e
+                if v < f then f, w = v, Xp end
+            end
+            F[q], from[q] = f, w
+            local c = b and (f + x - y) or f
+            C[q] = c
+            if i == M and c < J then J, qJ = c, q end
+        end
+        regret = regret + min(best2 - best1, cap)
+    end
+    return J, qJ, regret
+end
+
+function R:addJoint(m, private, undo)
+    if self.cross then return self:add(m, private, undo) end                -- the way across a border
+    local K = Planner.NEAR_SCOPE == "all" and Planner.NEAR_K or self.nearK
+    if K and K > 0 then return self:add(m, private, undo) end              -- nearby places only
+    local js = self.jointScratch
+    if not js then
+        js = { seq = {}, lo = {}, hi = {}, gap = {}, bseq = {}, wKey = {}, wTask = {}, wNode = {}, wLo = {}, wHi = {},
+            F = { {}, {}, {}, {} }, C = { {}, {}, {}, {} }, from = { {}, {}, {}, {} } }
+        self.jointScratch = js
+    end
+    local pos, tasks = self.pos, m.tasks
+    local joinAt = self.joinAt
+    if not joinAt then joinAt = {}; self.joinAt = joinAt end
+    local wKey, wTask, wNode, wLo, wHi = js.wKey, js.wTask, js.wNode, js.wLo, js.wHi
+    local nJoins, nNew, minJ, maxJ = #tasks, 0, nil, nil
+    for k = 1, nJoins do                                   -- as R:add, plus the distinct new keys
+        local task = tasks[k]
+        local key = private and (task.key .. "#" .. m.id) or task.key
+        local node = self.taskNodes[key]
+        local at = node and pos[node]
+        if at then
+            joinAt[k] = node
+            if not minJ or at < minJ then minJ = at end
+            if not maxJ or at > maxJ then maxJ = at end
+        else
+            joinAt[k] = key
+            local seen = false
+            for j = 1, nNew do if wKey[j] == key then seen = true; break end end
+            if not seen then nNew = nNew + 1; wKey[nNew], wTask[nNew] = key, task end
+        end
+    end
+    local M = (m.pickup and 1 or 0) + nNew + 1
+    if M == 1 or nNew > 2 then return self:add(m, private, undo) end      -- (nothing done yet)
+    -- the level index and the joined camps' check come before any setReqs, which would change the profile
+    local g0
+    local g = self.gated and (m.gate or 0) or 0
+    if g > 0 then g0 = self:gateIndex(g); if not g0 then return nil end end
+    if m.gate and minJ then
+        local at = (g == m.gate) and g0 or self:gateIndex(m.gate)
+        if not at or minJ <= at then return nil end
+    end
+    m.W = {}
+    local nP, loP, hiP
+    if m.pickup then
+        nP = m.nodeP or self:node("P", m.pickup)
+        m.nodeP, nP.quest = nP, m
+        loP, hiP = self:bounds(nP, true)
+        if g0 and g0 > loP then loP = g0 end
+        if minJ and minJ - 1 < hiP then hiP = minJ - 1 end
+        if loP > hiP then return nil end
+    end
+    for j = 1, nNew do
+        local key, task = wKey[j], wTask[j]
+        local node = self.nodeCache[key] or self:node("W", task.loc, key)
+        self.nodeCache[key] = node
+        node.mob = task.kills ~= nil
+        local list = {}                                   -- every task of the quest at this camp, task order
+        for k = 1, nJoins do
+            if joinAt[k] == key then
+                local t = tasks[k]
+                local req = t.req
+                if not req or req.quest ~= m then req = { quest = m, task = t }; t.req = req end
+                list[#list + 1] = req
+            end
+        end
+        self:setReqs(node, list)
+        if task.kind == "dungeon" then node.dungeon, self.runNode = true, node end
+        local lo, hi = self:bounds(node, true)
+        if g0 and g0 > lo then lo = g0 end
+        if lo > hi then return nil end
+        wNode[j], wLo[j], wHi[j] = node, lo, hi
+    end
+    local nT = m.nodeT or self:node("T", m.turnin)
+    m.nodeT, nT.quest = nT, m
+    local loT, hiT = self:bounds(nT, true)
+    if g0 and g0 > loT then loT = g0 end
+    if maxJ and maxJ > loT then loT = maxJ end
+    if loT > hiT then return nil end
+    local seq, lo, hi, gap, bseq, from = js.seq, js.lo, js.hi, js.gap, js.bseq, js.from
+    local bestJ, bestRegret = huge, 0
+    for order = 1, (nNew == 2) and 2 or 1 do
+        local i = 0
+        if nP then i = 1; seq[1], lo[1], hi[1] = nP, loP, hiP end
+        for j = 1, nNew do
+            local w = order == 2 and 3 - j or j
+            i = i + 1
+            seq[i], lo[i], hi[i] = wNode[w], wLo[w], wHi[w]
+        end
+        seq[M], lo[M], hi[M] = nT, loT, hiT
+        for k = 2, M do if lo[k] < lo[k - 1] then lo[k] = lo[k - 1] end end
+        for k = M - 1, 1, -1 do if hi[k] > hi[k + 1] then hi[k] = hi[k + 1] end end
+        local fits = true
+        for k = 1, M do if lo[k] > hi[k] then fits = false; break end end
+        if fits then
+            local J, q, regret = jointPass(self, js, M)
+            if J < bestJ then
+                bestJ, bestRegret = J, regret
+                for k = M, 1, -1 do
+                    gap[k], bseq[k] = q, seq[k]
+                    if k > 1 then q = from[k][q] end
+                end
+            end
+        end
+    end
+    if bestJ == huge then return nil end
+    local added, gain = 0, m.xp or 0
+    for k = 1, nJoins do
+        local at = joinAt[k]
+        if type(at) == "table" then
+            local t = tasks[k]
+            local req = t.req
+            if not req or req.quest ~= m then req = { quest = m, task = t }; t.req = req end
+            local s0, x0 = self:value(at, nil, 0)
+            self:addReq(at, req)
+            local s1, x1 = self:value(at, nil, 0)
+            added, gain = added + s1 - s0, gain + x1 - x0
+            undo[#undo + 1] = { "req", at }
+            m.W[#m.W + 1] = at
+        else
+            for j = 1, nNew do if wKey[j] == at then m.W[#m.W + 1] = wNode[j]; break end end
+        end
+    end
+    for j = 1, nNew do
+        self.taskNodes[wKey[j]] = wNode[j]
+        undo[#undo + 1] = { "node", wNode[j], wKey[j] }
+    end
+    if nP then undo[#undo + 1] = { "node", nP } end
+    undo[#undo + 1] = { "node", nT }
+    m.P, m.T = nP, nT
+    for k = 1, M do self:place(bseq[k], gap[k] + k - 1) end
+    added = added + bestJ
+    if nP then added = added + Cost.INTERACT_SECONDS * self.talk end
+    for j = 1, nNew do
+        local s, x = self:value(wNode[j], nil, 0)
+        added, gain = added + s, gain + x
+    end
+    return added + (m.border and 0 or Cost.INTERACT_SECONDS * self.talk), gain, bestRegret
+end
+
 function R:rollback(m, undo)
     for i = #undo, 1, -1 do
         local u = undo[i]
@@ -864,9 +1082,13 @@ function R:try(m, commit)
     -- the level-up profile worked out for it) back, so the next trial need not work it out again.
     local v0 = self.version
     self.tryV = v0
+    local J = Planner.JOINT_INSERT
+    local joint = J == true or (J == "search" and self.jointOn)
     for attempt = 1, m.dungeon and 1 or 2 do -- a dungeon is run once: its quests never get a stop of their own
         local undo = {}
-        local added, gain, regret = self:add(m, attempt == 2, undo)
+        local added, gain, regret
+        if joint then added, gain, regret = self:addJoint(m, attempt == 2, undo)
+        else added, gain, regret = self:add(m, attempt == 2, undo) end
         if added then
             if commit then
                 self.routed[m] = true
@@ -1170,6 +1392,7 @@ local function mustPrecede(a, b)
     end
     return false
 end
+Planner.MustPrecede = mustPrecede
 
 --- Does the route keep every order rule? (A safeguard, and for tests.)
 function R:valid()
@@ -1357,6 +1580,251 @@ function R:exactWindows(size, overhead, checkpoint)
         self:reindex(i)
         i = i + step
     end
+end
+
+---------------------------------------------------------------------------------------------
+-- Whole-route reorder (Balas & Simonetti 2001)
+---------------------------------------------------------------------------------------------
+-- The best order of the whole route among those in which a stop at least k places before another
+-- stays before it (so no stop moves more than k - 1 places), in one pass over the route:
+-- (k + 1) 2^(k - 2) states per place filled, at most k moves out of each. A state after L stops are
+-- placed (route indices 2 .. L + 1): a = the first stop of the present order not placed yet
+-- (everything before it is, nothing from a + k on is); mask = which of a + 1 .. a + k - 1 are placed
+-- (bit b - 1 for a + b), so a = L + 2 - #mask; o = the stop placed last, j = a + o - k. Each state
+-- keeps the quickest seconds to it and its XP (fixed by the set placed, rested pool included); stops
+-- are valued at the level the present route has before them.
+
+local bsTables = {} -- k -> state tables (built at once, never changed: shared by every route)
+local function bsTable(k)
+    local t = bsTables[k]
+    if t then return t end
+    local K2, nm = 2 * k, 2 ^ (k - 1)
+    local pow, has, pop, run, down = {}, {}, {}, {}, {}
+    for b = 1, k - 1 do pow[b] = 2 ^ (b - 1) end
+    for mask = 0, nm - 1 do
+        local rest, c = mask, 0
+        for b = k - 1, 1, -1 do
+            local on = rest >= pow[b]
+            if on then rest, c = rest - pow[b], c + 1 end
+            has[mask * k + b] = on
+        end
+        pop[mask] = c
+        local r = 0
+        while r < k - 1 and has[mask * k + r + 1] do r = r + 1 end
+        run[mask], down[mask] = r, floor(mask / 2 ^ (r + 1))
+    end
+    local idOf, maskOf, offOf, n = {}, {}, {}, 0
+    for mask = 0, nm - 1 do
+        for o = 0, K2 - 1 do
+            local ok
+            if o > k then ok = has[mask * k + o - k]
+            elseif o < k then ok = mask < 2 ^ (o - 1) -- (o = 0: mask 0 only)
+            else ok = false end
+            if ok then
+                n = n + 1
+                idOf[mask * K2 + o], maskOf[n], offOf[n] = n, mask, o
+            end
+        end
+    end
+    t = { K2 = K2, n = n, pow = pow, has = has, pop = pop, run = run, down = down, idOf = idOf, maskOf = maskOf, offOf = offOf }
+    bsTables[k] = t
+    return t
+end
+
+-- One pass from layer q (its states in s.d1/x1/k1, the others at huge) to the last layer. With
+-- wantPeak, also the state of the best rate (surplus goal: XP - R * time) whose last stop pays.
+local function bsPass(self, s, q, wantPeak)
+    local T, k, n, M = s.tab, s.k, s.n, s.M
+    local Sc, K2, pow, has, pop, run, down = T.n, T.K2, T.pow, T.has, T.pop, T.run, T.down
+    local idOf, maskOf, offOf = T.idOf, T.maskOf, T.offOf
+    local band, W, gain, kill, gate = s.band, 3 * k, s.gain, s.kill, s.gate
+    local pf, pt, pl, par = s.pf, s.pt, s.pl, s.par
+    local gated, ups, pool = s.gated, self.ups, self.restedBonus
+    local T0, H, goalR = s.T0, Planner.MIN_HORIZON, self.goalR
+    local d1, x1, k1, d2, x2, k2 = s.d1, s.x1, s.k1, s.d2, s.x2, s.k2
+    local pkL, pkId, pkKey, pkD, pkX, pkK
+    for L = q, M do
+        if wantPeak and L >= 1 then
+            for id = 1, Sc do
+                local d = d1[id]
+                if d < huge then
+                    local j = L + 2 - pop[maskOf[id]] + offOf[id] - k
+                    if gain[j] > 0 then
+                        local xp, t = x1[id] + min(pool, k1[id]), T0 + d
+                        local key = goalR and (xp - goalR * t) or xp / max(t, H)
+                        if not pkKey or key > pkKey + 1e-9 * abs(pkKey) then
+                            pkL, pkId, pkKey, pkD, pkX, pkK = L, id, key, d, x1[id], k1[id]
+                        end
+                    end
+                end
+            end
+        end
+        if L == M then break end
+        local base, steps = L * Sc, 0 -- parents of layer L + 1 at par[L * Sc + id]
+        for id = 1, Sc do d2[id], par[base + id] = huge, 0 end
+        for id = 1, Sc do
+            local d = d1[id]
+            if d < huge then
+                local mask, o = maskOf[id], offOf[id]
+                local a = L + 2 - pop[mask]
+                local j = a + o - k
+                local xr, kr, mk, row = x1[id], k1[id], mask * k, j * W + k - j
+                local lv = 0
+                if gated then
+                    local xp = xr + min(pool, kr)
+                    while ups[lv + 1] and xp >= ups[lv + 1] do lv = lv + 1 end
+                end
+                for b = 0, k - 1 do
+                    local c = a + b
+                    if c > n then break end
+                    if b == 0 or not has[mk + b] then
+                        steps = steps + 1
+                        local fine = gate[c] <= lv
+                        if fine then
+                            for e = pf[c], pt[c] do
+                                local x = pl[e]
+                                if x >= a and (x == a or not has[mk + x - a]) then fine = false; break end
+                            end
+                        end
+                        if fine then
+                            local m2, o2
+                            if b == 0 then m2, o2 = down[mask], k - 1 - run[mask]
+                            else m2, o2 = mask + pow[b], k + b end
+                            local id2 = idOf[m2 * K2 + o2]
+                            local nd = d + band[row + c]
+                            if nd < d2[id2] then
+                                d2[id2], x2[id2], k2[id2], par[base + id2] = nd, xr + gain[c], kr + kill[c], id
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        d1, d2, x1, x2, k1, k2 = d2, d1, x2, x1, k2, k1
+        self.work = self.work + steps + Sc
+        if s.checkpoint then s.checkpoint() end
+    end
+    s.d1, s.d2, s.x1, s.x2, s.k1, s.k2 = d1, d2, x1, x2, k1, k2
+    local bestId, bestD = nil, huge
+    for id = 1, Sc do if d1[id] < bestD then bestId, bestD = id, d1[id] end end
+    return bestId, pkL, pkId, pkD, pkX, pkK
+end
+
+-- order[from + 1 .. L]: the stops placed on the way to state `id` of layer L (route indices).
+local function bsTrace(s, order, L, id, from)
+    local T, k = s.tab, s.k
+    local Sc, pop, maskOf, offOf, par = T.n, T.pop, T.maskOf, T.offOf, s.par
+    while L > from do
+        order[L] = L + 2 - pop[maskOf[id]] + offOf[id] - k
+        id = par[(L - 1) * Sc + id]
+        L = L - 1
+    end
+end
+
+--- The orders R:reorder tries, the route unchanged: quick (the quickest way through) and peak (the best
+--- rate soonest, under the surplus goal XP - R x time, then the quickest finish; nil when that is quick).
+--- Each is order[1 .. M] of present route indices, order[L] being the stop for index L + 1 (M = #route - 1).
+--- nil when there are fewer than two stops to move or no way through.
+function R:reorderOrders(k, overhead, checkpoint)
+    local route = self.route
+    local n = #route
+    local M = n - 1
+    k = min(k, M, 10)
+    if k < 2 then return nil end
+    local T = bsTable(k)
+    local Sc = T.n
+    local s = self.reorderScratch
+    if not s then
+        s = { band = {}, par = {}, d1 = {}, d2 = {}, x1 = {}, x2 = {}, k1 = {}, k2 = {}, gain = {}, kill = {},
+            serv = {}, gate = {}, pf = {}, pt = {}, pl = {}, o1 = {}, o2 = {}, orig = {} }
+        self.reorderScratch = s
+    end
+    s.tab, s.k, s.n, s.M, s.T0, s.gated, s.checkpoint = T, k, n, M, overhead or 0, self.gated, checkpoint
+    local after = self:profile()
+    local gain, kill, serv, gate = s.gain, s.kill, s.serv, s.gate
+    for i = 2, n do
+        local node = route[i]
+        local sec, x = self:value(node, nil, after[i - 1])
+        serv[i], gain[i], kill[i] = sec, x, node.kind == "W" and x or 0
+        gate[i] = self.gated and gateOf(node) or 0
+    end
+    local band, W = s.band, 3 * k -- from j to c (c - j in 1 - k .. 2k - 1): travel, then the work at c
+    for j = 1, n do
+        local a, row = route[j], j * W + k - j
+        for c = max(2, j - k + 1), min(n, j + 2 * k - 1) do
+            if c ~= j then band[row + c] = self:tt(a, route[c]) + serv[c] end
+        end
+        if checkpoint then checkpoint() end
+    end
+    local pf, pt, pl, np = s.pf, s.pt, s.pl, 0 -- for stop c: the stops less than k before it that must come first
+    for c = 2, n do
+        pf[c] = np + 1
+        local node = route[c]
+        for x = max(2, c - k + 1), c - 1 do
+            if mustPrecede(route[x], node) then np = np + 1; pl[np] = x end
+        end
+        pt[c] = np
+    end
+    self.work = self.work + n * (W + k)
+    local d1 = s.d1
+    for id = 1, Sc do d1[id] = huge end
+    local id0 = T.idOf[k - 1] -- nothing placed, the start last
+    d1[id0], s.x1[id0], s.k1[id0] = 0, 0, 0
+    local qId, pkL, pkId, pkD, pkX, pkK = bsPass(self, s, 0, true)
+    if not qId then return nil end
+    local quick, peak = s.o1, nil
+    bsTrace(s, quick, M, qId, 0) -- (before pass 2: it writes over the later layers' parents)
+    if pkL == M then
+        if pkId ~= qId then peak = s.o2; bsTrace(s, peak, M, pkId, 0) end
+    elseif pkL then
+        peak = s.o2
+        bsTrace(s, peak, pkL, pkId, 0)
+        d1 = s.d1
+        for id = 1, Sc do d1[id] = huge end
+        d1[pkId], s.x1[pkId], s.k1[pkId] = pkD, pkX, pkK
+        local fId = bsPass(self, s, pkL, false)
+        if fId then bsTrace(s, peak, M, fId, pkL) else peak = nil end
+    end
+    return quick, peak, M
+end
+
+--- The route in the best order R:reorderOrders finds, when that is worth more: each order is tried and
+--- kept only when the route keeps every order rule and judge() (default goalWorth) rises above what it
+--- says of the route as it is (by more than a millionth). judge() returns a number, or nil for a route
+--- not to keep (nil for the present route: nothing is done). Not for a route with stops that may not
+--- move (a seam's crossing and end, a dungeon's run, quests taken along). Draws no random numbers;
+--- calls the checkpoint. Returns true when the route changed.
+function R:reorder(k, overhead, checkpoint, judge)
+    if self.cross or self.endNode or self.runNode or self.borderFill or self.seam then return false end
+    local route = self.route
+    if #route < 3 or not self:valid() then return false end
+    judge = judge or function() return self:goalWorth(overhead) end
+    local bestW = judge()
+    if not bestW then return false end
+    local quick, peak, M = self:reorderOrders(k, overhead, checkpoint)
+    if not quick then return false end
+    local orig, v0 = self.reorderScratch.orig, self.version
+    for i = 1, M + 1 do orig[i] = route[i] end
+    local bar, keep = bestW + 1e-6 * abs(bestW), nil
+    for pass = 1, 2 do
+        local order = pass == 1 and quick or peak
+        if order then
+            for L = 1, M do route[L + 1] = orig[order[L]] end
+            self:reindex(2)
+            local w = self:valid() and judge() or nil
+            if w and w > bar then bar, keep = w, order end
+            if checkpoint then checkpoint() end
+        end
+    end
+    if keep then
+        for L = 1, M do route[L + 1] = orig[keep[L]] end
+        self:reindex(2)
+    else
+        for i = 2, M + 1 do route[i] = orig[i] end
+        self:reindex(2)
+        self.version = v0 -- (the route as it was: its version and what is remembered for it, back; as R:try)
+    end
+    return keep ~= nil
 end
 
 -- Accept everything a place offers on the first visit. A quest's accept stop moves to the
@@ -2655,8 +3123,10 @@ function Planner.Plan(zoneMap, ctx, opts)
                     -- repair calls the checkpoint, which yields the coroutine, and the game's
                     -- Lua cannot yield through a pcall. (An error ends the whole plan anyway.)
                     if Planner.NEAR_SCOPE ~= "all" then r.nearK = Planner.NEAR_K end
+                    if Planner.JOINT_INSERT == "search" then r.jointOn = true end
                     fill(regretWeight, floorRatio, nil, fresh)
                     r.nearK = nil
+                    r.jointOn = nil
                 end,
                 takeOut = takeOut,
                 restore = function(snap) r:restore(snap, candidates); sync() end,
@@ -2779,6 +3249,12 @@ function Planner.Plan(zoneMap, ctx, opts)
             r:improve(Planner.IMPROVE_PASSES, checkpoint, Planner.SEGMENT_MOVES, { overhead = opts.overhead, floor = floor_ })
                 if Planner.EXACT_WINDOW >= 3 and not ctx.dungeon then
                 r:exactWindows(Planner.EXACT_WINDOW, opts.overhead, checkpoint)
+            end
+            if (Planner.REORDER_K or 0) >= 2 and not ctx.dungeon then
+                r:reorder(Planner.REORDER_K, opts.overhead, checkpoint, function()
+                    if r:guardScore(opts.overhead) < floor_ - 1e-9 then return nil end -- (never trips the safeguard below)
+                    return r:goalWorth(opts.overhead)
+                end)
             end
             r:batchPickups()
             if r:guardScore(opts.overhead) < floor_ - 1e-9 then -- cannot happen move by move; kept as a safeguard

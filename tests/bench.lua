@@ -48,6 +48,7 @@
 --   ALPHA=0.05    two-sided level of the verdict (shared out over the looks with SEQ=1)
 --   POWER_DELTA=0.5   the difference in points the power line is worked out for (80% power)
 --   RAW=file      every run's figures as tab-separated text (config, character, salt, XP, work, CPU)
+--   PROGRESS=0    no progress lines (by default one line per run on stderr: runs done of all, the run, time so far and left)
 --   RACE_DRY=1    what Zones.RACE would skip, from base's own runs (RACE_Q="0.2 0.3 0.5 0.75 1", RACE_KEEP)
 --   HEARTH_READY=0   seconds until the hearthstone is ready at the start (state.hearth.ready; used with Planner.HEARTH)
 --   HEARTH_CD=...    its cooldown in seconds (default: Planner.HEARTH_COOLDOWN)
@@ -397,14 +398,40 @@ for ci in ipairs(CONFIGS) do
     results[ci] = {}
     for i in ipairs(CHARACTERS) do if not only or only == i then results[ci][i] = {} end end
 end
+-- Progress on stderr, one line per run (PROGRESS=0: none): how many runs are done, which one, its
+-- itinerary XP, the time so far and what is left at the pace so far. The tables come only at the end.
+local PROGRESS = os.getenv("PROGRESS") ~= "0"
+local runsDone, runsTotal, wall0 = 0, nil, os.time()
+local function clock(s) return string.format("%d:%02d", math.floor(s / 60), s % 60) end
 local function runSalts(from, to)
+    if not runsTotal then
+        runsTotal = 0
+        for ci in ipairs(CONFIGS) do
+            for i in ipairs(CHARACTERS) do
+                if results[ci][i] then runsTotal = runsTotal + (ci == 1 and 1 or #SALTS) end
+            end
+        end
+    end
     for si = from, to do
         for ci, config in ipairs(CONFIGS) do
             for i, char in ipairs(CHARACTERS) do
                 local runs = results[ci][i]
                 if runs then
                     -- without a search (the first config) the salt changes nothing: run it once
-                    runs[si] = (ci == 1 and si > 1) and runs[1] or measured(char, config[2], SALTS[si])
+                    if ci == 1 and si > 1 then
+                        runs[si] = runs[1]
+                    else
+                        runs[si] = measured(char, config[2], SALTS[si])
+                        runsDone = runsDone + 1
+                        if PROGRESS then
+                            local spent = os.time() - wall0
+                            io.stderr:write(string.format("[%d/%d] salt %s  %-14s %-26s itinerary %s XP  %s so far, about %s left\n",
+                                runsDone, runsTotal, tostring(SALTS[si]), config[1], char[1] .. " " .. char[8],
+                                tostring(runs[si].itinXP or "-"), clock(spent),
+                                clock(math.floor(spent / runsDone * math.max(runsTotal - runsDone, 0)))))
+                            io.stderr:flush()
+                        end
+                    end
                 end
             end
         end
