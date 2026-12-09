@@ -104,7 +104,7 @@ local function parseValue(v)
     if v == "true" then return true elseif v == "false" then return false elseif v == "nil" then return nil end
     return tonumber(v) or v
 end
-local MODULES = { Planner = true, Search = true, Objective = true, Zones = true }
+local MODULES = { Cost = true, Planner = true, Search = true, Objective = true, Zones = true }
 if os.getenv("SET") then
     for spec in os.getenv("SET"):gmatch("[^;]+") do
         local name, rest = spec:match("^%s*([^:]+):(.*)$")
@@ -143,6 +143,75 @@ local function xpWithin(plan, limit)
         prevT, prevXP = step.t, step.cumXP
     end
     return prevXP
+end
+
+
+-- SAMPLED TRUTH (idea "stochastic-cost"): replay the itinerary with random drop counts.
+-- Segments in order: the planned trip (seg.travel, the first stop's own travel included), then the
+-- steps up to the leave step (all steps in the last zone), each paying its planned travel and time.
+-- A work step with drop parts (part.rate): the kills made are the largest over its drop parts of
+-- NegBin(need, rate) draws (one camp, the planner's own combination rule: Planner.taskTotals takes the
+-- largest requirement); parts without a rate keep their planned kills. Time = planned seconds scaled by
+-- (K*cycle+wait)/(Kplanned*cycle+wait) (cycle, wait: the largest of the parts, as taskTotals), kill XP =
+-- step.xp * K/Kplanned. Cycle is kept at its planned average per kill (a camp's respawn slow-down is not
+-- re-derived). The 7200 s cut: a work step under way counts pro rata, any other step only when finished.
+-- The truth uses the database rates as they are, whatever statistic the plan used.
+local SAMPLES = tonumber(os.getenv("SAMPLES")) or 200
+local SAMPLED = os.getenv("SAMPLED") ~= "0"
+local HORIZON_S = 7200
+local function newRng(seed)
+    local x = seed % 2147483646 + 1
+    return function()
+        x = (x * 16807) % 2147483647
+        return x / 2147483647
+    end
+end
+local function negBin(rng, need, rate)
+    rate = math.max(0.01, math.min(1, rate))
+    if rate >= 1 then return need end
+    local lq, k = math.log(1 - rate), 0
+    for _ = 1, need do k = k + math.floor(math.log(1 - rng()) / lq) + 1 end
+    return k
+end
+-- one replay: rng = nil replays the plan as planned. Returns XP, seconds in drop work, seconds followed
+local function replay(it, rng)
+    local time, xp, dropTime = 0, 0, 0
+    for _, seg in ipairs(it.segments) do
+        time = time + (seg.travel or 0)
+        if time >= HORIZON_S then break end
+        local steps = seg.plan.steps
+        for k = 1, (seg.leave or #steps) do
+            local step = steps[k]
+            if k > 1 then time = time + (step.travel or 0) end
+            if time >= HORIZON_S then return xp, dropTime, HORIZON_S end
+            local secs, sxp, drop = step.seconds, step.xp or 0, false
+            if step.kind == "work" and step.kills and step.parts then
+                local kp, kmax, cycle, wait = step.kills, 0, 0, 0
+                for _, part in ipairs(step.parts) do
+                    cycle, wait = math.max(cycle, part.cycle or 0), math.max(wait, part.wait or 0)
+                    if part.rate and part.need and part.kills then
+                        drop = true
+                        kmax = math.max(kmax, rng and negBin(rng, part.need, part.rate) or part.kills)
+                    else
+                        kmax = math.max(kmax, part.kills or 0)
+                    end
+                end
+                if rng and drop and kp > 0 and kmax > 0 then
+                    secs = secs * (kmax * cycle + wait) / (kp * cycle + wait)
+                    sxp = sxp * kmax / kp
+                end
+            end
+            if time + secs > HORIZON_S then
+                local frac = (HORIZON_S - time) / secs
+                if step.kind == "work" then xp = xp + sxp * frac end
+                if drop then dropTime = dropTime + (HORIZON_S - time) end
+                return xp, dropTime, HORIZON_S
+            end
+            time, xp = time + secs, xp + sxp
+            if drop then dropTime = dropTime + secs end
+        end
+    end
+    return xp, dropTime, math.min(time, HORIZON_S)
 end
 
 -- salt: Search.SEED_SALT; budget: { [map] = work units } for one search per zone (rounds uncapped)
@@ -213,6 +282,17 @@ local function run(char, overrides, salt, budget)
         local it = ns.Zones.Itinerary(state, ctx, ranked)
         out.itinMs = (os.clock() - t1) * 1000
         out.itinXP = it and it.xp or 0
+        if it and SAMPLED then
+            local xp0, drop0, total0 = replay(it, nil)
+            out.replayXP, out.dropShare = xp0, total0 > 0 and drop0 / total0 or 0
+            local sum, ss = 0, 0
+            for k = 1, SAMPLES do
+                local x = replay(it, newRng(char[1] * 1000003 + (salt or 0) * 7919 + k * 104729))
+                sum, ss = sum + x, ss + x * x
+            end
+            out.real = sum / SAMPLES
+            out.realVar = math.max(0, ss / SAMPLES - out.real ^ 2) * SAMPLES / math.max(1, SAMPLES - 1)
+        end
     end
     return out
 end
@@ -402,6 +482,42 @@ end
 local nChars = totals[BASE] and totals[BASE].chars or #CHARACTERS
 print(string.format("(%d characters x %d salts = %d pairs per config; CPU is the minimum over REPEAT=%d runs on a possibly shared machine: indicative only; measure for the verdict: %s)",
     nChars, #SALTS, nChars * #SALTS, REPEAT, MEASURE))
+if ITIN and SAMPLED then
+    print("")
+    print(string.format("REALIZED (sampled truth, %d samples per character and salt): XP over 2 hours when the drop kills are random (negative binomial, database rates); static leave policy", SAMPLES))
+    print(string.format("%-13s %-22s %9s %8s %8s %7s %7s  %s", "settings", "measure", "XP", "vs base", "paired", "+-SE", "sampSE", "(deterministic replay of the plan: XP, itinerary XP)"))
+    for ci, config in ipairs(CONFIGS) do
+        if totals[ci] and results[ci][1] and results[ci][1][1].real then
+            local sumMine, sumBase, sumRep, sumPlan, all, varSum = 0, 0, 0, 0, {}, 0
+            for i in ipairs(CHARACTERS) do
+                local runs = results[ci][i]
+                if runs then
+                    local m, b, rp, pl = {}, {}, {}, {}
+                    for si = 1, #SALTS do
+                        local a, c = runs[si].real or 0, results[BASE][i][si].real or 0
+                        m[si], b[si], rp[si], pl[si] = a, c, runs[si].replayXP or 0, runs[si].itinXP or 0
+                        if c > 0 then all[#all + 1] = pct(a, c) end
+                        varSum = varSum + (runs[si].realVar or 0) / SAMPLES / (#SALTS * #SALTS)
+                    end
+                    sumMine, sumBase, sumRep, sumPlan = sumMine + mean(m), sumBase + mean(b), sumRep + mean(rp), sumPlan + mean(pl)
+                end
+            end
+            print(string.format("%-13s %-22s %9.0f %+7.1f%% %+7.2f%% %7.2f %7.0f  (%.0f, %.0f)", config[1], "realized (sampled)", sumMine, pct(sumMine, sumBase),
+                mean(all), sem(all) or 0, math.sqrt(varSum), sumRep, sumPlan))
+        end
+    end
+    print("drop-objective share of planned itinerary time (drop-work seconds / seconds followed), per character, mean over salts, base config:")
+    local line = ""
+    for i, char in ipairs(CHARACTERS) do
+        local runs = results[BASE][i]
+        if runs then
+            local d = {}
+            for si = 1, #SALTS do d[si] = runs[si].dropShare or 0 end
+            line = line .. string.format("  %d %s %.1f%%", char[1], char[3]:sub(1, 3), mean(d) * 100)
+        end
+    end
+    print(line)
+end
 print("")
 print("SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)")
 print("")

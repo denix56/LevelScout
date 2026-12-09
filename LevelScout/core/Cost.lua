@@ -141,8 +141,25 @@ function Cost.KillsForItems(items, rate)
     rate = max(0.01, min(1, rate or 1))
     if rate >= 1 then return items end
     local mean = items / rate
+    local q = Cost.DROP_QUANTILE
+    if q == "mean" then return ceil(mean - 1e-9) end
     local sd = sqrt(items * (1 - rate)) / rate
-    return ceil(mean + 0.524 * sd)
+    return ceil(mean + (q == 0.7 and 0.524 or Cost.NormalZ(q)) * sd)
+end
+
+--- The statistic of the kills needed that plans are made with: a quantile (0.7 = today's, the
+--- normal approximation below) or "mean" (items / rate, rounded up).
+Cost.DROP_QUANTILE = 0.7
+
+--- Standard normal quantile (Acklam's rational approximation is overkill: bisection on erf-free
+--- logistic-free series is too; this uses the Abramowitz-Stegun 26.2.23 formula, error < 5e-4).
+function Cost.NormalZ(p)
+    if p == 0.5 then return 0 end
+    local flip = p > 0.5
+    local pp = flip and 1 - p or p
+    local t = sqrt(-2 * math.log(pp))
+    local z = t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t)
+    return flip and z or -z
 end
 
 --- Players' typical pace at a level: seconds per kill (c), item (i), object (o), event (e),

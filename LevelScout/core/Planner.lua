@@ -1600,7 +1600,8 @@ local function describe(r, plan)
                 end
                 step.parts[#step.parts + 1] = { quest = req.quest.id, index = req.task.index, label = req.task.label,
                     need = req.task.need, have = req.task.have, total = req.task.total, action = ACTION[req.task.kind] or "do",
-                    guessed = req.task.countGuessed, rate = req.task.rate }
+                    guessed = req.task.countGuessed, rate = req.task.rate,
+                    kills = req.task.kills, cycle = req.task.cycle, wait = req.task.wait } -- (the last three: for tests/bench.lua's sampled truth)
             end
             order[#order + 1] = "W:" .. node.key
         else
