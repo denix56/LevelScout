@@ -1,0 +1,53 @@
+character                    settings          best     mean    worst  top zone    CPU ms stall ms   work k  ms/kwork   itin XP  itin ms
+7 Elwynn, Goldshire          old              +0.0%    +0.0%    +0.0%     +0.0%      1286     36.1     2273     0.57      15836      606
+                             base            +27.3%   +17.1%    +8.4%    +13.2%      6291     61.4    10029     0.63      16257        3
+                             p2full          +33.6%   +18.6%    +9.7%     +9.7%     18331     38.7    20938     0.88*     17604      608
+                             p2first         +26.3%   +15.1%    +5.8%     +6.1%     14825     39.6    14997     0.99*     15465        6
+15 Westfall, Sentinel Hill   old              +0.0%    +0.0%    +0.0%     +0.0%       878     41.5     1203     0.73*     22029      368
+                             base            +21.1%    +6.4%    +0.0%     +9.9%      3658     39.5     6367     0.57      25725      556
+                             p2full          +30.3%   +11.4%    +0.0%     +9.6%     11071     40.8    12722     0.87*     25253      312
+                             p2first         +24.8%    +8.3%    +0.0%     +5.4%      8032     39.4     9023     0.89*     22484      722
+22 Redridge, Lakeshire       old              +0.0%    +0.0%    +0.0%     +0.0%       407     37.8      389     1.04*     34367      290
+                             base            +19.6%    +5.7%    +0.0%     +8.9%      1049     40.1     2833     0.37      36148      168
+                             p2full          +20.2%    +6.4%    +0.0%     +9.5%      2906     43.9     5794     0.50*     35465      276
+                             p2first         +20.1%    +6.1%    -0.0%    +11.5%      2469     41.8     4044     0.61*     34292      272
+31 Duskwood, Darkshire       old              +0.0%    +0.0%    +0.0%     +0.0%       497     38.3      505     0.98*     56972      102
+                             base            +44.0%   +11.6%    +0.0%     +8.5%      1117     37.5     2628     0.42      57947      154
+                             p2full          +45.6%   +12.5%    +0.0%     +9.8%      3206     39.4     5419     0.59*     61968      257
+                             p2first         +44.5%   +12.3%    +0.0%     +9.0%      2606     40.6     3949     0.66*     61911      247
+35 Hillsbrad, Southshore     old              +0.0%    +0.0%    +0.0%     +0.0%       483     44.6      475     1.02*     55360      225
+                             base            +15.6%    +4.5%    +0.0%     +4.9%      1346     38.2     3022     0.45      56699      100
+                             p2full          +15.6%    +4.6%    +0.0%     +5.4%      3965     41.5     6102     0.65*     57801      146
+                             p2first         +14.9%    +4.6%    +0.0%     +7.7%      3078     38.1     4357     0.71*     59115      146
+42 Tanaris, Gadgetzan        old              +0.0%    +0.0%    +0.0%     +0.0%       439     38.6      365     1.20*     58182       66
+                             base            +30.9%    +8.3%    +0.0%    +19.7%      1000     45.7     2324     0.43      64599      168
+                             p2full          +29.9%    +8.2%    +0.0%    +15.9%      2677     41.6     4488     0.60*     67238      208
+                             p2first         +27.0%    +7.4%    +0.0%    +12.3%      2190     39.0     3207     0.68*     64111      143
+12 Barrens, Crossroads       old              +0.0%    +0.0%    +0.0%     +0.0%       989     36.5     1171     0.84*     20892        3
+                             base            +13.1%    +6.6%    +0.9%     +4.9%      3106     31.2     6672     0.47      21385      133
+                             p2full          +16.2%    +8.5%    +0.9%     +6.7%     10178     31.6    13541     0.75*     22841       16
+                             p2first         +15.3%    +8.2%    +0.9%     +5.8%      7327     27.0     9464     0.77*     22780        9
+25 Hillsbrad, Tarren Mill    old              +0.0%    +0.0%    +0.0%     +0.0%      1004     81.1      178     5.63*     39865        5
+                             base            +15.2%    +3.5%    +0.0%     +1.4%       631     24.2     1461     0.43      38298        2
+                             p2full          +14.7%    +3.0%    +0.0%     +1.4%      1683     26.2     2886     0.58*     38618        4
+                             p2first         +13.6%    +2.8%    +0.0%     +1.4%      1412     25.6     2028     0.70*     39055        3
+
+HEADLINE: XP earned over the next 2 hours, paired against base (same character and salt); sum over characters, mean over salts
+settings      measure                  XP  vs base   paired    +-SE   worst  n<-.5    work k   CPU ms  verdict
+old           itinerary 2 h        303503    -4.3%   -3.83%    1.70  -13.7%   7/8       820      748  worse
+              top zone 120 min     277098    -4.3%   -4.71%    2.35  -18.1%   4/8 
+base          itinerary 2 h        317056    +0.0%   +0.00%    0.00   +0.0%   0/8      4417     2275  (base)
+              top zone 120 min     289668    +0.0%   +0.00%    0.00   +0.0%   0/8 
+p2full        itinerary 2 h        326789    +3.1%   +3.81%    2.37   -1.8%   2/8      8986     6752  no clear difference
+              top zone 120 min     291823    +0.7%   +0.93%    2.39   -7.5%   2/8 
+p2first       itinerary 2 h        319213    +0.7%   +0.23%    2.66  -11.7%   3/8      6384     5242  worse
+              top zone 120 min     273128    -5.7%   -3.73%    2.75  -20.7%   4/8 
+(8 characters x 3 salts = 24 pairs per config; CPU is the minimum over REPEAT=1 runs on a possibly shared machine: indicative only; measure for the verdict: itinerary)
+
+SECONDARY: zone scores (best XP/h over at least an hour, per zone, against the unsearched plan)
+
+settings         mean zone   worst zone     top zone  CPU ms/char   stall ms work k/ch  ms/kwork   (mean zone: standard error)
+old                  +0.0%        +0.0%        +0.0%          748       81.1       820      0.91   +-0.00
+base                 +7.6%        +0.0%        +8.9%         2275       61.4      4417      0.52   +-0.14
+p2full               +8.6%        +0.0%        +8.5%         6752       43.9      8986      0.75   +-0.04
+p2first              +7.8%        -0.0%        +7.4%         5242       41.8      6384      0.82   +-0.07
